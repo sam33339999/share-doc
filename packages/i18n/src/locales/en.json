@@ -235,5 +235,35 @@
     "rowN": "Place side by side ({{count}} columns)",
     "rowNeedsTwo": "Select at least 2 blocks to place side by side",
     "rowSelection": "Place {{count}} selected blocks side by side"
+  },
+  "slash": {
+    "sections": {
+      "basic": "Basic",
+      "layout": "Layout",
+      "inline": "Formatting"
+    },
+    "commands": {
+      "h1": "Heading 1",
+      "h2": "Heading 2",
+      "h3": "Heading 3",
+      "bullet": "Bulleted list",
+      "numbered": "Numbered list",
+      "todo": "To-do list",
+      "quote": "Quote",
+      "code": "Code block",
+      "mermaid": "Mermaid diagram",
+      "table": "Table",
+      "divider": "Divider",
+      "center": "Center",
+      "right": "Align right",
+      "row": "Two columns",
+      "group": "Block",
+      "wikilink": "Link to page",
+      "link": "Web link",
+      "bold": "Bold",
+      "italic": "Italic",
+      "strike": "Strikethrough",
+      "inlineCode": "Inline code"
+    }
   }
 }

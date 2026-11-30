@@ -8,3 +8,4 @@ export { parseLayoutTree, scanLayout, serialize, type Align, type ContainerKind,
 export { renderMarkdown, mountRendered } from './render'
 export { blockAt, blocksInRange, joinWithNext, nextBlock, rowFromRange, rowInfo, setAlign, setRatios, splitRow, wrapRange, type Block } from './layout-commands'
 export { layoutToolbar, type LayoutToolbarLabels } from './layout-toolbar'
+export { SLASH_COMMANDS, slashCommands, slashCompletion, type SlashCommand, type SlashCommandId, type SlashCommandLabels, type SlashSection } from './slash-commands'

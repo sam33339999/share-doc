@@ -6,14 +6,15 @@ import { useMemo } from 'react'
 import { useHost, useYDoc } from '../host-context'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
-import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions } from './NotePage'
+import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions, useSlashCommands } from './NotePage'
 
 function RowBody({ rowId }: { rowId: string }) {
   const t = useT()
   const doc = useYDoc(rowId)
   const { extension } = useEditorOptions()
+  const slash = useSlashCommands()
   if (!doc) return <div className="p-6 text-muted-foreground">{t('app.loading')}</div>
-  return <MarkdownEditor key={rowId} text={doc.getText('body')} extensions={[extension]} placeholder={t('note.bodyPlaceholder')} />
+  return <MarkdownEditor key={rowId} text={doc.getText('body')} extensions={[extension, slash]} placeholder={t('note.bodyPlaceholder')} />
 }
 
 export function DatabasePage({ node }: { node: TreeNode }) {

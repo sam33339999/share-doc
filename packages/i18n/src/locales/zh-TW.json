@@ -235,5 +235,35 @@
     "rowN": "並排成 {{count}} 欄",
     "rowNeedsTwo": "至少要選 2 個區塊才能並排",
     "rowSelection": "並排選取的 {{count}} 個區塊"
+  },
+  "slash": {
+    "sections": {
+      "basic": "基本",
+      "layout": "版面",
+      "inline": "文字格式"
+    },
+    "commands": {
+      "h1": "標題 1",
+      "h2": "標題 2",
+      "h3": "標題 3",
+      "bullet": "項目清單",
+      "numbered": "編號清單",
+      "todo": "待辦清單",
+      "quote": "引用",
+      "code": "程式碼區塊",
+      "mermaid": "Mermaid 圖表",
+      "table": "表格",
+      "divider": "分隔線",
+      "center": "置中",
+      "right": "靠右",
+      "row": "並排兩欄",
+      "group": "區塊",
+      "wikilink": "連到頁面",
+      "link": "網址連結",
+      "bold": "粗體",
+      "italic": "斜體",
+      "strike": "刪除線",
+      "inlineCode": "行內程式碼"
+    }
   }
 }

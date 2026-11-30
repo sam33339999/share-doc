@@ -34,7 +34,8 @@ export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFoc
           keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
           drawSelection(),
           EditorView.lineWrapping,
-          markdown({ base: markdownLanguage }),
+          // 不要內建的 HTML 標籤補完：自動完成只留我們自己的來源（[[、/）。
+          markdown({ base: markdownLanguage, completeHTMLTags: false }),
           yCollab(text, null, { undoManager }),
           editorTheme,
           ph ? placeholder(ph) : [],

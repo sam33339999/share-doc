@@ -13,7 +13,7 @@ import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PanelsLeftRigh
 import { lineToOffset, offsetToLine, previewAnchors } from '../scroll-sync'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as Y from 'yjs'
-import { useEditorOptions } from './NotePage'
+import { useEditorOptions, useSlashCommands } from './NotePage'
 
 export type EditorMode = 'source' | 'hybrid' | 'split' | 'preview'
 const modeKey = (id: string) => `sd:mode:${id}`
@@ -187,6 +187,7 @@ const SPLIT_KEY = 'sd:split-ratio'
 export function SplitEditor({ docId, text, placeholder }: { docId: string; text: Y.Text; placeholder: string }) {
   const live = useEditorOptions()
   const toolbar = useToolbar()
+  const slash = useSlashCommands()
   const value = useText(text)
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)
@@ -264,7 +265,7 @@ export function SplitEditor({ docId, text, placeholder }: { docId: string; text:
           data-testid="split-editor"
           onContextMenu={(e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
         >
-          <MarkdownEditor key={`${docId}:split`} text={text} extensions={[sourceMode, toolbar]} placeholder={placeholder} onView={setView} className="h-full" />
+          <MarkdownEditor key={`${docId}:split`} text={text} extensions={[sourceMode, toolbar, slash]} placeholder={placeholder} onView={setView} className="h-full" />
         </div>
       </LayoutMenu>
       <div
@@ -291,6 +292,7 @@ export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
 }) {
   const live = useEditorOptions()
   const toolbar = useToolbar()
+  const slash = useSlashCommands()
   const value = useText(text)
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)
@@ -306,7 +308,7 @@ export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
         <MarkdownEditor
           key={`${docId}:${mode}`}
           text={text}
-          extensions={mode === 'source' ? [sourceMode, toolbar] : [live.extension, toolbar]}
+          extensions={mode === 'source' ? [sourceMode, toolbar, slash] : [live.extension, toolbar, slash]}
           placeholder={placeholder}
           onView={setView}
         />

@@ -1,4 +1,4 @@
-import { livePreview } from '@share-doc/editor'
+import { livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
@@ -54,6 +54,19 @@ export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => 
         }
       }}
     />
+  )
+}
+
+/** `/` 選單（每種編輯模式都用同一個）。 */
+export function useSlashCommands() {
+  const t = useT()
+  return useMemo(
+    () =>
+      slashCommands({
+        commands: Object.fromEntries(SLASH_COMMANDS.map((c) => [c.id, t(`slash.commands.${c.id}`)])) as Record<SlashCommandId, string>,
+        sections: { basic: t('slash.sections.basic'), layout: t('slash.sections.layout'), inline: t('slash.sections.inline') },
+      }),
+    [t],
   )
 }
 

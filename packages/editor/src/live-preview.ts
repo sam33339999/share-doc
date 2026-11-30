@@ -496,11 +496,15 @@ function wikilinkCompletion(opts: LivePreviewOptions) {
 }
 
 export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
+  // 只建一次：autocomplete 用函式的 identity 辨認來源，每次換新的會一直停在 pending。
+  const wikilinks = [{ autocomplete: wikilinkCompletion(opts) }]
   return [
     focusTracking,
     inlinePreview(opts),
     blockPreview(opts.diagrams ?? defaultDiagramRenderer, opts),
     events(opts),
-    autocompletion({ override: [wikilinkCompletion(opts)], activateOnTyping: true }),
+    // 用 language data 掛上去（而不是 override），才能和 slash 選單等其他來源並存。
+    autocompletion(),
+    EditorState.languageData.of(() => wikilinks),
   ]
 }
