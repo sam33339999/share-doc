@@ -5,18 +5,29 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities'
 import type { ViewResult } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
-import { addRow, moveRow, readRow, setCell, TITLE_PROP, updateView, type ViewDef } from '@share-doc/model'
+import {
+  addRow, BOARD_GROUP_TYPES, boardColumnValue, boardMoveValue, moveRow, readRow, setCell, TITLE_PROP, updateView, type ViewDef,
+} from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Plus } from 'lucide-react'
 import { OptionBadge } from './cells'
 import { useDb } from './context'
 
-function Card({ rowId, column, view }: { rowId: string; column: string; view: ViewDef }) {
+/** multi_select 分組時同一列會出現在好幾欄，所以拖曳用的 id 要帶上欄位 key。 */
+const itemId = (column: string, rowId: string) => `${column}\u0000${rowId}`
+
+type ItemData = { column: string; rowId?: string }
+
+function Card({ rowId, column, view, multi }: { rowId: string; column: string; view: ViewDef; multi: boolean }) {
   const t = useT()
   const { doc, props, computed, openRow } = useDb()
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: rowId, data: { column } })
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: itemId(column, rowId),
+    data: { column, rowId } satisfies ItemData,
+  })
   const values = readRow(doc, rowId) ?? {}
-  const shown = props.filter((p) => p.type !== 'title' && p.id !== view.groupBy && !view.hidden.includes(p.id))
+  // 單選分組時欄名就是值，卡片上不用再顯示；多選分組時顯示這一欄以外的其他選項
+  const shown = props.filter((p) => p.type !== 'title' && (multi || p.id !== view.groupBy) && !view.hidden.includes(p.id))
   return (
     <div
       ref={setNodeRef}
@@ -35,6 +46,7 @@ function Card({ rowId, column, view }: { rowId: string; column: string; view: Vi
           if (p.type === 'select' || p.type === 'multi_select') {
             const ids = Array.isArray(v) ? (v as string[]) : typeof v === 'string' ? [v] : []
             return ids.map((id) => {
+              if (p.id === view.groupBy && id === column) return null
               const o = p.options.find((x) => x.id === id)
               return o ? <OptionBadge key={`${p.id}:${id}`} name={o.name} color={o.color} /> : null
             })
@@ -52,19 +64,27 @@ function Card({ rowId, column, view }: { rowId: string; column: string; view: Vi
   )
 }
 
-function Column({ id, label, color, rows, view, onAdd }: { id: string; label: string; color?: string; rows: string[]; view: ViewDef; onAdd: () => void }) {
+function Column({ id, label, color, rows, view, multi, onAdd }: {
+  id: string
+  label: string
+  color?: string
+  rows: string[]
+  view: ViewDef
+  multi: boolean
+  onAdd: () => void
+}) {
   const t = useT()
-  const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { column: id } })
+  const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { column: id } satisfies ItemData })
   return (
     <div className="flex w-72 shrink-0 flex-col rounded-lg bg-muted/40" data-testid="board-column" data-column={id}>
-      <div className="flex items-center gap-2 px-2 py-2 text-sm">
+      <div className="flex items-center gap-2 px-2 py-2 text-sm" data-testid="board-column-label">
         {color ? <OptionBadge name={label} color={color} /> : <span className="font-medium">{label}</span>}
         <span className="text-xs text-muted-foreground">{rows.length}</span>
       </div>
-      <SortableContext id={id} items={rows} strategy={verticalListSortingStrategy}>
+      <SortableContext id={id} items={rows.map((r) => itemId(id, r))} strategy={verticalListSortingStrategy}>
         <div ref={setNodeRef} className={`flex min-h-16 flex-col gap-2 px-2 pb-2 ${isOver ? 'bg-primary/5' : ''}`}>
           {rows.map((r) => (
-            <Card key={r} rowId={r} column={id} view={view} />
+            <Card key={r} rowId={r} column={id} view={view} multi={multi} />
           ))}
         </div>
       </SortableContext>
@@ -83,8 +103,8 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
   const groupProp = view.groupBy ? props.find((p) => p.id === view.groupBy) : undefined
-  const candidates = props.filter((p) => p.type === 'select' || p.type === 'checkbox')
-  if (!groupProp || !result.groups || !['select', 'checkbox'].includes(groupProp.type)) {
+  const candidates = props.filter((p) => BOARD_GROUP_TYPES.includes(p.type))
+  if (!groupProp || !result.groups || !BOARD_GROUP_TYPES.includes(groupProp.type)) {
     return (
       <div className="flex flex-col items-start gap-2 p-6 text-sm" data-testid="board-setup">
         <p>{candidates.length ? t('database.boardNeedsGroup') : t('database.noSelectProp')}</p>
@@ -102,18 +122,20 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
     )
   }
   const groups = result.groups
-  const valueFor = (key: string): unknown => (groupProp.type === 'checkbox' ? key === 'true' || null : key || null)
+  const multi = groupProp.type === 'multi_select'
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!over) return
-    const rowId = String(active.id)
-    const dest = (over.data.current?.column as string | undefined) ?? String(over.id).replace(/^col:/, '')
+    const a = active.data.current as ItemData | undefined
+    const o = over?.data.current as ItemData | undefined
+    if (!a?.rowId || !o) return
+    const { rowId, column: src } = a
+    const dest = o.column
     const target = groups.find((g) => g.key === dest)
     if (!target) return
     const list = target.rows.filter((r) => r !== rowId)
     let index = list.length
-    if (!String(over.id).startsWith('col:')) {
-      const i = list.indexOf(String(over.id))
+    if (o.rowId) {
+      const i = list.indexOf(o.rowId)
       if (i >= 0) {
         // 往下拖時放在目標之後，往上拖時放在目標之前
         const from = target.rows.indexOf(rowId)
@@ -121,8 +143,7 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
       }
     }
     doc.transact(() => {
-      const src = groups.find((g) => g.rows.includes(rowId))
-      if (src?.key !== dest) setCell(doc, rowId, groupProp.id, valueFor(dest))
+      if (src !== dest) setCell(doc, rowId, groupProp.id, boardMoveValue(groupProp.type, readRow(doc, rowId)?.[groupProp.id], src, dest))
       if (view.sorts.length === 0) moveRow(doc, rowId, list[index - 1] ?? null, list[index] ?? null)
     })
   }
@@ -141,8 +162,9 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
                 color={groupProp.options.find((o) => o.id === g.key)?.color}
                 rows={g.rows}
                 view={view}
+                multi={multi}
                 onAdd={() => {
-                  const id = addRow(doc, { [groupProp.id]: valueFor(g.key) ?? undefined })
+                  const id = addRow(doc, { [groupProp.id]: boardColumnValue(groupProp.type, g.key) })
                   openRow(id)
                 }}
               />

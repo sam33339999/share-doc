@@ -315,4 +315,31 @@ export function filterOps(type: PropType): string[] {
   }
 }
 
+// ── 看板 ──
+// 看板欄的 key：select / multi_select 是選項 id，'' 是「無值」；checkbox 是 'true' / 'false'。
+
+/** 看板可以用來分組的欄位型別。 */
+export const BOARD_GROUP_TYPES: readonly PropType[] = ['select', 'multi_select', 'checkbox']
+
+const optionIds = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' && v ? [v] : []
+
+/** 在某一欄按「新增」時，新列的分組欄位值。 */
+export function boardColumnValue(type: PropType, key: string): unknown {
+  if (type === 'checkbox') return key === 'true' || undefined
+  if (!key) return undefined
+  return type === 'multi_select' ? [key] : key
+}
+
+/**
+ * 卡片從 from 欄拖到 to 欄之後，分組欄位的新值。
+ * multi_select：把 from 換成 to，其他選項不動；本來就有 to 就只移除 from；拖到「無值」只移除 from。
+ */
+export function boardMoveValue(type: PropType, current: unknown, from: string, to: string): unknown {
+  if (type !== 'multi_select') return boardColumnValue(type, to) ?? null
+  const ids = optionIds(current).filter((id) => id !== from)
+  if (to && !ids.includes(to)) ids.push(to)
+  return ids
+}
+
 export const opNeedsValue = (op: string) => !['is_empty', 'is_not_empty', 'is_checked', 'is_not_checked'].includes(op)

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { cleanup, launch, type Launched } from './fixtures'
 import { settle, treeItem } from './helpers'
 
@@ -48,6 +48,17 @@ async function fillCell(page: Page, title: string, colIndex: number, value: stri
   const cell = rowByTitle(page, title).getByRole('cell').nth(colIndex).locator('input')
   await cell.fill(value)
   await cell.press('Enter')
+}
+
+/** 用滑鼠把看板卡片拖到另一欄（dnd-kit 要先移動超過 5px 才會開始拖曳）。 */
+async function dragCard(page: Page, card: Locator, target: Locator) {
+  const from = (await card.boundingBox())!
+  const to = (await target.boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(from.x + from.width / 2 + 20, from.y + 20, { steps: 5 })
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height - 30, { steps: 15 })
+  await page.mouse.up()
 }
 
 const titles = (page: Page) => page.getByTestId('table-row').getByTestId('title-input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))
@@ -125,15 +136,7 @@ test('單選欄位、看板拖曳改變狀態、Row Page 正文', async () => {
   const col = (name: string) => page.getByTestId('board-column').filter({ has: page.getByText(name, { exact: true }) })
   await expect(col('待辦').getByTestId('board-card')).toHaveText(/寫文件/)
   // 拖曳：寫文件 → 進行中
-  const card = col('待辦').getByTestId('board-card').first()
-  const target = col('進行中')
-  const from = (await card.boundingBox())!
-  const to = (await target.boundingBox())!
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(from.x + from.width / 2 + 20, from.y + 20, { steps: 5 })
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height - 30, { steps: 15 })
-  await page.mouse.up()
+  await dragCard(page, col('待辦').getByTestId('board-card').first(), col('進行中'))
   await expect(col('進行中').getByTestId('board-card')).toHaveCount(2)
   await expect(col('待辦').getByTestId('board-card')).toHaveCount(0)
 
@@ -149,6 +152,61 @@ test('單選欄位、看板拖曳改變狀態、Row Page 正文', async () => {
   // 切回表格，狀態欄跟著改變
   await page.getByTestId('view-tab').first().click()
   await expect(rowByTitle(page, '寫文件').getByRole('cell').nth(1)).toHaveText('進行中')
+})
+
+test('看板依多選欄位分組：一張卡片出現在多欄，拖曳只換掉來源欄的選項', async () => {
+  const { page } = s
+  await newDatabase(page, '專案')
+  await addProp(page, '標籤', '多選')
+  await addRow(page, '官網')
+  await addRow(page, 'API')
+
+  const tag = async (title: string, options: string[]) => {
+    await rowByTitle(page, title).getByRole('cell').nth(1).locator('button').click()
+    for (const option of options) {
+      await page.getByPlaceholder('搜尋或建立選項…').fill(option)
+      await page.getByRole('option', { name: new RegExp(`(建立「${option}」|^${option}$)`) }).first().click()
+    }
+    await page.keyboard.press('Escape')
+  }
+  await tag('官網', ['前端', '後端'])
+  await tag('API', ['前端'])
+
+  // 沒有單選欄位時，看板預設用多選欄位分組
+  await page.getByTestId('add-view').click()
+  await page.getByTestId('add-board').click()
+  await expect(page.getByTestId('board-view')).toBeVisible()
+  // 欄名用標題列比對：卡片上也會顯示其他欄的選項
+  const col = (name: string) =>
+    page.getByTestId('board-column').filter({ has: page.getByTestId('board-column-label').getByText(name, { exact: true }) })
+  const cards = (name: string) => col(name).getByTestId('board-card')
+  await expect(cards('前端')).toHaveText([/官網/, /API/])
+  await expect(cards('後端')).toHaveText([/官網/])
+  // 卡片上顯示這一欄以外的選項
+  await expect(cards('前端').filter({ hasText: '官網' })).toContainText('後端')
+  await expect(cards('後端').filter({ hasText: '官網' })).toContainText('前端')
+
+  // API：前端 → 後端
+  await dragCard(page, cards('前端').filter({ hasText: 'API' }), col('後端'))
+  await expect(cards('後端')).toHaveCount(2)
+  await expect(cards('前端')).toHaveText([/官網/])
+
+  // 官網：前端 → 無（只移除「前端」，「後端」保留）
+  await dragCard(page, cards('前端').first(), col('無'))
+  await expect(cards('前端')).toHaveCount(0)
+  await expect(cards('無')).toHaveCount(0)
+  await expect(cards('後端')).toHaveCount(2)
+
+  // 在「前端」欄新增卡片，新列的標籤就是「前端」
+  await col('前端').getByTestId('board-add').click()
+  await expect(page.getByTestId('row-page')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(cards('前端')).toHaveCount(1)
+
+  // 切回表格確認值
+  await page.getByTestId('view-tab').first().click()
+  await expect(rowByTitle(page, '官網').getByRole('cell').nth(1)).toHaveText('後端')
+  await expect(rowByTitle(page, 'API').getByRole('cell').nth(1)).toHaveText('後端')
 })
 
 test('關聯（relation）與彙總（rollup）跨資料庫', async () => {

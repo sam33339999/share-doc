@@ -99,9 +99,9 @@
     "create": "Create “{{name}}”",
     "searchRows": "Search rows…",
     "noRows": "No rows",
-    "boardNeedsGroup": "A board is grouped by a select property.",
+    "boardNeedsGroup": "A board is grouped by a select, multi-select, or checkbox property.",
     "chooseGroup": "Group by",
-    "noSelectProp": "Add a select property first to use the board.",
+    "noSelectProp": "Add a select, multi-select, or checkbox property first to use the board.",
     "computedReadonly": "This property is computed",
     "cycle": "Circular reference",
     "types": {

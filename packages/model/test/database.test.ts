@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import {
-  addOption, addProp, addRow, addView, deleteProp, deleteRow, deleteView, initDatabase, moveProp, moveRow,
+  addOption, addProp, addRow, addView, boardColumnValue, boardMoveValue, deleteProp, deleteRow, deleteView, initDatabase, moveProp, moveRow,
   readProps, readRow, readViews, rowOrder, setCell, updateProp, updateView,
 } from '../src/database'
 
@@ -89,5 +89,36 @@ describe('Database（Yjs 寫入端）', () => {
     deleteView(doc, board)
     deleteView(doc, readViews(doc)[0]!.id)
     expect(readViews(doc)).toHaveLength(1)
+  })
+
+  it('看板：新增卡片時依欄位型別給值', () => {
+    expect(boardColumnValue('select', 'a')).toBe('a')
+    expect(boardColumnValue('multi_select', 'a')).toEqual(['a'])
+    expect(boardColumnValue('checkbox', 'true')).toBe(true)
+    expect(boardColumnValue('checkbox', 'false')).toBeUndefined()
+    expect(boardColumnValue('select', '')).toBeUndefined()
+    expect(boardColumnValue('multi_select', '')).toBeUndefined()
+  })
+
+  it('看板拖曳：單選和核取方塊直接換成目標欄的值', () => {
+    expect(boardMoveValue('select', 'a', 'a', 'b')).toBe('b')
+    expect(boardMoveValue('select', 'a', 'a', '')).toBeNull()
+    expect(boardMoveValue('checkbox', false, 'false', 'true')).toBe(true)
+    expect(boardMoveValue('checkbox', true, 'true', 'false')).toBeNull()
+  })
+
+  it('看板拖曳：多選只換掉來源欄的選項，其他選項保留', () => {
+    expect(boardMoveValue('multi_select', ['a', 'c'], 'a', 'b')).toEqual(['c', 'b'])
+    expect(boardMoveValue('multi_select', ['a', 'b'], 'a', 'b'), '本來就有 b：只移除 a').toEqual(['b'])
+    expect(boardMoveValue('multi_select', ['a', 'c'], 'a', ''), '拖到無值：只移除 a').toEqual(['c'])
+    expect(boardMoveValue('multi_select', undefined, '', 'b'), '從無值拖出來：加上 b').toEqual(['b'])
+    expect(boardMoveValue('multi_select', 'a', 'a', 'b'), '舊資料是字串也能處理').toEqual(['b'])
+
+    // 寫回 Yjs：移除最後一個選項時欄位被清空，回到「無值」
+    const doc = new Y.Doc()
+    initDatabase(doc, names)
+    const r = addRow(doc, { tags: ['a'] })
+    setCell(doc, r, 'tags', boardMoveValue('multi_select', readRow(doc, r)?.tags, 'a', ''))
+    expect(readRow(doc, r)).not.toHaveProperty('tags')
   })
 })

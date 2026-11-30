@@ -199,6 +199,8 @@ fn groups() {
     let g = r.groups.unwrap();
     assert_eq!(g[0].rows, vec!["p1", "p2"], "multi_select：同一列可以出現在多個分組");
     assert_eq!(g[1].rows, vec!["p2"]);
+    assert_eq!(g.last().unwrap().key, "", "沒有任何選項的列放在「無值」");
+    assert_eq!(g.last().unwrap().rows, vec!["p3"]);
 }
 
 #[test]

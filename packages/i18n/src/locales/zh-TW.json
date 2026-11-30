@@ -99,9 +99,9 @@
     "create": "建立「{{name}}」",
     "searchRows": "搜尋資料列…",
     "noRows": "沒有資料",
-    "boardNeedsGroup": "看板需要依照一個「單選」欄位分組。",
+    "boardNeedsGroup": "看板需要依照一個「單選」、「多選」或「核取方塊」欄位分組。",
     "chooseGroup": "選擇分組欄位",
-    "noSelectProp": "先新增一個「單選」欄位，才能使用看板。",
+    "noSelectProp": "先新增一個「單選」、「多選」或「核取方塊」欄位，才能使用看板。",
     "computedReadonly": "這是計算出來的欄位",
     "cycle": "循環引用",
     "types": {

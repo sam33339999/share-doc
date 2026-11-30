@@ -1,6 +1,6 @@
 import { useT } from '@share-doc/i18n'
 import {
-  addView, deleteView, filterOps, opNeedsValue, updateView, type FilterDef, type PropDef, type SortDef, type ViewDef,
+  addView, BOARD_GROUP_TYPES, deleteView, filterOps, opNeedsValue, updateView, type FilterDef, type PropDef, type SortDef, type ViewDef,
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
@@ -167,7 +167,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
   const t = useT()
   const { doc, props } = useDb()
   const [renaming, setRenaming] = useState<string | null>(null)
-  const groupable = props.filter((p) => ['select', 'multi_select', 'checkbox'].includes(p.type))
+  const groupable = props.filter((p) => BOARD_GROUP_TYPES.includes(p.type))
   return (
     <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1" data-region="db-toolbar">
       <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
@@ -224,7 +224,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
             </DropdownMenuItem>
             <DropdownMenuItem
               data-testid="add-board"
-              onSelect={() => onSelectView(addView(doc, 'board', t('database.boardView'), props.find((p) => p.type === 'select')?.id ?? null))}
+              onSelect={() => onSelectView(addView(doc, 'board', t('database.boardView'), (props.find((p) => p.type === 'select') ?? props.find((p) => p.type === 'multi_select'))?.id ?? null))}
             >
               <KanbanSquare /> {t('database.addBoard')}
             </DropdownMenuItem>
