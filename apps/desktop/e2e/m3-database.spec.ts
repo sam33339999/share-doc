@@ -50,8 +50,14 @@ async function fillCell(page: Page, title: string, colIndex: number, value: stri
   await cell.press('Enter')
 }
 
-/** 用滑鼠把看板卡片拖到另一欄（dnd-kit 要先移動超過 5px 才會開始拖曳）。 */
+/**
+ * 用滑鼠把看板卡片拖到另一欄（dnd-kit 要先移動超過 5px 才會開始拖曳）。
+ * 視窗窄的時候看板會橫向捲動（CI 的 Windows 螢幕只有 1024×768），page.mouse 不會自己捲，
+ * 所以先把卡片和目標欄捲進畫面再算座標。
+ */
 async function dragCard(page: Page, card: Locator, target: Locator) {
+  await target.scrollIntoViewIfNeeded()
+  await card.scrollIntoViewIfNeeded()
   const from = (await card.boundingBox())!
   const to = (await target.boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
