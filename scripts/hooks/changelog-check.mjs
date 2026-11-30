@@ -6,6 +6,8 @@
 // - 各處版本號不一致 → 擋下來
 // - 「未發布」有內容 → 不擋，提示要不要進版、建議 patch 還是 minor（發布由使用者決定）
 // 第二次結束（stop_hook_active）一律放行，避免無限循環：Claude 說明不需要寫的理由後就能結束。
+//
+// 手動檢查：node scripts/hooks/changelog-check.mjs（在終端機執行時印文字；會被擋下時 exit code 是 1）
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -21,12 +23,17 @@ const git = (...args) => {
   }
 }
 
+// Claude Code 會從 stdin 傳 JSON 進來；在終端機直接執行時 stdin 是鍵盤，不讀（否則會一直等到 Ctrl+D）
 let input = {}
-try {
-  input = JSON.parse(readFileSync(0, 'utf8') || '{}')
-} catch {
-  /* 沒有 stdin 也能跑（手動測試） */
+if (!process.stdin.isTTY) {
+  try {
+    input = JSON.parse(readFileSync(0, 'utf8') || '{}')
+  } catch {
+    /* 沒有內容也能跑 */
+  }
 }
+/** 在終端機直接執行（不是 Claude Code 呼叫）：印人看得懂的文字。 */
+const human = process.stdout.isTTY
 
 /** 使用者看得到的程式碼：App、各套件和 Rust crate 的原始碼（測試、文件、腳本、CI 不算）。 */
 function userFacing(path) {
@@ -73,6 +80,12 @@ try {
 }
 
 const out = (o) => {
+  if (human) {
+    if (o.decision === 'block') console.log(`❌ 結束時會被擋下來：\n\n${o.reason}`)
+    else if (o.systemMessage) console.log(`✅ 通過\n${o.systemMessage}`)
+    else console.log('✅ 通過：沒有需要寫更新紀錄的改動，「未發布」也是空的')
+    process.exit(o.decision === 'block' ? 1 : 0)
+  }
   process.stdout.write(JSON.stringify(o))
   process.exit(0)
 }
