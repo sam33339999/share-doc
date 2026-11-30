@@ -1,3 +1,4 @@
+import type { Backlink } from './generated/Backlink'
 import type { FormulaCheck } from './generated/FormulaCheck'
 import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
@@ -49,6 +50,11 @@ export interface Host {
   // ── 搜尋 ──
   /** 全文搜尋（n-gram 索引在 Rust 端）。垃圾桶裡的項目不會出現。 */
   search(query: string, limit?: number): Promise<SearchHit[]>
+  /**
+   * 反向連結：正文裡有 `[[title]]` 的筆記和資料列（標題不分大小寫）。垃圾桶裡的不算，依標題排序。
+   * 同名的筆記有好幾篇時，連結實際指向哪一篇由 UI 判斷（findByTitle）。
+   */
+  backlinks(title: string): Promise<Backlink[]>
 
   // ── 匯出、匯入 ──
   /** 目前 workspace 的所有匯出檔案（含 assets）。 */

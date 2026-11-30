@@ -149,6 +149,13 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       ;(await reg.acquire('n1')).getText('body').insert(0, '新增 關鍵字ABC ')
       await reg.flush()
       expect((await host.search('關鍵字abc')).map((h) => h.id)).toEqual(['n1'])
+
+      // 反向連結：n2 在垃圾桶裡，不算
+      ;(await reg.acquire('n1')).getText('body').insert(0, '參考 [[Shopping]]\n')
+      ;(await reg.acquire('n2')).getText('body').insert(0, '[[週會紀錄]]\n')
+      await reg.flush()
+      expect(await host.backlinks('shopping')).toEqual([{ id: 'n1', kind: 'note', title: '週會紀錄', lines: ['參考 [[Shopping]]'] }])
+      expect(await host.backlinks('週會紀錄')).toEqual([])
     })
 
     it('匯出再匯入成新的 workspace，內容一致', async () => {

@@ -6,6 +6,7 @@ pub mod blob;
 pub mod db;
 pub mod media;
 pub mod error;
+pub mod links;
 pub mod schema;
 pub mod search;
 pub mod transfer;

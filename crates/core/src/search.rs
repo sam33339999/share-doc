@@ -93,6 +93,8 @@ pub struct SearchIndex {
     entries: HashMap<String, (Entry, String, String)>, // id → (entry, 正規化標題, 正規化內文)
     postings: BTreeMap<String, HashSet<String>>,
     doc_tokens: HashMap<String, BTreeSet<String>>,
+    /// id → (連結目標的正規化標題 → 出現連結的行)，給反向連結用
+    links: HashMap<String, HashMap<String, Vec<String>>>,
 }
 
 impl SearchIndex {
@@ -105,6 +107,10 @@ impl SearchIndex {
             self.postings.entry(t.clone()).or_default().insert(e.id.clone());
         }
         self.doc_tokens.insert(e.id.clone(), toks);
+        let links = crate::links::group_by_target(crate::links::wikilinks(&e.body));
+        if !links.is_empty() {
+            self.links.insert(e.id.clone(), links);
+        }
         self.entries.insert(e.id.clone(), (e, nt, nb));
     }
 
@@ -120,6 +126,14 @@ impl SearchIndex {
             }
         }
         self.entries.remove(id);
+        self.links.remove(id);
+    }
+
+    /// 正文裡有連到 target（正規化後的標題）的項目，以及出現連結的行。
+    pub fn linking_to<'a>(&'a self, target: &'a str) -> impl Iterator<Item = (&'a Entry, &'a [String])> + 'a {
+        self.links
+            .iter()
+            .filter_map(move |(id, by)| Some((&self.entries.get(id)?.0, by.get(target)?.as_slice())))
     }
 
     pub fn ids(&self) -> Vec<String> {
@@ -265,7 +279,7 @@ fn row_text(snap: &crate::db::model::DatabaseSnapshot, row: &crate::db::model::R
 }
 
 impl crate::Workspace {
-    fn refresh_index(&mut self) -> crate::Result<()> {
+    pub(crate) fn refresh_index(&mut self) -> crate::Result<()> {
         use crate::schema::{note_body, read_nodes, NodeKind, WORKSPACE_DOC};
         if !self.search.built {
             let all = self.list_docs()?;
@@ -329,14 +343,12 @@ impl crate::Workspace {
         Ok(())
     }
 
-    /// 全文搜尋。垃圾桶裡的項目（含祖先在垃圾桶的）不會出現在結果裡。
-    pub fn search(&mut self, query: &str, limit: usize) -> crate::Result<Vec<SearchHit>> {
+    /// 判斷節點是否在垃圾桶裡（自己或任何一個祖先被丟進垃圾桶）。
+    pub(crate) fn trash_checker(&mut self) -> crate::Result<impl Fn(&str) -> bool + use<>> {
         use crate::schema::{read_nodes, WORKSPACE_DOC};
-        self.refresh_index()?;
-        let nodes = read_nodes(self.doc(WORKSPACE_DOC)?);
-        let by_id: HashMap<&str, &crate::schema::NodeInfo> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-        let trashed = |id: &str| {
-            let mut cur = by_id.get(id).copied();
+        let by_id: HashMap<String, crate::schema::NodeInfo> = read_nodes(self.doc(WORKSPACE_DOC)?).into_iter().map(|n| (n.id.clone(), n)).collect();
+        Ok(move |id: &str| {
+            let mut cur = by_id.get(id);
             let mut guard = 0;
             while let Some(n) = cur {
                 if n.trashed {
@@ -346,10 +358,16 @@ impl crate::Workspace {
                 if guard > 1000 {
                     break;
                 }
-                cur = by_id.get(n.parent.as_str()).copied();
+                cur = by_id.get(n.parent.as_str());
             }
             false
-        };
+        })
+    }
+
+    /// 全文搜尋。垃圾桶裡的項目（含祖先在垃圾桶的）不會出現在結果裡。
+    pub fn search(&mut self, query: &str, limit: usize) -> crate::Result<Vec<SearchHit>> {
+        self.refresh_index()?;
+        let trashed = self.trash_checker()?;
         Ok(self
             .search
             .index

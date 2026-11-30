@@ -28,6 +28,7 @@ function fakeHost() {
     gifFrame: async () => new Uint8Array(),
     gifThumbnails: async () => ({ meta: { frames: [], thumbWidth: 0, thumbHeight: 0 }, data: new Uint8Array() }),
     search: async () => [],
+    backlinks: async () => [],
     exportFiles: async () => [],
     exportWorkspace: async () => null,
     importWorkspace: async () => null,

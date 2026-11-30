@@ -203,6 +203,11 @@
     "database": "Database",
     "note": "Note"
   },
+  "backlinks": {
+    "title": "Linked from",
+    "empty": "No other notes link here yet. Write [[{{title}}]] in another note and it will show up here.",
+    "shadowed": "An older note is also titled “{{title}}”, so [[{{title}}]] links to that one."
+  },
   "transfer": {
     "export": "Export workspace…",
     "import": "Import as new workspace…",

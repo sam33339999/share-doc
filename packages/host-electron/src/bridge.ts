@@ -35,6 +35,8 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
   switch (method) {
     case 'search':
       return backend.search(str(args[0], 'query'), args[1] === undefined ? 50 : num(args[1], 'limit'))
+    case 'backlinks':
+      return backend.backlinks(str(args[0], 'title'))
     case 'exportFiles':
       return backend.exportFiles()
     case 'exportWorkspace': {

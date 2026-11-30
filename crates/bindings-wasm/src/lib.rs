@@ -90,6 +90,11 @@ impl WasmWorkspace {
         serde_json::to_string(&hits).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    pub fn backlinks(&mut self, title: &str) -> Result<String, JsError> {
+        let links = self.inner.backlinks(title).map_err(js_err)?;
+        serde_json::to_string(&links).map_err(|e| JsError::new(&e.to_string()))
+    }
+
     /// 匯出：回傳 [files: [path, Uint8Array][], assets: [blobId, path][]]。`mimes` 是 {blobId: mime} 的 JSON。
     #[wasm_bindgen(js_name = exportWorkspace)]
     pub fn export_workspace(&mut self, mimes: &str) -> Result<Array, JsError> {

@@ -3,6 +3,7 @@ import { t as tr, useT } from '@share-doc/i18n'
 import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useMemo, useRef } from 'react'
+import { Backlinks } from './Backlinks'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
 import { toast } from 'sonner'
 import { createBlobResolver } from '../blob-urls'
@@ -159,6 +160,7 @@ export function NotePage({ node }: { node: TreeNode }) {
             <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
           )}
         </div>
+        <Backlinks node={node} />
       </div>
     </div>
   )

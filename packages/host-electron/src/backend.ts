@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
   clockNow, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type SearchHit, type ViewResult, type WorkspaceInfo,
+  type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
@@ -123,6 +123,10 @@ export class DesktopBackend {
 
   search(query: string, limit = 50): SearchHit[] {
     return JSON.parse(this.ws().search(query, limit)) as SearchHit[]
+  }
+
+  backlinks(title: string): Backlink[] {
+    return JSON.parse(this.ws().backlinks(title)) as Backlink[]
   }
 
   exportFiles(): ExportedFile[] {

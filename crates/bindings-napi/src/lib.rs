@@ -140,6 +140,13 @@ impl NativeWorkspace {
         serde_json::to_string(&hits).map_err(|e| napi::Error::from_reason(e.to_string()))
     }
 
+    /// 反向連結：正文裡有 [[title]] 的筆記和資料列，回傳 Backlink[] 的 JSON。
+    #[napi]
+    pub fn backlinks(&self, title: String) -> Result<String> {
+        let links = self.ws().backlinks(&title).map_err(to_napi)?;
+        serde_json::to_string(&links).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
     /// 匯出整個 workspace（asset 的內容由 JS 另外寫入）。
     #[napi]
     pub fn export_workspace(&self) -> Result<JsExport> {

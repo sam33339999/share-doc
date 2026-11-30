@@ -203,6 +203,11 @@
     "database": "資料庫",
     "note": "筆記"
   },
+  "backlinks": {
+    "title": "連結到這篇",
+    "empty": "還沒有其他筆記連到這篇。在別的筆記裡寫 [[{{title}}]] 就會出現在這裡。",
+    "shadowed": "有另一篇較早建立、也叫「{{title}}」的筆記，[[{{title}}]] 會連到那一篇。"
+  },
   "transfer": {
     "export": "匯出工作區…",
     "import": "匯入成新工作區…",

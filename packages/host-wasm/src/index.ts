@@ -1,7 +1,7 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
 import {
   clockNow, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
-  type SearchHit, type ViewResult, type WorkspaceInfo,
+  type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
@@ -135,6 +135,10 @@ class OpenWorkspace {
     return JSON.parse(this.ws.search(query, limit)) as SearchHit[]
   }
 
+  backlinks(title: string): Backlink[] {
+    return JSON.parse(this.ws.backlinks(title)) as Backlink[]
+  }
+
   async exportFiles(): Promise<ExportedFile[]> {
     // 副檔名需要 MIME：先從 IndexedDB 讀出所有 blob 的 MIME
     const mimes: Record<string, string> = {}
@@ -265,6 +269,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     gifFrame: async (blobId, index) => (await ws()).gifFrame(blobId, index),
     gifThumbnails: async (blobId, max, height) => (await ws()).gifThumbnails(blobId, max, height),
     search: async (query, limit) => (await ws()).search(query, limit),
+    backlinks: async (title) => (await ws()).backlinks(title),
     exportFiles: async () => (await ws()).exportFiles(),
     async exportWorkspace() {
       const w = await ws()
