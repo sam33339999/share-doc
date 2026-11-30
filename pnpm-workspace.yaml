@@ -4,6 +4,8 @@ packages:
   - crates/bindings-napi
 allowBuilds:
   electron: true
+  # electron-builder 間接引入；安裝腳本用不到。CI 裡沒有明確允許或拒絕的安裝腳本會讓安裝失敗。
+  electron-winstaller: false
 minimumReleaseAgeExclude:
   - '@tanstack/react-virtual@3.14.29'
   - '@tanstack/virtual-core@3.19.14'
