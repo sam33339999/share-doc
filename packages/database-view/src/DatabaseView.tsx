@@ -3,6 +3,7 @@ import { useT } from '@share-doc/i18n'
 import { addRow, initDatabase, readProps, readViews } from '@share-doc/model'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BoardView } from './BoardView'
+import { CalendarView } from './CalendarView'
 import { DbContext, type DatabaseInfo, type DbContextValue } from './context'
 import { useLiveDoc, useLiveDocs, useViewQuery } from './hooks'
 import { RowPage } from './RowPage'
@@ -83,7 +84,14 @@ export function DatabaseView({ host, registry, dbId, databases, header, renderRo
           total={result?.total ?? 0}
         />
         {error && <div role="alert" className="px-4 py-2 text-sm text-destructive">{t('error.generic', { message: error })}</div>}
-        {result && (view.type === 'board' ? <BoardView view={view} result={result} /> : <TableView view={view} result={result} />)}
+        {result &&
+          (view.type === 'board' ? (
+            <BoardView view={view} result={result} />
+          ) : view.type === 'calendar' ? (
+            <CalendarView view={view} result={result} />
+          ) : (
+            <TableView view={view} result={result} />
+          ))}
         <RowPage rowId={openRowId} onClose={() => setOpenRowId(null)} renderBody={renderRowBody} />
       </div>
     </DbContext.Provider>

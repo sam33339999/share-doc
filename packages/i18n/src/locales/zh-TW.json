@@ -156,7 +156,19 @@
       "percent_not_empty": "有值比例（%）",
       "show_original": "顯示原始值",
       "show_unique": "顯示不重複的值"
-    }
+    },
+    "calendarView": "日曆",
+    "addCalendar": "日曆",
+    "dateProp": "日期欄位",
+    "chooseDateProp": "選擇日期欄位…",
+    "calendarNeedsDate": "日曆要依照一個「日期」欄位排列。",
+    "noDateProp": "先新增一個「日期」欄位，才能使用日曆。",
+    "noDate": "沒有日期（{{count}}）：拖進日曆就會設定日期",
+    "today": "今天",
+    "prevMonth": "上個月",
+    "nextMonth": "下個月",
+    "calendarAdd": "在 {{day}} 新增",
+    "addDateProp": "新增日期欄位"
   },
   "switcher": {
     "title": "快速切換",

@@ -156,7 +156,19 @@
       "percent_not_empty": "Percent not empty",
       "show_original": "Show original",
       "show_unique": "Show unique"
-    }
+    },
+    "calendarView": "Calendar",
+    "addCalendar": "Calendar",
+    "dateProp": "Date property",
+    "chooseDateProp": "Choose a date property…",
+    "calendarNeedsDate": "A calendar is laid out by a date property.",
+    "noDateProp": "Add a date property to use the calendar.",
+    "noDate": "No date ({{count}}): drag onto the calendar to set one",
+    "today": "Today",
+    "prevMonth": "Previous month",
+    "nextMonth": "Next month",
+    "calendarAdd": "Add on {{day}}",
+    "addDateProp": "Add a date property"
   },
   "switcher": {
     "title": "Quick switcher",

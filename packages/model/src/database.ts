@@ -44,7 +44,7 @@ export interface PropDef {
   limit?: number
 }
 
-export type ViewType = 'table' | 'board'
+export type ViewType = 'table' | 'board' | 'calendar'
 
 export interface FilterDef {
   prop: string
@@ -66,6 +66,8 @@ export interface ViewDef {
   filterMode: 'and' | 'or'
   sorts: SortDef[]
   groupBy: string | null
+  /** 日曆檢視：依哪個日期欄位排在格子裡。 */
+  dateProp: string | null
   hidden: string[]
   widths: Record<string, number>
 }
@@ -159,6 +161,7 @@ export function deleteProp(doc: Y.Doc, id: string) {
         filters: v.filters.filter((f) => f.prop !== id),
         sorts: v.sorts.filter((s) => s.prop !== id),
         groupBy: v.groupBy === id ? null : v.groupBy,
+        dateProp: v.dateProp === id ? null : v.dateProp,
         hidden: v.hidden.filter((h) => h !== id),
       })
     }
@@ -269,6 +272,7 @@ export function readViews(doc: Y.Doc): ViewDef[] {
       filterMode: (m.get('filterMode') as 'and' | 'or') ?? 'and',
       sorts: (m.get('sorts') as SortDef[]) ?? [],
       groupBy: (m.get('groupBy') as string | null) ?? null,
+      dateProp: (m.get('dateProp') as string | null) ?? null,
       hidden: (m.get('hidden') as string[]) ?? [],
       widths: (m.get('widths') as Record<string, number>) ?? {},
     })
@@ -276,13 +280,13 @@ export function readViews(doc: Y.Doc): ViewDef[] {
   return out.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1))
 }
 
-export function addView(doc: Y.Doc, type: ViewType, name: string, groupBy: string | null = null): string {
+export function addView(doc: Y.Doc, type: ViewType, name: string, groupBy: string | null = null, dateProp: string | null = null): string {
   const id = newId()
   const order = lastOrder(readViews(doc).map((v) => v.order))
   doc.transact(() => {
     const m = new Y.Map<unknown>()
     viewsMap(doc).set(id, m)
-    setAll(m, { name, type, order, filters: [], filterMode: 'and', sorts: [], groupBy, hidden: [], widths: {} })
+    setAll(m, { name, type, order, filters: [], filterMode: 'and', sorts: [], groupBy, dateProp, hidden: [], widths: {} })
   })
   return id
 }

@@ -10,7 +10,7 @@ import {
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/components/popover'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ArrowUpDown, Columns3, Filter, KanbanSquare, Layers, Plus, Table2, X } from 'lucide-react'
+import { ArrowUpDown, CalendarDays, Columns3, Filter, KanbanSquare, Layers, Plus, Table2, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useDb } from './context'
 
@@ -182,7 +182,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
                 onDoubleClick={() => setRenaming(v.id)}
                 data-testid="view-tab"
               >
-                {v.type === 'board' ? <KanbanSquare className="size-4" /> : <Table2 className="size-4" />}
+                {v.type === 'board' ? <KanbanSquare className="size-4" /> : v.type === 'calendar' ? <CalendarDays className="size-4" /> : <Table2 className="size-4" />}
                 {renaming === v.id ? (
                   <input
                     autoFocus
@@ -228,6 +228,12 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
             >
               <KanbanSquare /> {t('database.addBoard')}
             </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid="add-calendar"
+              onSelect={() => onSelectView(addView(doc, 'calendar', t('database.calendarView'), null, props.find((p) => p.type === 'date')?.id ?? null))}
+            >
+              <CalendarDays /> {t('database.addCalendar')}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -240,23 +246,43 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
       <ToolButton icon={<ArrowUpDown />} label={t('database.sort')} active={view.sorts.length > 0} testId="sort-button">
         <SortEditor view={view} />
       </ToolButton>
-      <ToolButton icon={<Layers />} label={t('database.group')} active={!!view.groupBy} testId="group-button">
-        <div className="flex flex-col gap-2">
+      {view.type === 'calendar' ? (
+        <ToolButton icon={<CalendarDays />} label={t('database.dateProp')} active={!!view.dateProp} testId="date-prop-button">
           <select
             className={sel}
-            value={view.groupBy ?? ''}
-            onChange={(e) => updateView(doc, view.id, { groupBy: e.target.value || null })}
-            data-testid="group-select"
+            value={view.dateProp ?? ''}
+            onChange={(e) => updateView(doc, view.id, { dateProp: e.target.value || null })}
+            data-testid="date-prop-select"
           >
-            {view.type !== 'board' && <option value="">{t('database.noGroup')}</option>}
-            {groupable.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+            <option value="">{t('database.chooseDateProp')}</option>
+            {props
+              .filter((p) => p.type === 'date')
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
           </select>
-        </div>
-      </ToolButton>
+        </ToolButton>
+      ) : (
+        <ToolButton icon={<Layers />} label={t('database.group')} active={!!view.groupBy} testId="group-button">
+          <div className="flex flex-col gap-2">
+            <select
+              className={sel}
+              value={view.groupBy ?? ''}
+              onChange={(e) => updateView(doc, view.id, { groupBy: e.target.value || null })}
+              data-testid="group-select"
+            >
+              {view.type !== 'board' && <option value="">{t('database.noGroup')}</option>}
+              {groupable.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </ToolButton>
+      )}
       <ToolButton icon={<Columns3 />} label={t('database.properties')} testId="props-button">
         <div className="flex flex-col gap-1">
           {props.filter((p) => p.type !== 'title').map((p) => (
