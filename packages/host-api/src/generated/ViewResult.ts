@@ -22,4 +22,8 @@ propErrors: { [key in string]: string },
 /**
  * 篩選前的資料列總數。
  */
-total: number, };
+total: number, 
+/**
+ * 相簿檢視：rowId → 封面圖片的 blob ID（沒有封面的列不會出現）。
+ */
+covers?: { [key in string]: string }, };

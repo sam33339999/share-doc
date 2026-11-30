@@ -20,6 +20,7 @@ function fakeHost() {
     },
     putBlob: async () => ({ id: 'x', mime: 'x', size: 0 }),
     getBlob: async () => null,
+    blobStatus: async () => ({}),
     queryView: async () => ({ viewId: null, rows: [], computed: {}, propErrors: {}, total: 0 }),
     checkFormula: async () => ({ ok: true }),
     gifInfo: async () => {

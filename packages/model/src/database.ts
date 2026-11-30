@@ -5,10 +5,10 @@ import { newId } from './ids'
 
 export type PropType =
   | 'title' | 'text' | 'number' | 'select' | 'multi_select' | 'date' | 'checkbox' | 'url'
-  | 'relation' | 'rollup' | 'formula'
+  | 'relation' | 'rollup' | 'formula' | 'person' | 'file'
 
 export const PROP_TYPES: PropType[] = [
-  'text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'relation', 'rollup', 'formula',
+  'text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'file', 'relation', 'rollup', 'formula',
 ]
 
 export const ROLLUP_FNS = [
@@ -44,7 +44,7 @@ export interface PropDef {
   limit?: number
 }
 
-export type ViewType = 'table' | 'board' | 'calendar'
+export type ViewType = 'table' | 'board' | 'calendar' | 'list' | 'gallery'
 
 export interface FilterDef {
   prop: string
@@ -70,6 +70,8 @@ export interface ViewDef {
   dateProp: string | null
   hidden: string[]
   widths: Record<string, number>
+  /** 相簿檢視的封面：'body'（正文的第一張圖）或 file 欄位的 ID；null 是不顯示。 */
+  cover: string | null
 }
 
 export const TITLE_PROP = 'title'
@@ -275,18 +277,26 @@ export function readViews(doc: Y.Doc): ViewDef[] {
       dateProp: (m.get('dateProp') as string | null) ?? null,
       hidden: (m.get('hidden') as string[]) ?? [],
       widths: (m.get('widths') as Record<string, number>) ?? {},
+      cover: (m.get('cover') as string | null) ?? null,
     })
   })
   return out.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1))
 }
 
-export function addView(doc: Y.Doc, type: ViewType, name: string, groupBy: string | null = null, dateProp: string | null = null): string {
+export function addView(
+  doc: Y.Doc,
+  type: ViewType,
+  name: string,
+  groupBy: string | null = null,
+  dateProp: string | null = null,
+  extra: { hidden?: string[]; cover?: string | null } = {},
+): string {
   const id = newId()
   const order = lastOrder(readViews(doc).map((v) => v.order))
   doc.transact(() => {
     const m = new Y.Map<unknown>()
     viewsMap(doc).set(id, m)
-    setAll(m, { name, type, order, filters: [], filterMode: 'and', sorts: [], groupBy, dateProp, hidden: [], widths: {} })
+    setAll(m, { name, type, order, filters: [], filterMode: 'and', sorts: [], groupBy, dateProp, hidden: extra.hidden ?? [], widths: {}, cover: extra.cover ?? null })
   })
   return id
 }
@@ -311,6 +321,8 @@ export function filterOps(type: PropType): string[] {
       return ['is', 'is_not', 'is_empty', 'is_not_empty']
     case 'multi_select':
     case 'relation':
+    case 'person':
+    case 'file':
       return ['contains', 'not_contains', 'is_empty', 'is_not_empty']
     case 'date':
       return ['is', 'before', 'after', 'on_or_before', 'on_or_after', 'is_empty', 'is_not_empty']
@@ -351,7 +363,7 @@ export function linkedRowIds(prop: Pick<PropDef, 'limit'>, value: unknown, exist
 // checkbox 是 'true' / 'false'。
 
 /** 看板可以用來分組的欄位型別。 */
-export const BOARD_GROUP_TYPES: readonly PropType[] = ['select', 'multi_select', 'relation', 'checkbox']
+export const BOARD_GROUP_TYPES: readonly PropType[] = ['select', 'multi_select', 'person', 'relation', 'checkbox']
 
 /** 在某一欄按「新增」時，新列的分組欄位值。 */
 export function boardColumnValue(type: PropType, key: string): unknown {
@@ -376,7 +388,8 @@ export function boardMoveValue(
 ): unknown {
   if (prop.type === 'checkbox' || prop.type === 'select') return boardColumnValue(prop.type, to) ?? null
   if (isSingleValue(prop)) return to ? [to] : null
-  const ids = (prop.type === 'relation' ? linkedRowIds(prop, current, exists) : selectedOptionIds(prop, current)).filter((id) => id !== from)
+  // relation、person：exists 判斷目標列 / 人員是否存在；選項則看欄位自己的 options
+  const ids = (prop.type === 'relation' || prop.type === 'person' ? linkedRowIds({}, current, exists) : selectedOptionIds(prop, current)).filter((id) => id !== from)
   if (to && !ids.includes(to)) ids.push(to)
   return ids
 }

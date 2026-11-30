@@ -4,7 +4,7 @@ import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
-import type { Blob, BlobRef, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
+import type { Blob, BlobRef, BlobStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
 
 /**
  * UI 與平台之間唯一的介面。UI 套件只能依賴這個介面，
@@ -33,6 +33,8 @@ export interface Host {
   // ── Blob ──
   putBlob(data: Uint8Array, mime: string): Promise<BlobRef>
   getBlob(id: string): Promise<Blob | null>
+  /** 每個 blob 的同步狀態（見 BlobStatus）。只看本機和已知的 Relay 狀態，不會下載。 */
+  blobStatus(ids: string[]): Promise<Record<string, BlobStatus>>
 
   // ── Database（計算在 Rust 端） ──
   /** 執行檢視：篩選、排序、分組，以及 relation / rollup / formula 的計算結果。呼叫前要先把 update 都送出去（DocRegistry.flush）。 */
@@ -114,6 +116,13 @@ export interface ImportReport {
   rows: number
   blobs: number
   warnings: string[]
+}
+
+/** 依「本機有沒有」「有沒有開同步」「Relay 上有沒有」決定 BlobStatus（各個 Host 共用）。 */
+export function blobStatusOf(local: boolean, syncing: boolean, remote: boolean): BlobStatus {
+  if (!syncing) return local ? 'local' : 'missing'
+  if (local) return remote ? 'synced' : 'pending'
+  return remote ? 'remote' : 'missing'
 }
 
 /** 檢查同步設定；不合法時丟出錯誤（訊息給使用者看）。 */

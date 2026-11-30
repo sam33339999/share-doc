@@ -107,6 +107,10 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       return backend.putBlob(bytes(args[0], 'data'), str(args[1], 'mime'))
     case 'getBlob':
       return backend.getBlob(str(args[0], 'id'))
+    case 'blobStatus': {
+      if (!Array.isArray(args[0])) throw new TypeError('ids 必須是陣列')
+      return backend.blobStatus(args[0].map((x, i) => str(x, `ids[${i}]`)))
+    }
     case 'queryView':
       return backend.queryView(str(args[0], 'dbId'), str(args[1], 'viewId'))
     case 'gifInfo':

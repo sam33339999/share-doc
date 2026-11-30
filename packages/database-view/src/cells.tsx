@@ -12,6 +12,8 @@ import { Check, ExternalLink, Maximize2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { optionClass } from './colors'
 import { useDb } from './context'
+import { FileCell } from './files'
+import { PersonEditor } from './people'
 
 export function OptionBadge({ name, color, className }: { name: string; color?: string; className?: string }) {
   return (
@@ -244,6 +246,10 @@ export function Cell({ prop, rowId, values, compact }: { prop: PropDef; rowId: s
       return <SelectEditor prop={prop} rowId={rowId} value={value} multi={prop.type === 'multi_select'} />
     case 'relation':
       return <RelationEditor prop={prop} rowId={rowId} value={value} />
+    case 'person':
+      return <PersonEditor prop={prop} rowId={rowId} value={value} />
+    case 'file':
+      return <FileCell prop={prop} rowId={rowId} value={value} />
     case 'rollup':
     case 'formula':
       return <ComputedCell prop={prop} rowId={rowId} />

@@ -1,9 +1,12 @@
 import type { DocRegistry, Host } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
-import { addRow, initDatabase, readProps, readViews } from '@share-doc/model'
+import { addRow, initDatabase, peopleMap, readPeople, readProps, readViews, type Person } from '@share-doc/model'
+import type * as Y from 'yjs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BoardView } from './BoardView'
 import { CalendarView } from './CalendarView'
+import { GalleryView } from './GalleryView'
+import { ListView } from './ListView'
 import { DbContext, type DatabaseInfo, type DbContextValue } from './context'
 import { useLiveDoc, useLiveDocs, useViewQuery } from './hooks'
 import { RowPage } from './RowPage'
@@ -25,13 +28,33 @@ export interface DatabaseViewProps {
   /** 打開時要直接點開的資料列（例如從搜尋結果跳過來）。 */
   initialRow?: string | null
   onInitialRowOpened?: () => void
+  /** Workspace Doc（人員清單）。 */
+  workspace: Y.Doc
+  /** 目前在線的共編者名稱。 */
+  onlineNames?: () => string[]
+}
+
+/** 人員清單（人員改名、新增時更新）。 */
+function usePeople(workspace: Y.Doc): Person[] {
+  const [people, setPeople] = useState(() => readPeople(workspace))
+  useEffect(() => {
+    const m = peopleMap(workspace)
+    const update = () => setPeople(readPeople(workspace))
+    update()
+    m.observeDeep(update)
+    return () => m.unobserveDeep(update)
+  }, [workspace])
+  return people
 }
 
 const viewKey = (db: string) => `sd:db-view:${db}`
 
-export function DatabaseView({ host, registry, dbId, databases, header, footer, renderRowBody, initialRow, onInitialRowOpened }: DatabaseViewProps) {
+export function DatabaseView({
+  host, registry, dbId, databases, header, footer, renderRowBody, initialRow, onInitialRowOpened, workspace, onlineNames,
+}: DatabaseViewProps) {
   const t = useT()
   const { doc, version } = useLiveDoc(registry, dbId)
+  const people = usePeople(workspace)
   const [viewId, setViewId] = useState<string | null>(() => localStorage.getItem(viewKey(dbId)))
   const [openRowId, setOpenRowId] = useState<string | null>(null)
 
@@ -51,7 +74,9 @@ export function DatabaseView({ host, registry, dbId, databases, header, footer, 
   const view = views.find((v) => v.id === viewId) ?? views[0]
   const targetIds = useMemo(() => props.flatMap((p) => (p.type === 'relation' && p.target ? [p.target] : [])), [props])
   const { docs: targets, version: targetVersion } = useLiveDocs(registry, targetIds)
-  const { result, error } = useViewQuery(host, registry, dbId, view?.id ?? null, version * 1000 + targetVersion)
+  // 人員改名也要重新查詢（公式、排序、分組用的是名稱）
+  const peopleKey = people.map((p) => `${p.id}:${p.name}`).join('|')
+  const { result, error } = useViewQuery(host, registry, dbId, view?.id ?? null, `${version}:${targetVersion}:${peopleKey}`)
 
   const selectView = (id: string) => {
     setViewId(id)
@@ -69,6 +94,9 @@ export function DatabaseView({ host, registry, dbId, databases, header, footer, 
         databases,
         computed: (rowId, propId) => result?.computed[rowId]?.[propId],
         openRow: setOpenRowId,
+        workspace,
+        people,
+        onlineNames: onlineNames ?? (() => []),
       }
     : null
 
@@ -91,6 +119,10 @@ export function DatabaseView({ host, registry, dbId, databases, header, footer, 
             <BoardView view={view} result={result} />
           ) : view.type === 'calendar' ? (
             <CalendarView view={view} result={result} />
+          ) : view.type === 'list' ? (
+            <ListView view={view} result={result} />
+          ) : view.type === 'gallery' ? (
+            <GalleryView view={view} result={result} />
           ) : (
             <TableView view={view} result={result} />
           ))}

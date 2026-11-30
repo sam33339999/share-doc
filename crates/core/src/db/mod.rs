@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::{Result, Workspace};
 use formula::{Context, Expr, FormulaError};
-use model::{read_database, relation_ids, stored_value, DatabaseSnapshot, Filter, PropDef, PropKind, RowData};
+use model::{fill_people, file_entries, read_database, read_people, relation_ids, stored_value, DatabaseSnapshot, Filter, PropDef, PropKind, RowData};
 use value::{DateValue, Value};
 
 /// relation 的目標 Database 最多往下追幾層（rollup 指向另一個 rollup 時）。
@@ -69,6 +69,10 @@ pub struct ViewResult {
     pub prop_errors: HashMap<String, String>,
     /// 篩選前的資料列總數。
     pub total: u32,
+    /// 相簿檢視：rowId → 封面圖片的 blob ID（沒有封面的列不會出現）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub covers: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -108,11 +112,19 @@ struct Engine {
     parsed: HashMap<(String, String), std::result::Result<Expr, FormulaError>>,
 }
 
+/// 讀一個資料庫，person 欄位填好 workspace 的人員清單。
+pub fn snapshot(ws: &mut Workspace, id: &str) -> Result<DatabaseSnapshot> {
+    let people = read_people(ws.doc(crate::schema::WORKSPACE_DOC)?);
+    let mut snap = read_database(id, ws.doc(id)?);
+    fill_people(&mut snap, &people);
+    Ok(snap)
+}
+
 fn load(ws: &mut Workspace, id: &str, depth: usize, out: &mut HashMap<String, DatabaseSnapshot>) -> Result<()> {
     if out.contains_key(id) || depth > MAX_DEPTH {
         return Ok(());
     }
-    let snap = read_database(id, ws.doc(id)?);
+    let snap = snapshot(ws, id)?;
     let targets: Vec<String> = snap.props.iter().filter_map(|p| p.target.clone()).collect();
     out.insert(id.to_string(), snap);
     for t in targets {
@@ -245,7 +257,7 @@ impl Engine {
 
         // 以 ID 比對的型別
         match def.kind {
-            PropKind::Select | PropKind::MultiSelect | PropKind::Relation => {
+            PropKind::Select | PropKind::MultiSelect | PropKind::Person | PropKind::Relation => {
                 let ids: Vec<String> = match raw {
                     Some(J::String(s)) if !s.is_empty() => vec![s.clone()],
                     other => relation_ids(other),
@@ -321,6 +333,11 @@ impl Engine {
                 }?;
                 def.option_index(&first).map(|i| SortKey::Index(i))
             }
+            // 人員依名稱（清單本身就是依名稱排序）
+            PropKind::Person => {
+                let first = relation_ids(row.values.get(prop)).into_iter().find_map(|id| def.option_index(&id))?;
+                Some(SortKey::Index(first))
+            }
             _ => {
                 let v = self.value(db, &row.id, prop).ok()?;
                 if v.is_empty() { None } else { Some(SortKey::Value(v)) }
@@ -388,7 +405,7 @@ fn rollup(func: &str, ids: &[String], vals: Vec<Value>) -> std::result::Result<V
 
 /// 檢查 formula 語法（給編輯器即時提示用）。也會檢查引用的欄位是否存在。
 pub fn check_formula(ws: &mut Workspace, db_id: &str, expression: &str) -> Result<FormulaCheck> {
-    let snap = read_database(db_id, ws.doc(db_id)?);
+    let snap = snapshot(ws, db_id)?;
     let r = formula::parse(expression).and_then(|e| {
         formula::check_functions(&e)?;
         let mut refs = vec![];
@@ -447,7 +464,7 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
     // 分組
     let groups = view.as_ref().and_then(|v| v.group_by.as_ref()).and_then(|gp| snap.prop(gp).cloned()).map(|gp| {
         let mut groups: Vec<Group> = match gp.kind {
-            PropKind::Select | PropKind::MultiSelect => gp
+            PropKind::Select | PropKind::MultiSelect | PropKind::Person => gp
                 .options
                 .iter()
                 .map(|o| Group { key: o.id.clone(), label: o.name.clone(), rows: vec![] })
@@ -471,7 +488,7 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
         };
         for r in &rows {
             let keys: Vec<(String, String)> = match gp.kind {
-                PropKind::Select | PropKind::MultiSelect => {
+                PropKind::Select | PropKind::MultiSelect | PropKind::Person => {
                     let ids: Vec<String> = match r.values.get(&gp.id) {
                         Some(serde_json::Value::String(s)) => vec![s.clone()],
                         other => relation_ids(other),
@@ -507,7 +524,7 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
                 }
             }
         }
-        if !matches!(gp.kind, PropKind::Select | PropKind::MultiSelect | PropKind::Checkbox | PropKind::Relation) {
+        if !matches!(gp.kind, PropKind::Select | PropKind::MultiSelect | PropKind::Person | PropKind::Checkbox | PropKind::Relation) {
             groups.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
         }
         groups
@@ -542,6 +559,25 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
         }
     }
 
+    // 相簿的封面
+    let covers = match view.as_ref().filter(|v| v.kind == "gallery").and_then(|v| v.cover.clone()) {
+        None => None,
+        Some(cover) => {
+            let mut out = HashMap::new();
+            for r in &rows {
+                let id = if cover == "body" {
+                    first_image(&crate::schema::note_body(ws.doc(&r.id)?))
+                } else {
+                    file_entries(r.values.get(&cover)).into_iter().find(|f| f.mime.starts_with("image/")).map(|f| f.id)
+                };
+                if let Some(id) = id {
+                    out.insert(r.id.clone(), id);
+                }
+            }
+            Some(out)
+        }
+    };
+
     Ok(ViewResult {
         view_id: view.map(|v| v.id),
         rows: rows.into_iter().map(|r| r.id).collect(),
@@ -549,5 +585,42 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
         computed,
         prop_errors,
         total: snap.rows.len() as u32,
+        covers,
     })
+}
+
+/// 正文裡第一張圖片 `![…](blob:<id>)` 的 blob ID（程式碼區塊裡的不算）。
+pub fn first_image(body: &str) -> Option<String> {
+    let mut fence: Option<&str> = None;
+    for line in body.lines() {
+        let t = line.trim_start();
+        let marker = if t.starts_with("```") { Some("```") } else if t.starts_with("~~~") { Some("~~~") } else { None };
+        match (fence, marker) {
+            (None, Some(m)) => {
+                fence = Some(m);
+                continue;
+            }
+            (Some(f), Some(m)) if f == m => {
+                fence = None;
+                continue;
+            }
+            (Some(_), _) => continue,
+            _ => {}
+        }
+        let mut rest = line;
+        while let Some(i) = rest.find("](blob:") {
+            let before = &rest[..i];
+            let after = &rest[i + 7..];
+            // 這個 ]( 對應的 [ 前面要是 !（圖片），不是一般的連結
+            let is_image = before.rfind('[').is_some_and(|j| j > 0 && before.as_bytes()[j - 1] == b'!' && !before[j..].contains(']'));
+            if is_image && after.len() >= 65 && after.as_bytes()[64] == b')' {
+                let id = &after[..64];
+                if crate::blob::is_valid_blob_id(id) {
+                    return Some(id.to_string());
+                }
+            }
+            rest = &rest[i + 7..];
+        }
+    }
+    None
 }

@@ -34,8 +34,8 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
 }
 
 export function DatabasePage({ node }: { node: TreeNode }) {
-  const { host, registry } = useHost()
-  const { tree } = useWorkspace()
+  const { host, registry, presence } = useHost()
+  const { tree, doc: workspace } = useWorkspace()
   const pending = useNav((s) => s.pendingRow)
   useRowRenameTracking(node.id, useYDoc(node.id))
   const databases = useMemo(
@@ -51,6 +51,8 @@ export function DatabasePage({ node }: { node: TreeNode }) {
       registry={registry}
       dbId={node.id}
       databases={databases}
+      workspace={workspace}
+      onlineNames={() => presence.onlineUsers().map((u) => u.name)}
       renderRowBody={(rowId) => <RowBody dbId={node.id} rowId={rowId} />}
       initialRow={pending?.db === node.id ? pending.row : null}
       onInitialRowOpened={() => useNav.setState({ pendingRow: null })}

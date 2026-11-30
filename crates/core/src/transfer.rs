@@ -5,8 +5,13 @@
 //! <資料夾>/<資料庫標題>/_database.yaml   欄位和檢視（JSON，JSON 本身就是合法的 YAML）
 //! <資料夾>/<資料庫標題>/<資料列標題>.md  欄位值放在 frontmatter（以欄位名稱為 key），下面是正文
 //! assets/<blobId>.<副檔名>
-//! .share-doc/manifest.json              ID 和順序，讓重新匯入時可以完整還原
+//! .share-doc/manifest.json              ID 和順序（以及人員清單），讓重新匯入時可以完整還原
 //! ```
+//!
+//! 資料列的 frontmatter：select / multi_select 寫選項名稱，relation 寫 `[[列標題]]`，
+//! person 寫人員名稱，file 寫 `{ "name", "path", "mime" }`（path 是相對於那個 .md 的 assets 路徑）。
+//!
+//! manifest 的版本：1 = 最初的格式；2 = 加上 `people`、person 和 file 欄位（v0.7.0）。兩種都能匯入。
 //!
 //! 沒有 manifest 的資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾，.md 變成筆記，圖片變成 blob。
 //! 垃圾桶裡的項目不會匯出。
@@ -18,11 +23,13 @@ use serde_json::{json, Value as J};
 use yrs::{Any, Doc, Map, MapPrelim, MapRef, Out, ReadTxn, Text, Transact};
 
 use crate::blob::{blob_id, is_valid_blob_id};
-use crate::db::model::{any_to_json, read_database, PropKind};
+use crate::db::model::{any_to_json, file_entries, read_database, read_people, PropKind};
 use crate::schema::{encode_state, insert_node, new_doc, note_body, read_nodes, NodeInfo, NodeKind, NODES, NOTE_BODY, NOTE_PROPS, WORKSPACE_DOC};
 use crate::{Error, Result, Workspace};
 
 pub const MANIFEST_PATH: &str = ".share-doc/manifest.json";
+/// 匯出格式的版本（見檔案開頭的說明）。
+pub const MANIFEST_VERSION: u32 = 2;
 
 #[derive(Debug, Clone)]
 pub struct ExportFile {
@@ -41,6 +48,17 @@ pub struct ExportBundle {
 struct Manifest {
     version: u32,
     nodes: Vec<ManifestNode>,
+    /// 整個 workspace 的人員清單（person 欄位用；匯入時保留 ID 和顏色）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    people: Vec<ManifestPerson>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ManifestPerson {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    color: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -186,9 +204,7 @@ fn rewrite_blob_links(body: &str, depth: usize, ext_of: &dyn Fn(&str) -> Option<
         let after = &rest[i + 7..];
         let id: String = after.chars().take(64).collect();
         if is_valid_blob_id(&id) && after[64..].starts_with(')') {
-            let ext = ext_of(&id).unwrap_or_else(|| "bin".into());
-            let path = format!("assets/{id}.{ext}");
-            used.insert(id.clone(), path.clone());
+            let path = asset_path(&id, None, ext_of, used);
             out.push_str(&format!("{prefix}{path}"));
             rest = &after[64..];
         } else {
@@ -198,6 +214,21 @@ fn rewrite_blob_links(body: &str, depth: usize, ext_of: &dyn Fn(&str) -> Option<
     }
     out.push_str(rest);
     out
+}
+
+/// blob 匯出後的路徑（`assets/<id>.<副檔名>`）。同一個 blob 只會有一個路徑：已經決定過的就沿用。
+/// 副檔名依 MIME；認不得的 MIME 用原本的檔名的副檔名（file 欄位），再不行就是 bin。
+fn asset_path(id: &str, file_name: Option<&str>, ext_of: &dyn Fn(&str) -> Option<String>, used: &mut BTreeMap<String, String>) -> String {
+    if let Some(p) = used.get(id) {
+        return p.clone();
+    }
+    let from_name = file_name
+        .and_then(|n| n.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()))
+        .filter(|e| !e.is_empty() && e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()));
+    let ext = ext_of(id).filter(|e| e != "bin").or(from_name).unwrap_or_else(|| "bin".into());
+    let path = format!("assets/{id}.{ext}");
+    used.insert(id.to_string(), path.clone());
+    path
 }
 
 fn note_props_json<T: ReadTxn>(txn: &T, m: &MapRef) -> Vec<(String, J)> {
@@ -260,7 +291,12 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
 
     let mut bundle = ExportBundle::default();
     let mut assets: BTreeMap<String, String> = BTreeMap::new();
-    let mut manifest = Manifest { version: 1, nodes: vec![] };
+    let people = read_people(ws.doc(WORKSPACE_DOC)?);
+    let mut manifest = Manifest {
+        version: MANIFEST_VERSION,
+        nodes: vec![],
+        people: people.iter().map(|p| ManifestPerson { id: p.id.clone(), name: p.name.clone(), color: p.color.clone() }).collect(),
+    };
 
     for n in order {
         let path = paths[&n.id].clone();
@@ -278,7 +314,7 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                 bundle.files.push(ExportFile { path, data: format!("{}{}", frontmatter(&props), body).into_bytes() });
             }
             NodeKind::Database => {
-                let snap = read_database(&n.id, ws.doc(&n.id)?);
+                let snap = crate::db::snapshot(ws, &n.id)?;
                 let schema = database_json(ws.doc(&n.id)?);
                 bundle.files.push(ExportFile { path: format!("{path}/_database.yaml"), data: serde_json::to_vec_pretty(&schema).unwrap() });
                 let titles = |db: &str, ws: &mut Workspace| -> Result<HashMap<String, String>> {
@@ -302,9 +338,21 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                         let v = match (p.kind, raw) {
                             (PropKind::Title | PropKind::Rollup | PropKind::Formula, _) | (_, None) => continue,
                             (PropKind::Select, Some(J::String(id))) => p.option(id).map(|o| J::String(o.name.clone())).unwrap_or(J::Null),
-                            (PropKind::MultiSelect, Some(J::Array(a))) => J::Array(
+                            (PropKind::MultiSelect | PropKind::Person, Some(J::Array(a))) => J::Array(
                                 a.iter().filter_map(|v| v.as_str()).filter_map(|id| p.option(id)).map(|o| J::String(o.name.clone())).collect(),
                             ),
+                            (PropKind::File, raw @ Some(_)) => {
+                                let prefix = "../".repeat(depth + 1);
+                                J::Array(
+                                    file_entries(raw)
+                                        .into_iter()
+                                        .map(|f| {
+                                            let path = asset_path(&f.id, Some(&f.name), &ext_of, &mut assets);
+                                            json!({ "name": f.name, "path": format!("{prefix}{path}"), "mime": f.mime })
+                                        })
+                                        .collect(),
+                                )
+                            }
                             (PropKind::Relation, Some(J::Array(a))) => {
                                 // 跟查詢端一樣：去掉重複和不存在的列，「只能連一筆」只匯出第一筆
                                 let t = p.target.as_ref().and_then(|t| target_titles.get(t));
@@ -612,8 +660,9 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
         }
     }
 
-    // 3. Workspace Doc（檔案樹）
+    // 3. Workspace Doc（檔案樹、人員清單）。人員在讀資料列時可能還會增加，所以最後才編碼。
     let tree = new_doc();
+    let people_map = tree.get_or_insert_map("people");
     {
         let map = tree.get_or_insert_map(NODES);
         let mut txn = tree.transact_mut();
@@ -621,7 +670,22 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
             insert_node(&mut txn, &map, &NodeInfo { id: n.id.clone(), kind: n.kind, title: n.title.clone(), parent: n.parent.clone(), order: n.order.clone(), trashed: false });
         }
     }
-    plan.docs.push((WORKSPACE_DOC.to_string(), encode_state(&tree)));
+    // 名稱（小寫）→ 人員 ID
+    let mut person_of: HashMap<String, String> = HashMap::new();
+    let add_person = |id: &str, name: &str, color: &str, person_of: &mut HashMap<String, String>| {
+        let m = people_map.insert(&mut tree.transact_mut(), id, MapPrelim::default());
+        let mut txn = tree.transact_mut();
+        m.insert(&mut txn, "name", name);
+        if !color.is_empty() {
+            m.insert(&mut txn, "color", color);
+        }
+        person_of.entry(name.trim().to_lowercase()).or_insert_with(|| id.to_string());
+    };
+    for p in manifest.as_ref().map(|m| m.people.as_slice()).unwrap_or_default() {
+        if crate::workspace::is_valid_doc_id(&p.id) && !p.name.trim().is_empty() {
+            add_person(&p.id, &p.name, &p.color, &mut person_of);
+        }
+    }
 
     // relation 用標題找資料列：先記下每個資料庫的 (標題 → rowId)
     let mut row_title_index: HashMap<String, HashMap<String, String>> = HashMap::new();
@@ -742,6 +806,60 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                                         .unwrap_or_default(),
                                 )
                             }
+                            "person" => {
+                                let mut seen = HashSet::new();
+                                let mut ids = vec![];
+                                for name in v.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>()).unwrap_or_default() {
+                                    if name.trim().is_empty() {
+                                        continue;
+                                    }
+                                    let id = match person_of.get(&name.trim().to_lowercase()) {
+                                        Some(id) => id.clone(),
+                                        None => {
+                                            let id = new_id();
+                                            add_person(&id, name.trim(), "", &mut person_of);
+                                            id
+                                        }
+                                    };
+                                    if seen.insert(id.clone()) {
+                                        ids.push(J::String(id));
+                                    }
+                                }
+                                J::Array(ids)
+                            }
+                            "file" => {
+                                let mut out = vec![];
+                                for f in v.as_array().cloned().unwrap_or_default() {
+                                    let (rel, name, mime) = match &f {
+                                        J::String(p) => (p.clone(), p.rsplit('/').next().unwrap_or(p).to_string(), String::new()),
+                                        J::Object(o) => (
+                                            o.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                            o.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                            o.get("mime").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        ),
+                                        _ => continue,
+                                    };
+                                    let full = join(&n.path, &rel);
+                                    let Some((_, data)) = files.iter().find(|(q, _)| *q == full) else {
+                                        plan.warnings.push(format!("{path}：找不到檔案「{rel}」"));
+                                        continue;
+                                    };
+                                    let mime = if mime.is_empty() { mime_for_path(&full).unwrap_or("application/octet-stream").to_string() } else { mime };
+                                    let id = match blob_of_path.get(&full) {
+                                        Some(id) => id.clone(),
+                                        None => {
+                                            // 副檔名認不得的檔案（例如 .docx）不會在第 1 步被當成 blob，這裡補上
+                                            let id = blob_id(data);
+                                            blob_of_path.insert(full.clone(), id.clone());
+                                            plan.blobs.push((mime.clone(), data.to_vec()));
+                                            id
+                                        }
+                                    };
+                                    let name = if name.is_empty() { rel.rsplit('/').next().unwrap_or("").to_string() } else { name };
+                                    out.push(json!({ "id": id, "name": name, "mime": mime, "size": data.len() }));
+                                }
+                                J::Array(out)
+                            }
                             "title" | "rollup" | "formula" => J::Null,
                             _ => v.clone(),
                         };
@@ -761,6 +879,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
             }
         }
     }
+    plan.docs.push((WORKSPACE_DOC.to_string(), encode_state(&tree)));
     if plan.docs.len() > 100_000 {
         return Err(Error::Invalid("檔案太多".into()));
     }

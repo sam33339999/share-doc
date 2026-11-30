@@ -306,7 +306,7 @@ impl crate::Workspace {
                         self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Database, title: n.title.clone(), body: String::new(), db_id: None });
                     }
                     let rows_changed = dirty.contains(&n.id) || !self.search.rows_of.contains_key(&n.id);
-                    let snap = crate::db::model::read_database(&n.id, self.doc(&n.id)?);
+                    let snap = crate::db::snapshot(self, &n.id)?;
                     let ids: Vec<String> = snap.rows.iter().map(|r| r.id.clone()).collect();
                     for r in &snap.rows {
                         if rows_changed || dirty.contains(&r.id) {

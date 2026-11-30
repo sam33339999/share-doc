@@ -1,6 +1,7 @@
 import { useT } from '@share-doc/i18n'
 import {
   addView, BOARD_GROUP_TYPES, deleteView, filterOps, opNeedsValue, updateView, type FilterDef, type PropDef, type SortDef, type ViewDef,
+  type ViewType,
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
@@ -10,15 +11,30 @@ import {
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/components/popover'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ArrowUpDown, CalendarDays, Columns3, Filter, KanbanSquare, Layers, Plus, Table2, X } from 'lucide-react'
+import { ArrowUpDown, CalendarDays, Columns3, Filter, Image as ImageIcon, KanbanSquare, LayoutGrid, Layers, List, Plus, Table2, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useDb } from './context'
 
 const sel = 'h-8 rounded-md border bg-background px-2 text-sm'
 
+const VIEW_ICONS: Record<ViewType, typeof Table2> = { table: Table2, board: KanbanSquare, calendar: CalendarDays, list: List, gallery: LayoutGrid }
+
 function FilterValue({ prop, filter, onChange }: { prop: PropDef; filter: FilterDef; onChange: (v: unknown) => void }) {
   const t = useT()
+  const { people } = useDb()
   if (!opNeedsValue(filter.op)) return null
+  if (prop.type === 'person') {
+    return (
+      <select className={sel} value={String(filter.value ?? '')} onChange={(e) => onChange(e.target.value)} data-testid="filter-value">
+        <option value="">—</option>
+        {people.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    )
+  }
   if (prop.type === 'select' || prop.type === 'multi_select') {
     return (
       <select className={sel} value={String(filter.value ?? '')} onChange={(e) => onChange(e.target.value)} data-testid="filter-value">
@@ -182,7 +198,10 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
                 onDoubleClick={() => setRenaming(v.id)}
                 data-testid="view-tab"
               >
-                {v.type === 'board' ? <KanbanSquare className="size-4" /> : v.type === 'calendar' ? <CalendarDays className="size-4" /> : <Table2 className="size-4" />}
+                {(() => {
+                  const Icon = VIEW_ICONS[v.type] ?? Table2
+                  return <Icon className="size-4" />
+                })()}
                 {renaming === v.id ? (
                   <input
                     autoFocus
@@ -224,7 +243,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
             </DropdownMenuItem>
             <DropdownMenuItem
               data-testid="add-board"
-              onSelect={() => onSelectView(addView(doc, 'board', t('database.boardView'), (['select', 'multi_select', 'relation'] as const).map((type) => props.find((p) => p.type === type)).find(Boolean)?.id ?? null))}
+              onSelect={() => onSelectView(addView(doc, 'board', t('database.boardView'), (['select', 'multi_select', 'person', 'relation'] as const).map((type) => props.find((p) => p.type === type)).find(Boolean)?.id ?? null))}
             >
               <KanbanSquare /> {t('database.addBoard')}
             </DropdownMenuItem>
@@ -233,6 +252,27 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
               onSelect={() => onSelectView(addView(doc, 'calendar', t('database.calendarView'), null, props.find((p) => p.type === 'date')?.id ?? null))}
             >
               <CalendarDays /> {t('database.addCalendar')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid="add-list"
+              // 列表預設只顯示標題，要顯示的欄位在「欄位」裡勾
+              onSelect={() => onSelectView(addView(doc, 'list', t('database.listView'), null, null, { hidden: props.filter((p) => p.type !== 'title').map((p) => p.id) }))}
+            >
+              <List /> {t('database.addList')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid="add-gallery"
+              onSelect={() =>
+                onSelectView(
+                  addView(doc, 'gallery', t('database.galleryView'), null, null, {
+                    hidden: props.filter((p) => p.type !== 'title').map((p) => p.id),
+                    // 有檔案欄位就用它當封面，不然用正文的第一張圖
+                    cover: props.find((p) => p.type === 'file')?.id ?? 'body',
+                  }),
+                )
+              }
+            >
+              <LayoutGrid /> {t('database.addGallery')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -264,7 +304,21 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
               ))}
           </select>
         </ToolButton>
-      ) : (
+      ) : view.type === 'gallery' ? (
+        <ToolButton icon={<ImageIcon />} label={t('database.cover')} active={!!view.cover} testId="cover-button">
+          <select className={sel} value={view.cover ?? ''} onChange={(e) => updateView(doc, view.id, { cover: e.target.value || null })} data-testid="cover-select">
+            <option value="">{t('database.coverNone')}</option>
+            <option value="body">{t('database.coverBody')}</option>
+            {props
+              .filter((p) => p.type === 'file')
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+          </select>
+        </ToolButton>
+      ) : view.type === 'list' ? null : (
         <ToolButton icon={<Layers />} label={t('database.group')} active={!!view.groupBy} testId="group-button">
           <div className="flex flex-col gap-2">
             <select
@@ -286,7 +340,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
       <ToolButton icon={<Columns3 />} label={t('database.properties')} testId="props-button">
         <div className="flex flex-col gap-1">
           {props.filter((p) => p.type !== 'title').map((p) => (
-            <label key={p.id} className="flex items-center gap-2 text-sm">
+            <label key={p.id} className="flex items-center gap-2 text-sm" data-testid="prop-toggle">
               <Checkbox
                 checked={!view.hidden.includes(p.id)}
                 onCheckedChange={(c) => updateView(doc, view.id, { hidden: c ? view.hidden.filter((h) => h !== p.id) : [...view.hidden, p.id] })}

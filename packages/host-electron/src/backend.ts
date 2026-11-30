@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
-  clockNow, validateSyncConfig, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
+  blobStatusOf, clockNow, validateSyncConfig, type Blob, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
   type Backlink, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type SearchHit, type SyncConfig, type SyncStatus,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
@@ -368,6 +368,11 @@ export class DesktopBackend {
       await withTimeout(this.blobs.upload(ref.id, mime, data).catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
     }
     return ref
+  }
+
+  blobStatus(ids: string[]): Record<string, BlobStatus> {
+    const ws = this.ws()
+    return Object.fromEntries(ids.map((id) => [id, blobStatusOf(ws.hasBlob(id), !!this.blobs, !!this.blobs?.isRemote(id))]))
   }
 
   /** 本地沒有的話，同步中就去 Relay 下載。 */

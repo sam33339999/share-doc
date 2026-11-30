@@ -1,5 +1,5 @@
 import type { Computed, DocRegistry, Host } from '@share-doc/host-api'
-import type { PropDef } from '@share-doc/model'
+import type { Person, PropDef } from '@share-doc/model'
 import { createContext, useContext } from 'react'
 import type * as Y from 'yjs'
 
@@ -19,6 +19,11 @@ export interface DbContextValue {
   databases: DatabaseInfo[]
   computed: (rowId: string, propId: string) => Computed | undefined
   openRow: (rowId: string) => void
+  /** Workspace Doc：人員清單放在這裡（person 欄位）。 */
+  workspace: Y.Doc
+  people: Person[]
+  /** 目前在線的共編者名稱（選人時當成建議）。 */
+  onlineNames: () => string[]
 }
 
 export const DbContext = createContext<DbContextValue | null>(null)

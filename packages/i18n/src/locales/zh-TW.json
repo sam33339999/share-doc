@@ -116,7 +116,9 @@
       "url": "網址",
       "relation": "關聯",
       "rollup": "彙總",
-      "formula": "公式"
+      "formula": "公式",
+      "person": "人員",
+      "file": "檔案"
     },
     "ops": {
       "contains": "包含",
@@ -168,7 +170,31 @@
     "prevMonth": "上個月",
     "nextMonth": "下個月",
     "calendarAdd": "在 {{day}} 新增",
-    "addDateProp": "新增日期欄位"
+    "addDateProp": "新增日期欄位",
+    "listView": "列表",
+    "galleryView": "相簿",
+    "addList": "列表",
+    "addGallery": "相簿",
+    "cover": "封面",
+    "coverNone": "不顯示封面",
+    "coverBody": "正文的第一張圖",
+    "searchPeople": "搜尋或新增人員…",
+    "noPeople": "還沒有人員",
+    "onlineNow": "在線上",
+    "addPerson": "新增「{{name}}」",
+    "download": "下載",
+    "downloadFailed": "無法下載「{{name}}」：本機和 Relay 都沒有",
+    "fileTooLarge": "「{{name}}」超過 {{max}}，無法加入",
+    "noFiles": "還沒有檔案",
+    "uploading": "上傳中…",
+    "addFiles": "加入檔案",
+    "fileStatus": {
+      "synced": "已同步",
+      "pending": "等待上傳",
+      "remote": "在 Relay 上（打開時下載）",
+      "missing": "找不到（別人可能還沒上傳）",
+      "local": "只在這台（沒有同步）"
+    }
   },
   "switcher": {
     "title": "快速切換",
@@ -199,7 +225,12 @@
     "platforms": {
       "desktop": "桌面版",
       "web": "Web 版"
-    }
+    },
+    "people": "人員",
+    "peopleHint": "資料庫的「人員」欄位從這裡選人。改名會套用到所有資料列；刪除後，資料列裡的這個人會消失。",
+    "noPeopleYet": "還沒有人員。在資料庫的人員欄位裡打名字就會新增。",
+    "deletePerson": "刪除",
+    "personName": "名稱"
   },
   "presence": {
     "guest": "訪客 {{tag}}",

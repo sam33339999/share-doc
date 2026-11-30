@@ -62,7 +62,7 @@ export function useLiveDocs(registry: DocRegistry, ids: string[]): { docs: Map<s
  * 執行檢視查詢。每次相關文件有變化（version 改變），先等 update 都送到 Rust，再重新查詢。
  * 用很短的 debounce 合併連續的修改（例如打字）。
  */
-export function useViewQuery(host: Host, registry: DocRegistry, dbId: string, viewId: string | null, version: number) {
+export function useViewQuery(host: Host, registry: DocRegistry, dbId: string, viewId: string | null, version: number | string) {
   const [result, setResult] = useState<ViewResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const seq = useRef(0)

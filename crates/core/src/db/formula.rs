@@ -5,6 +5,9 @@
 //! - 欄位：`prop("欄位名稱")`
 //! - 運算：`+ - * / %`、`== != < <= > >=`、`and or not`（也可以寫 `&& || !`）
 //! - 函式：`if(條件, 是, 否)`、`concat(...)`、`length(x)`、`round(x, 位數)`… 見 [`call`]
+//! - 清單（跟 Notion 2.0 一樣）：`map(清單, current * 2)`、`filter(清單, current > 1)`（裡面用 `current` 是目前的項目、
+//!   `index` 是第幾個，從 0 開始）；`let(名稱, 值, 運算式)`、`lets(a, 1, b, 2, 運算式)` 給中間結果取名字；
+//!   `at(清單, i)`、`first(清單)`、`last(清單)`
 //!
 //! 錯誤分兩種：語法錯誤（帶位置，存檔時就能看到）和執行錯誤（某一列算不出來）。
 
@@ -144,6 +147,8 @@ pub enum Expr {
     Unary(&'static str, Box<Expr>),
     Binary(&'static str, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>, usize),
+    /// 變數：`current`、`index`（map / filter 裡面），或 let / lets 取的名字。
+    Var(String, usize),
 }
 
 struct Parser {
@@ -180,7 +185,7 @@ impl Parser {
 
     fn expr(&mut self, min_bp: u8) -> Result<Expr, FormulaError> {
         let (tok, pos) = self.next();
-        let mut lhs = match tok {
+        let lhs = match tok {
             Tok::Num(n) => Expr::Lit(Value::Number(n)),
             Tok::Str(s) => Expr::Lit(Value::Text(s)),
             Tok::LParen => {
@@ -196,7 +201,8 @@ impl Parser {
                 "not" => Expr::Unary("not", Box::new(self.expr(13)?)),
                 _ => {
                     if self.peek() != &Tok::LParen {
-                        return Err(FormulaError::at(pos, format!("「{name}」後面要接括號，例如 {name}(…)")));
+                        // 變數：能不能用由 check_functions 依範圍檢查
+                        return Ok(self.postfix(Expr::Var(name, pos), min_bp)?);
                     }
                     self.next();
                     let mut args = Vec::new();
@@ -224,6 +230,11 @@ impl Parser {
             Tok::Eof => return Err(FormulaError::at(pos, "運算式不完整")),
             other => return Err(FormulaError::at(pos, format!("這裡不應該出現 {}", tok_name(&other)))),
         };
+        self.postfix(lhs, min_bp)
+    }
+
+    /// 左邊已經有運算元了，接著處理二元運算子。
+    fn postfix(&mut self, mut lhs: Expr, min_bp: u8) -> Result<Expr, FormulaError> {
         loop {
             let op = match self.peek() {
                 Tok::Op(op) => *op,
@@ -282,7 +293,7 @@ pub fn referenced_props(e: &Expr, out: &mut Vec<String>) {
             referenced_props(b, out);
         }
         Expr::Call(_, args, _) => args.iter().for_each(|a| referenced_props(a, out)),
-        Expr::Lit(_) => {}
+        Expr::Lit(_) | Expr::Var(..) => {}
     }
 }
 
@@ -291,19 +302,88 @@ pub const FUNCTIONS: &[&str] = &[
     "if", "and", "or", "not", "empty", "length", "concat", "join", "lower", "upper", "trim", "contains", "replace",
     "slice", "round", "floor", "ceil", "abs", "sqrt", "pow", "min", "max", "sum", "average", "toNumber", "format",
     "now", "today", "dateAdd", "dateBetween", "formatDate", "year", "month", "day", "parseDate",
+    "map", "filter", "let", "lets", "at", "first", "last",
 ];
 
+/// map / filter 裡面才有的變數。
+const LIST_VARS: [&str; 2] = ["current", "index"];
+
+/// 檢查函式名稱、參數個數（特殊形式），以及變數是不是在可以用的範圍裡。
 pub fn check_functions(e: &Expr) -> Result<(), FormulaError> {
+    check(e, &mut Vec::new())
+}
+
+fn check(e: &Expr, scope: &mut Vec<String>) -> Result<(), FormulaError> {
     match e {
+        Expr::Var(name, pos) => {
+            if scope.iter().any(|s| s == name) {
+                Ok(())
+            } else if LIST_VARS.contains(&name.as_str()) {
+                Err(FormulaError::at(*pos, format!("「{name}」只能用在 map() 或 filter() 的第二個參數裡")))
+            } else {
+                Err(FormulaError::at(*pos, format!("不認得「{name}」：欄位請寫 prop(\"{name}\")，函式後面要接括號，變數要先用 let() 取名字")))
+            }
+        }
         Expr::Call(name, args, pos) => {
             if !FUNCTIONS.contains(&name.as_str()) {
                 return Err(FormulaError::at(*pos, format!("沒有「{name}」這個函式")));
             }
-            args.iter().try_for_each(check_functions)
+            match name.as_str() {
+                "map" | "filter" => {
+                    let [list, body] = args.as_slice() else {
+                        return Err(FormulaError::at(*pos, format!("{name}() 需要 2 個參數：{name}(清單, 運算式)")));
+                    };
+                    check(list, scope)?;
+                    let n = scope.len();
+                    scope.extend(LIST_VARS.iter().map(|s| s.to_string()));
+                    let r = check(body, scope);
+                    scope.truncate(n);
+                    r
+                }
+                "let" | "lets" => {
+                    if args.len() < 3 || args.len() % 2 == 0 || (name == "let" && args.len() != 3) {
+                        let usage = if name == "let" { "let(名稱, 值, 運算式)" } else { "lets(名稱1, 值1, 名稱2, 值2, …, 運算式)" };
+                        return Err(FormulaError::at(*pos, format!("{name}() 的寫法是 {usage}")));
+                    }
+                    let n = scope.len();
+                    let (body, pairs) = args.split_last().unwrap();
+                    let mut r = Ok(());
+                    for pair in pairs.chunks(2) {
+                        let Expr::Var(var, vpos) = &pair[0] else {
+                            r = Err(FormulaError::at(*pos, format!("{name}() 的名稱要是一個字（不加引號），例如 let(x, 1, x + 1)")));
+                            break;
+                        };
+                        if LIST_VARS.contains(&var.as_str()) || matches!(var.as_str(), "true" | "false" | "and" | "or" | "not") {
+                            r = Err(FormulaError::at(*vpos, format!("「{var}」是保留字，請換一個名稱")));
+                            break;
+                        }
+                        r = check(&pair[1], scope);
+                        if r.is_err() {
+                            break;
+                        }
+                        scope.push(var.clone());
+                    }
+                    if r.is_ok() {
+                        r = check(body, scope);
+                    }
+                    scope.truncate(n);
+                    r
+                }
+                _ => args.iter().try_for_each(|a| check(a, scope)),
+            }
         }
-        Expr::Unary(_, a) => check_functions(a),
-        Expr::Binary(_, a, b) => check_functions(a).and_then(|_| check_functions(b)),
-        _ => Ok(()),
+        Expr::Unary(_, a) => check(a, scope),
+        Expr::Binary(_, a, b) => check(a, scope).and_then(|_| check(b, scope)),
+        Expr::Lit(_) | Expr::Prop(_) => Ok(()),
+    }
+}
+
+/// 當成清單：清單本身、空值是空清單、其他值是只有一項的清單。
+fn as_list(v: Value) -> Vec<Value> {
+    match v {
+        Value::List(l) => l,
+        Value::Empty => vec![],
+        other => vec![other],
     }
 }
 
@@ -341,11 +421,22 @@ fn flatten(args: Vec<Value>) -> Vec<Value> {
 }
 
 pub fn eval(e: &Expr, ctx: &mut dyn Context) -> Result<Value, FormulaError> {
+    ev(e, ctx, &mut Vec::new())
+}
+
+/// env：目前可以用的變數（後放的先找到，所以內層的 current 會蓋掉外層的）。
+fn ev(e: &Expr, ctx: &mut dyn Context, env: &mut Vec<(String, Value)>) -> Result<Value, FormulaError> {
     match e {
         Expr::Lit(v) => Ok(v.clone()),
         Expr::Prop(name) => ctx.prop(name),
+        Expr::Var(name, _) => env
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+            .ok_or_else(|| FormulaError::run(format!("不認得「{name}」"))),
         Expr::Unary(op, a) => {
-            let v = eval(a, ctx)?;
+            let v = ev(a, ctx, env)?;
             Ok(match *op {
                 "-" => Value::Number(-num(&v, "負號")?),
                 _ => Value::Bool(!v.truthy()),
@@ -353,24 +444,69 @@ pub fn eval(e: &Expr, ctx: &mut dyn Context) -> Result<Value, FormulaError> {
         }
         Expr::Binary(op, a, b) => {
             if *op == "and" {
-                return Ok(Value::Bool(eval(a, ctx)?.truthy() && eval(b, ctx)?.truthy()));
+                return Ok(Value::Bool(ev(a, ctx, env)?.truthy() && ev(b, ctx, env)?.truthy()));
             }
             if *op == "or" {
-                return Ok(Value::Bool(eval(a, ctx)?.truthy() || eval(b, ctx)?.truthy()));
+                return Ok(Value::Bool(ev(a, ctx, env)?.truthy() || ev(b, ctx, env)?.truthy()));
             }
-            let (l, r) = (eval(a, ctx)?, eval(b, ctx)?);
+            let (l, r) = (ev(a, ctx, env)?, ev(b, ctx, env)?);
             binary(op, l, r)
         }
-        Expr::Call(name, args, _) => {
-            if name == "if" {
+        Expr::Call(name, args, _) => match name.as_str() {
+            "if" => {
                 if args.len() != 3 {
                     return Err(FormulaError::run("if() 需要 3 個參數：if(條件, 成立時, 不成立時)"));
                 }
-                return if eval(&args[0], ctx)?.truthy() { eval(&args[1], ctx) } else { eval(&args[2], ctx) };
+                if ev(&args[0], ctx, env)?.truthy() { ev(&args[1], ctx, env) } else { ev(&args[2], ctx, env) }
             }
-            let vals = args.iter().map(|a| eval(a, ctx)).collect::<Result<Vec<_>, _>>()?;
-            call(name, vals, ctx)
-        }
+            "map" | "filter" => {
+                let [list, body] = args.as_slice() else {
+                    return Err(FormulaError::run(format!("{name}() 需要 2 個參數：{name}(清單, 運算式)")));
+                };
+                let items = as_list(ev(list, ctx, env)?);
+                let mut out = Vec::with_capacity(items.len());
+                for (i, item) in items.into_iter().enumerate() {
+                    env.push(("current".into(), item.clone()));
+                    env.push(("index".into(), Value::Number(i as f64)));
+                    let r = ev(body, ctx, env);
+                    env.truncate(env.len() - 2);
+                    let r = r?;
+                    if name == "map" {
+                        out.push(r);
+                    } else if r.truthy() {
+                        out.push(item);
+                    }
+                }
+                Ok(Value::List(out))
+            }
+            "let" | "lets" => {
+                if args.len() < 3 || args.len() % 2 == 0 {
+                    return Err(FormulaError::run(format!("{name}() 的參數個數不對")));
+                }
+                let n = env.len();
+                let (body, pairs) = args.split_last().unwrap();
+                for pair in pairs.chunks(2) {
+                    let Expr::Var(var, _) = &pair[0] else {
+                        env.truncate(n);
+                        return Err(FormulaError::run(format!("{name}() 的名稱要是一個字")));
+                    };
+                    match ev(&pair[1], ctx, env) {
+                        Ok(v) => env.push((var.clone(), v)),
+                        Err(e) => {
+                            env.truncate(n);
+                            return Err(e);
+                        }
+                    }
+                }
+                let r = ev(body, ctx, env);
+                env.truncate(n);
+                r
+            }
+            _ => {
+                let vals = args.iter().map(|a| ev(a, ctx, env)).collect::<Result<Vec<_>, _>>()?;
+                call(name, vals, ctx)
+            }
+        },
     }
 }
 
@@ -435,6 +571,21 @@ fn call(name: &str, a: Vec<Value>, ctx: &mut dyn Context) -> Result<Value, Formu
         "not" => {
             arity(name, &a, 1, 1)?;
             Value::Bool(!a[0].truthy())
+        }
+        "at" => {
+            arity(name, &a, 2, 2)?;
+            let mut it = a.into_iter();
+            let list = as_list(it.next().unwrap());
+            let i = num(&it.next().unwrap(), "at() 的位置")?;
+            // 負數從後面數（-1 是最後一個）
+            let idx = if i < 0.0 { list.len() as f64 + i } else { i };
+            if idx < 0.0 || idx.fract() != 0.0 { Value::Empty } else { list.into_iter().nth(idx as usize).unwrap_or(Value::Empty) }
+        }
+        "first" | "last" => {
+            arity(name, &a, 1, 1)?;
+            let list = as_list(a.into_iter().next().unwrap());
+            let v = if name == "first" { list.into_iter().next() } else { list.into_iter().last() };
+            v.unwrap_or(Value::Empty)
         }
         "empty" => {
             arity(name, &a, 1, 1)?;
@@ -601,6 +752,46 @@ mod tests {
             Ok(v) => v.display(),
             Err(e) => format!("ERR {}", e.message),
         }
+    }
+
+    #[test]
+    fn list_functions_map_filter() {
+        assert_eq!(show(r#"map(prop("標籤"), upper(current))"#), "A, B");
+        assert_eq!(show(r#"map(prop("標籤"), concat(index, ":", current))"#), "0:a, 1:b");
+        assert_eq!(show(r#"filter(prop("標籤"), current != "a")"#), "b");
+        assert_eq!(show(r#"length(filter(prop("標籤"), current == "z"))"#), "0");
+        // 不是清單的值當成一項；空值是空清單
+        assert_eq!(show(r#"map(prop("價格"), current * 2)"#), "240");
+        assert_eq!(show(r#"length(map(prop("空"), current))"#), "0");
+        // 巢狀：內層的 current 蓋掉外層的
+        assert_eq!(show(r#"map(prop("標籤"), join(map(prop("標籤"), concat(current, "!")), "+"))"#), "a!+b!, a!+b!");
+        assert_eq!(show(r#"sum(map(prop("標籤"), index + 1))"#), "3");
+    }
+
+    #[test]
+    fn list_functions_let_and_access() {
+        assert_eq!(show(r#"let(x, prop("價格") * 2, x + 1)"#), "241");
+        assert_eq!(show(r#"lets(a, 2, b, a * 10, a + b)"#), "22");
+        assert_eq!(show(r#"let(tags, prop("標籤"), concat(first(tags), last(tags)))"#), "ab");
+        assert_eq!(show(r#"at(prop("標籤"), 1)"#), "b");
+        assert_eq!(show(r#"at(prop("標籤"), -1)"#), "b");
+        assert_eq!(show(r#"at(prop("標籤"), 5)"#), "");
+        assert_eq!(show(r#"let(x, 1, map(prop("標籤"), concat(current, x)))"#), "a1, b1");
+    }
+
+    #[test]
+    fn list_functions_scope_errors() {
+        let err = |src: &str| parse(src).and_then(|e| check_functions(&e)).unwrap_err();
+        assert!(err("current + 1").message.contains("只能用在 map()"));
+        assert!(err("foo + 1").message.contains("不認得「foo」"));
+        assert!(err("let(x, 1, y)").message.contains("不認得「y」"));
+        assert!(err("let(\"x\", 1, 2)").message.contains("名稱要是一個字"));
+        assert!(err("let(current, 1, 2)").message.contains("保留字"));
+        assert!(err("let(x, 1)").message.contains("let(名稱, 值, 運算式)"));
+        assert!(err("map(prop(\"標籤\"))").message.contains("2 個參數"));
+        // let 的名稱只在後面的運算式裡有效
+        assert!(err("let(x, x, 1)").message.contains("不認得「x」"));
+        assert_eq!(err("1 + foo").pos, Some(4));
     }
 
     #[test]

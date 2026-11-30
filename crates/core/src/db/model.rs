@@ -3,9 +3,14 @@
 //! 結構（UI 端的寫入在 packages/model/src/database.ts，兩邊必須一致）：
 //! - `schema: Y.Map<propId, Y.Map{ name, type, order, options?, target?, rollup?, formula? }>`
 //! - `rows:   Y.Map<rowId, Y.Map{ _order, _created, <propId>: value }>`
-//! - `views:  Y.Map<viewId, Y.Map{ name, type, order, filters, filterMode, sorts, groupBy, hidden }>`
+//! - `views:  Y.Map<viewId, Y.Map{ name, type, order, filters, filterMode, sorts, groupBy, hidden, cover? }>`
 //!
 //! 欄位的值都以 propId 為 key，改欄位名稱不會影響資料。
+//!
+//! person 欄位存人員 ID 的陣列；人員清單是整個 workspace 共用的（Workspace Doc 的
+//! `people: Y.Map<personId, Y.Map{ name, color }>`），讀取時用 [`fill_people`] 填進欄位的 options，
+//! 之後就跟 multi_select 一樣處理（改名會跟著變）。
+//! file 欄位存 `[{ id: blobId, name, mime, size }]`。
 
 use std::collections::HashMap;
 
@@ -27,6 +32,8 @@ pub enum PropKind {
     Relation,
     Rollup,
     Formula,
+    Person,
+    File,
 }
 
 impl PropKind {
@@ -43,6 +50,8 @@ impl PropKind {
             "relation" => Self::Relation,
             "rollup" => Self::Rollup,
             "formula" => Self::Formula,
+            "person" => Self::Person,
+            "file" => Self::File,
             _ => return None,
         })
     }
@@ -122,6 +131,8 @@ pub struct ViewDef {
     pub filter_mode: String,
     pub sorts: Vec<Sort>,
     pub group_by: Option<String>,
+    /// 相簿檢視的封面：`"body"`（正文的第一張圖）或 file 欄位的 ID；None 是不顯示封面。
+    pub cover: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -258,6 +269,7 @@ pub fn read_database(id: &str, doc: &Doc) -> DatabaseSnapshot {
                 filter_mode: get("filterMode").as_str().unwrap_or("and").to_string(),
                 sorts: serde_json::from_value(get("sorts")).unwrap_or_default(),
                 group_by: get("groupBy").as_str().filter(|s| !s.is_empty()).map(str::to_string),
+                cover: get("cover").as_str().filter(|s| !s.is_empty()).map(str::to_string),
                 id: vid,
             }
         })
@@ -299,7 +311,7 @@ pub fn stored_value(prop: &PropDef, raw: Option<&serde_json::Value>) -> Value {
                 .unwrap_or(Value::Empty),
             _ => Value::Empty,
         },
-        PropKind::MultiSelect => {
+        PropKind::MultiSelect | PropKind::Person => {
             let mut ids: Vec<&str> = match raw {
                 J::Array(a) => a.iter().filter_map(|v| v.as_str()).collect(),
                 J::String(s) => vec![s.as_str()],
@@ -312,7 +324,58 @@ pub fn stored_value(prop: &PropDef, raw: Option<&serde_json::Value>) -> Value {
                 ids.iter().filter_map(|id| prop.option(id)).map(|o| Value::Text(o.name.clone())).collect();
             if names.is_empty() { Value::Empty } else { Value::List(names) }
         }
+        PropKind::File => {
+            let names: Vec<Value> = file_entries(Some(raw)).into_iter().map(|f| Value::Text(f.name)).collect();
+            if names.is_empty() { Value::Empty } else { Value::List(names) }
+        }
         PropKind::Relation | PropKind::Rollup | PropKind::Formula => Value::Empty,
+    }
+}
+
+/// file 欄位裡的一個檔案。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileEntry {
+    /// blob ID（內容的 SHA-256）。
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub size: f64,
+}
+
+/// file 欄位存的檔案（格式不對、blob ID 不合法的跳過）。
+pub fn file_entries(raw: Option<&serde_json::Value>) -> Vec<FileEntry> {
+    match raw {
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|v| serde_json::from_value::<FileEntry>(v.clone()).ok())
+            .filter(|f| crate::blob::is_valid_blob_id(&f.id))
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// Workspace Doc 裡的人員清單（依名稱排序；名稱是空的跳過）。
+pub fn read_people(ws_doc: &Doc) -> Vec<SelectOption> {
+    let people = ws_doc.get_or_insert_map("people");
+    let txn = ws_doc.transact();
+    let mut out: Vec<SelectOption> = sub_map(&txn, &people)
+        .into_iter()
+        .filter_map(|(id, m)| {
+            let name = str_of(&out_json(&txn, m.get(&txn, "name")));
+            (!name.trim().is_empty()).then(|| SelectOption { id, name, color: str_of(&out_json(&txn, m.get(&txn, "color"))) })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    out
+}
+
+/// 把人員清單填進 person 欄位的 options（之後就跟 multi_select 一樣處理）。
+pub fn fill_people(snap: &mut DatabaseSnapshot, people: &[SelectOption]) {
+    for p in snap.props.iter_mut().filter(|p| p.kind == PropKind::Person) {
+        p.options = people.to_vec();
     }
 }
 

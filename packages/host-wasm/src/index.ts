@@ -2,7 +2,7 @@
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import { BlobSync, SyncClient, withTimeout, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
 import {
-  clockNow, validateSyncConfig, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  blobStatusOf, clockNow, validateSyncConfig, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
@@ -462,6 +462,11 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       return ref
     },
     getBlob: async (id) => (await ws()).getBlob(id),
+    async blobStatus(ids) {
+      const w = await ws()
+      const local = new Set(await w.listBlobs())
+      return Object.fromEntries(ids.map((id) => [id, blobStatusOf(local.has(id), !!blobs, !!blobs?.isRemote(id))]))
+    },
     queryView: async (dbId, viewId) => (await ws()).queryView(dbId, viewId),
     checkFormula: async (dbId, expression) => (await ws()).checkFormula(dbId, expression),
     gifInfo: async (blobId) => (await ws()).gifInfo(blobId),

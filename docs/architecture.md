@@ -55,6 +55,15 @@
 - 修改 schema 時不動舊資料，讀取時才轉型，失敗就標示為無效值。
 - formula 和 rollup 不存結果，由客戶端計算。
 - relation 存 rowId，可以跨 database；對方被刪除時顯示「已失效」。
+- person 存人員 ID 的陣列；人員清單整個 workspace 共用，放在 Workspace Doc 的 `people: Y.Map<personId, {name, color}>`
+  （TS：`packages/model/src/people.ts`，Rust：`read_people` / `fill_people`，讀取時填進欄位的 options，之後跟 multi_select 一樣處理）。
+  改名會套用到所有資料列；刪除的人員在欄位裡忽略。選人時目前在線的共編者會列成建議（選了才加進清單）。
+- file 存 `[{id: blobId, name, mime, size}]`；內容跟圖片一樣是 blob（Relay 的 HTTP 同步，單一檔案最大 64MB）。
+  `Host.blobStatus` 回報每個檔案的同步狀態（synced / pending / remote / missing / local），`BlobSync` 記得哪些 blob 確定在 Relay 上。
+- 相簿檢視的封面（`views.cover`）：`"body"` 是正文的第一張圖，或某個 file 欄位的第一張圖；在 Rust 查詢時算好（`ViewResult.covers`）。
+  列表檢視就是一列一行（標題加上勾選要顯示的欄位）。
+- formula 的清單函式：`map(清單, current…)`、`filter(清單, current…)`（還有 `index`）、`let` / `lets`、`at` / `first` / `last`；
+  變數範圍在解析後就檢查（`current` 只能用在 map / filter 的第二個參數裡）。
 
 ### 3.3.1 查詢與計算（Database 引擎）
 - 分層：**CRDT 負責合併和同步（正確性）→ Rust 求值器負責查詢和計算（只讀）→（之後）DuckDB 負責分析（只讀）**。
@@ -269,6 +278,8 @@ assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
 - 沒有 manifest 的一般 Markdown 資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾、`.md` 變成筆記、圖片變成 blob，連結會改成 `blob:`。
 - 匯入一律建立**新的** workspace，不會覆蓋現有資料。
 - 垃圾桶裡的項目不匯出；formula、rollup 是計算結果，不寫進 frontmatter。
+- manifest 版本 2（v0.7.0）：多了 `people`（保留人員 ID 和顏色）；person 欄位寫人員名稱（匯入時不在清單裡的名稱會新增），
+  file 欄位寫 `{name, path, mime}`，path 指向 `assets/`（認不得的 MIME 用原本檔名的副檔名，匯入時也會讀進來）。版本 1 照樣能匯入。
 - 桌面版：選資料夾匯出／匯入；Web 版：下載 zip／上傳 zip（fflate）。
 
 ## 9. 媒體：GIF 時間軸

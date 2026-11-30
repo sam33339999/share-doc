@@ -3,9 +3,11 @@ import { Button } from '@share-doc/ui-kit/components/button'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { Monitor, Moon, Settings, Sun } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { deletePerson, peopleMap, readPeople, renamePerson } from '@share-doc/model'
+import { Monitor, Moon, Settings, Sun, Trash2 } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useHost } from '../host-context'
+import { useWorkspace } from '../workspace-context'
 import { PRESENCE_COLORS, usePresenceSettings } from '../presence'
 import { useTheme, type ThemeMode } from '../theme'
 import { APP_VERSION } from '../version'
@@ -31,6 +33,57 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <span>{label}</span>
       {children}
     </div>
+  )
+}
+
+/** 人員清單（person 欄位用）：改名、刪除。 */
+function PeopleSection() {
+  const t = useT()
+  const { doc } = useWorkspace()
+  const [people, setPeople] = useState(() => readPeople(doc))
+  useEffect(() => {
+    const m = peopleMap(doc)
+    const update = () => setPeople(readPeople(doc))
+    update()
+    m.observeDeep(update)
+    return () => m.unobserveDeep(update)
+  }, [doc])
+  return (
+    <Section title={t('settings.people')}>
+      <p className="text-xs text-muted-foreground">{t('settings.peopleHint')}</p>
+      {people.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t('settings.noPeopleYet')}</p>
+      ) : (
+        <ul className="flex max-h-48 flex-col gap-1 overflow-auto" data-testid="people-list">
+          {people.map((p) => (
+            <li key={p.id} className="flex items-center gap-2" data-testid="people-item">
+              <CommitName value={p.name} onCommit={(name) => renamePerson(doc, p.id, name)} label={t('settings.personName')} />
+              <Button variant="ghost" size="icon-sm" aria-label={t('settings.deletePerson')} onClick={() => deletePerson(doc, p.id)} data-testid="people-delete">
+                <Trash2 />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  )
+}
+
+/** 失焦或按 Enter 才寫入（避免每打一個字就改一次名）。 */
+function CommitName({ value, onCommit, label }: { value: string; onCommit: (v: string) => void; label: string }) {
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  const commit = () => (v.trim() && v.trim() !== value ? onCommit(v) : setV(value))
+  return (
+    <Input
+      className="h-8 flex-1"
+      value={v}
+      aria-label={label}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+      data-testid="people-name"
+    />
   )
 }
 
@@ -118,6 +171,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
             </Row>
             <p className="text-xs text-muted-foreground">{t('settings.collabHint')}</p>
           </Section>
+          <PeopleSection />
           <Section title={t('settings.about')}>
             <Row label={t('settings.version')}>
               <span className="font-mono text-muted-foreground select-text" data-testid="app-version">

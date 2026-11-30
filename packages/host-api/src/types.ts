@@ -80,6 +80,16 @@ export interface SyncConfig {
  */
 export type SyncState = 'off' | 'connecting' | 'online' | 'offline' | 'error'
 
+/**
+ * 一個 blob（file 欄位的檔案）的同步狀態：
+ * - synced：本機有，Relay 也有
+ * - pending：本機有，還沒上傳到 Relay（離線時加的，連上後會補傳）
+ * - remote：本機沒有，Relay 有（打開時下載）
+ * - missing：本機和 Relay 都沒有（別人還沒上傳）
+ * - local：沒有開同步，只在這台
+ */
+export type BlobStatus = 'synced' | 'pending' | 'remote' | 'missing' | 'local'
+
 export interface SyncStatus {
   state: SyncState
   message?: string

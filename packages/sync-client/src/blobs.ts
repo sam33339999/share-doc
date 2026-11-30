@@ -40,6 +40,8 @@ export class BlobSync {
   private again = false
   private timer: ReturnType<typeof setTimeout> | null = null
   private disposed = false
+  /** 確定 Relay 上有的 blob（補齊時列出來的、上傳或下載成功的）。給「同步狀態」用。 */
+  private remote = new Set<string>()
 
   constructor(
     config: SyncConfig,
@@ -53,6 +55,12 @@ export class BlobSync {
   async upload(id: string, mime: string, data: Uint8Array): Promise<void> {
     const res = await this.f(`${this.base}/${id}`, { method: 'PUT', headers: { 'Content-Type': mime || 'application/octet-stream' }, body: data as BodyInit })
     if (!res.ok) throw new Error(`上傳 blob 失敗（${res.status}）：${await res.text()}`)
+    this.remote.add(id)
+  }
+
+  /** 這個 blob 確定已經在 Relay 上（上傳過、下載過，或補齊時看到）。 */
+  isRemote(id: string): boolean {
+    return this.remote.has(id)
   }
 
   /** 下載並存進本地；Relay 也沒有就回傳 null。同一個 blob 同時只會下載一次。 */
@@ -65,6 +73,7 @@ export class BlobSync {
         if (!res.ok) throw new Error(`下載 blob 失敗（${res.status}）`)
         const blob = { mime: res.headers.get('Content-Type') ?? 'application/octet-stream', data: new Uint8Array(await res.arrayBuffer()) }
         await this.local.put(id, blob.mime, blob.data)
+        this.remote.add(id)
         return blob
       })().finally(() => this.downloads.delete(id))
       this.downloads.set(id, p)
@@ -93,6 +102,7 @@ export class BlobSync {
     const res = await this.f(this.base)
     if (!res.ok) throw new Error(`列出 blob 失敗（${res.status}）`)
     const remote = new Set((await res.json()) as string[])
+    for (const id of remote) this.remote.add(id)
     const mine = new Set(await this.local.list())
     for (const id of mine) {
       if (this.disposed) return

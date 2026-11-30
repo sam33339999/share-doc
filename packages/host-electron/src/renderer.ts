@@ -1,6 +1,6 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
-  Backlink, Blob, BlobRef, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
+  Backlink, Blob, BlobRef, BlobStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
   SearchHit, SyncConfig, SyncStatus, ViewResult, WorkspaceInfo,
 } from '@share-doc/host-api'
 
@@ -33,6 +33,7 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     },
     putBlob: (data, mime) => call<BlobRef>('putBlob', data, mime),
     getBlob: (id) => call<Blob | null>('getBlob', id),
+    blobStatus: (ids) => call<Record<string, BlobStatus>>('blobStatus', ids),
     queryView: (dbId, viewId) => call<ViewResult>('queryView', dbId, viewId),
     checkFormula: (dbId, expression) => call<FormulaCheck>('checkFormula', dbId, expression),
     gifInfo: (blobId) => call<GifInfo>('gifInfo', blobId),

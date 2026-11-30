@@ -6,12 +6,13 @@ import { CSS } from '@dnd-kit/utilities'
 import type { ViewResult } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import {
-  addRow, BOARD_GROUP_TYPES, boardColumnValue, boardMoveValue, isSingleValue, moveRow, readRow, selectedOptionIds, setCell, TITLE_PROP,
+  addRow, BOARD_GROUP_TYPES, fileEntries, personIds, boardColumnValue, boardMoveValue, isSingleValue, moveRow, readRow, selectedOptionIds, setCell, TITLE_PROP,
   updateView, type ViewDef,
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
-import { Plus } from 'lucide-react'
+import { Paperclip, Plus } from 'lucide-react'
 import { OptionBadge } from './cells'
+import { PersonBadge } from './people'
 import { useDb } from './context'
 
 /** 用多個值的欄位分組時（multi_select、不限筆數的 relation），同一列會出現在好幾欄，所以拖曳用的 id 要帶上欄位 key。 */
@@ -21,7 +22,7 @@ type ItemData = { column: string; rowId?: string }
 
 function Card({ rowId, column, view, multi }: { rowId: string; column: string; view: ViewDef; multi: boolean }) {
   const t = useT()
-  const { doc, props, computed, openRow } = useDb()
+  const { doc, props, computed, openRow, people } = useDb()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: itemId(column, rowId),
     data: { column, rowId } satisfies ItemData,
@@ -50,6 +51,20 @@ function Card({ rowId, column, view, multi }: { rowId: string; column: string; v
               const o = p.options.find((x) => x.id === id)!
               return <OptionBadge key={`${p.id}:${id}`} name={o.name} color={o.color} />
             })
+          }
+          if (p.type === 'person') {
+            return personIds(v, people)
+              .filter((id) => !(p.id === view.groupBy && id === column))
+              .map((id) => <PersonBadge key={`${p.id}:${id}`} person={people.find((x) => x.id === id)!} />)
+          }
+          if (p.type === 'file') {
+            const n = fileEntries(v).length
+            return n ? (
+              <span key={p.id} className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title={p.name}>
+                <Paperclip className="size-3" />
+                {n}
+              </span>
+            ) : null
           }
           const c = computed(rowId, p.id)
           if (p.type === 'relation' && p.id === view.groupBy) {

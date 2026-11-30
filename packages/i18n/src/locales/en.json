@@ -116,7 +116,9 @@
       "url": "URL",
       "relation": "Relation",
       "rollup": "Rollup",
-      "formula": "Formula"
+      "formula": "Formula",
+      "person": "Person",
+      "file": "Files"
     },
     "ops": {
       "contains": "contains",
@@ -168,7 +170,31 @@
     "prevMonth": "Previous month",
     "nextMonth": "Next month",
     "calendarAdd": "Add on {{day}}",
-    "addDateProp": "Add a date property"
+    "addDateProp": "Add a date property",
+    "listView": "List",
+    "galleryView": "Gallery",
+    "addList": "List",
+    "addGallery": "Gallery",
+    "cover": "Cover",
+    "coverNone": "No cover",
+    "coverBody": "First image in page",
+    "searchPeople": "Search or add people…",
+    "noPeople": "No people yet",
+    "onlineNow": "Online now",
+    "addPerson": "Add \"{{name}}\"",
+    "download": "Download",
+    "downloadFailed": "Cannot download \"{{name}}\": not on this device or the relay",
+    "fileTooLarge": "\"{{name}}\" is larger than {{max}}",
+    "noFiles": "No files yet",
+    "uploading": "Uploading…",
+    "addFiles": "Add files",
+    "fileStatus": {
+      "synced": "Synced",
+      "pending": "Waiting to upload",
+      "remote": "On relay (downloads when opened)",
+      "missing": "Not found (may not be uploaded yet)",
+      "local": "Only on this device (sync off)"
+    }
   },
   "switcher": {
     "title": "Quick switcher",
@@ -199,7 +225,12 @@
     "platforms": {
       "desktop": "Desktop",
       "web": "Web"
-    }
+    },
+    "people": "People",
+    "peopleHint": "Person properties pick from this list. Renaming applies to every row; deleting removes the person from rows.",
+    "noPeopleYet": "No people yet. Type a name in a person property to add one.",
+    "deletePerson": "Delete",
+    "personName": "Name"
   },
   "presence": {
     "guest": "Guest {{tag}}",

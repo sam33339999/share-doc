@@ -354,6 +354,27 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await b.host.setSyncConfig(null)
     })
 
+    it('檔案的同步狀態：沒開同步是 local；離線時加的是 pending，連上後補傳變成 synced；別人的是 remote，下載後 synced', async () => {
+      const a = await device()
+      const f1 = await a.host.putBlob(new Uint8Array([1, 2, 3]), 'application/pdf')
+      expect(await a.host.blobStatus([f1.id, 'f'.repeat(64)])).toEqual({ [f1.id]: 'local', ['f'.repeat(64)]: 'missing' })
+      await a.connect()
+      await a.online()
+      await until(async () => (await a.host.blobStatus([f1.id]))[f1.id] === 'synced', 'A 連上後補傳')
+
+      const b = await device(a.ws.id)
+      const f2 = await b.host.putBlob(new Uint8Array([4, 5]), 'application/zip')
+      await b.connect()
+      await b.online()
+      // 補齊會把 A 的下載下來、把 B 的傳上去
+      await until(async () => {
+        const s = await b.host.blobStatus([f1.id, f2.id])
+        return s[f1.id] === 'synced' && s[f2.id] === 'synced'
+      }, 'B 補齊完成')
+      await a.host.setSyncConfig(null)
+      await b.host.setSyncConfig(null)
+    })
+
     it('拒絕不合法的設定', async () => {
       const a = await device()
       await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)

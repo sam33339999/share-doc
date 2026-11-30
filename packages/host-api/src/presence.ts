@@ -139,6 +139,13 @@ export class Presence {
     if (entry && entry.awareness.doc === doc && --entry.refs <= 0) entry.dispose()
   }
 
+  /** 目前在線的其他人（所有打開的文件合起來，同名的只算一次）。 */
+  onlineUsers(): PresenceUser[] {
+    const seen = new Map<string, PresenceUser>()
+    for (const e of this.entries.values()) for (const { user } of otherUsers(e.awareness)) if (!seen.has(user.name)) seen.set(user.name, user)
+    return [...seen.values()]
+  }
+
   /** 換 workspace 時清掉所有文件。 */
   clear() {
     for (const e of [...this.entries.values()]) e.dispose()
