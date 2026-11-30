@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import {
-  addOption, addProp, addRow, addView, boardColumnValue, boardMoveValue, deleteProp, deleteRow, deleteView, initDatabase, moveProp, moveRow,
+  addOption, addProp, addRow, addView, boardColumnValue, boardMoveValue, deleteProp, isSingleValue, linkedRowIds, deleteRow, deleteView, initDatabase, moveProp, moveRow,
   readProps, readRow, readViews, rowOrder, selectedOptionIds, setCell, updateProp, updateView,
 } from '../src/database'
 
@@ -125,6 +125,44 @@ describe('Database（Yjs 寫入端）', () => {
     const r = addRow(doc, { tags: ['a'] })
     setCell(doc, r, 'tags', boardMoveValue(multi, readRow(doc, r)?.tags, 'a', ''))
     expect(readRow(doc, r)).not.toHaveProperty('tags')
+  })
+
+  it('看板拖曳：relation 不限筆數時跟多選一樣，只能連一筆時就是搬家', () => {
+    const exists = (id: string) => ['backlog', 'ing', 'done'].includes(id)
+    const many = { type: 'relation' as const, options: [] }
+    expect(boardMoveValue(many, ['ing', 'other'], 'ing', 'done', exists), '順便清掉不存在的列').toEqual(['done'])
+    expect(boardMoveValue(many, ['ing', 'backlog'], 'ing', 'done', exists)).toEqual(['backlog', 'done'])
+    expect(boardMoveValue(many, ['ing', 'done'], 'ing', 'done', exists)).toEqual(['done'])
+    expect(boardMoveValue(many, ['ing', 'backlog'], 'ing', '', exists)).toEqual(['backlog'])
+
+    const one = { type: 'relation' as const, options: [], limit: 1 }
+    expect(boardMoveValue(one, ['ing'], 'ing', 'done', exists)).toEqual(['done'])
+    expect(boardMoveValue(one, ['ing', 'backlog'], 'ing', 'done', exists), '舊資料有好幾筆也直接取代').toEqual(['done'])
+    expect(boardMoveValue(one, ['ing'], 'ing', '', exists)).toBeNull()
+
+    expect(boardColumnValue('relation', 'ing')).toEqual(['ing'])
+    expect(boardColumnValue('relation', '')).toBeUndefined()
+  })
+
+  it('relation 的 rowId：去掉重複和不存在的列，只能連一筆時只取第一筆存在的', () => {
+    const exists = (id: string) => id !== 'gone'
+    expect(linkedRowIds({}, ['a', 'b', 'a'])).toEqual(['a', 'b'])
+    expect(linkedRowIds({}, ['gone', 'a'], exists)).toEqual(['a'])
+    expect(linkedRowIds({ limit: 1 }, ['gone', 'b', 'a'], exists)).toEqual(['b'])
+    expect(linkedRowIds({ limit: 1 }, 'a')).toEqual([])
+    expect(isSingleValue({ type: 'relation', limit: 1 })).toBe(true)
+    expect(isSingleValue({ type: 'relation' })).toBe(false)
+    expect(isSingleValue({ type: 'select' })).toBe(true)
+    expect(isSingleValue({ type: 'multi_select', limit: 1 }), 'limit 只對 relation 有意義').toBe(false)
+  })
+
+  it('relation 欄位的 limit：讀得回來，取消時會刪掉', () => {
+    const doc = new Y.Doc()
+    initDatabase(doc, names)
+    const id = addProp(doc, { name: '狀態', type: 'relation', target: 'db2', limit: 1 })
+    expect(readProps(doc).find((p) => p.id === id)?.limit).toBe(1)
+    updateProp(doc, id, { limit: undefined })
+    expect(readProps(doc).find((p) => p.id === id)).not.toHaveProperty('limit', 1)
   })
 
   it('選項 id：去掉重複和已刪除的選項，單一字串也接受', () => {

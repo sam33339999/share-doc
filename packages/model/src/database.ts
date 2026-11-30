@@ -40,6 +40,8 @@ export interface PropDef {
   target?: string
   rollup?: RollupDef
   formula?: string
+  /** relation 最多能連幾筆；1 是「只能連一筆」。沒有設定就不限。 */
+  limit?: number
 }
 
 export type ViewType = 'table' | 'board'
@@ -120,6 +122,7 @@ export function readProps(doc: Y.Doc): PropDef[] {
       target: (m.get('target') as string | undefined) ?? undefined,
       rollup: (m.get('rollup') as RollupDef | undefined) ?? undefined,
       formula: (m.get('formula') as string | undefined) ?? undefined,
+      limit: typeof m.get('limit') === 'number' && (m.get('limit') as number) >= 1 ? (m.get('limit') as number) : undefined,
     })
   })
   return out.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1))
@@ -315,11 +318,9 @@ export function filterOps(type: PropType): string[] {
   }
 }
 
-// ── 看板 ──
-// 看板欄的 key：select / multi_select 是選項 id，'' 是「無值」；checkbox 是 'true' / 'false'。
-
-/** 看板可以用來分組的欄位型別。 */
-export const BOARD_GROUP_TYPES: readonly PropType[] = ['select', 'multi_select', 'checkbox']
+/** 一列只會有一個值：select，或設定成「只能連一筆」的 relation。 */
+export const isSingleValue = (prop: Pick<PropDef, 'type' | 'limit'>) =>
+  prop.type === 'select' || (prop.type === 'relation' && prop.limit === 1)
 
 /**
  * select / multi_select 儲存格裡目前有效的選項 id：去掉重複、去掉已刪除的選項。
@@ -331,21 +332,47 @@ export function selectedOptionIds(prop: Pick<PropDef, 'options'>, value: unknown
   return [...new Set(ids)]
 }
 
+/**
+ * relation 儲存格裡目前有效的 rowId：去掉重複，有給 exists 就去掉不存在的列；
+ * 「只能連一筆」時只取第一筆（舊資料可能存了好幾筆）。跟 Rust 查詢端的規則一致。
+ */
+export function linkedRowIds(prop: Pick<PropDef, 'limit'>, value: unknown, exists?: (id: string) => boolean): string[] {
+  const raw = Array.isArray(value) ? value : []
+  const ids = [...new Set(raw.filter((x): x is string => typeof x === 'string' && (!exists || exists(x))))]
+  return prop.limit ? ids.slice(0, prop.limit) : ids
+}
+
+// ── 看板 ──
+// 看板欄的 key：select / multi_select 是選項 id，relation 是目標資料庫的 rowId，'' 是「無值」；
+// checkbox 是 'true' / 'false'。
+
+/** 看板可以用來分組的欄位型別。 */
+export const BOARD_GROUP_TYPES: readonly PropType[] = ['select', 'multi_select', 'relation', 'checkbox']
+
 /** 在某一欄按「新增」時，新列的分組欄位值。 */
 export function boardColumnValue(type: PropType, key: string): unknown {
   if (type === 'checkbox') return key === 'true' || undefined
   if (!key) return undefined
-  return type === 'multi_select' ? [key] : key
+  return type === 'select' ? key : [key]
 }
 
 /**
  * 卡片從 from 欄拖到 to 欄之後，分組欄位的新值。
- * multi_select：把 from 換成 to，其他選項不動；本來就有 to 就只移除 from；拖到「無值」只移除 from。
- * 寫回時順便清掉重複和已刪除的選項，跟表格裡的選項編輯器一致。
+ * - 單一值（select、只能連一筆的 relation、checkbox）：直接換成 to。
+ * - 多個值（multi_select、不限筆數的 relation）：把 from 換成 to，其他值不動；
+ *   本來就有 to 就只移除 from；拖到「無值」只移除 from。
+ * 寫回時順便清掉重複和已經不存在的值（relation 用 exists 判斷目標列是否存在）。
  */
-export function boardMoveValue(prop: Pick<PropDef, 'type' | 'options'>, current: unknown, from: string, to: string): unknown {
-  if (prop.type !== 'multi_select') return boardColumnValue(prop.type, to) ?? null
-  const ids = selectedOptionIds(prop, current).filter((id) => id !== from)
+export function boardMoveValue(
+  prop: Pick<PropDef, 'type' | 'options' | 'limit'>,
+  current: unknown,
+  from: string,
+  to: string,
+  exists?: (id: string) => boolean,
+): unknown {
+  if (prop.type === 'checkbox' || prop.type === 'select') return boardColumnValue(prop.type, to) ?? null
+  if (isSingleValue(prop)) return to ? [to] : null
+  const ids = (prop.type === 'relation' ? linkedRowIds(prop, current, exists) : selectedOptionIds(prop, current)).filter((id) => id !== from)
   if (to && !ids.includes(to)) ids.push(to)
   return ids
 }

@@ -6,15 +6,15 @@ import { CSS } from '@dnd-kit/utilities'
 import type { ViewResult } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import {
-  addRow, BOARD_GROUP_TYPES, boardColumnValue, boardMoveValue, moveRow, readRow, selectedOptionIds, setCell, TITLE_PROP, updateView,
-  type ViewDef,
+  addRow, BOARD_GROUP_TYPES, boardColumnValue, boardMoveValue, isSingleValue, moveRow, readRow, selectedOptionIds, setCell, TITLE_PROP,
+  updateView, type ViewDef,
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Plus } from 'lucide-react'
 import { OptionBadge } from './cells'
 import { useDb } from './context'
 
-/** multi_select 分組時同一列會出現在好幾欄，所以拖曳用的 id 要帶上欄位 key。 */
+/** 用多個值的欄位分組時（multi_select、不限筆數的 relation），同一列會出現在好幾欄，所以拖曳用的 id 要帶上欄位 key。 */
 const itemId = (column: string, rowId: string) => `${column}\u0000${rowId}`
 
 type ItemData = { column: string; rowId?: string }
@@ -27,7 +27,7 @@ function Card({ rowId, column, view, multi }: { rowId: string; column: string; v
     data: { column, rowId } satisfies ItemData,
   })
   const values = readRow(doc, rowId) ?? {}
-  // 單選分組時欄名就是值，卡片上不用再顯示；多選分組時顯示這一欄以外的其他選項
+  // 單一值分組時欄名就是值，卡片上不用再顯示；多個值分組時顯示這一欄以外的其他值
   const shown = props.filter((p) => p.type !== 'title' && (multi || p.id !== view.groupBy) && !view.hidden.includes(p.id))
   return (
     <div
@@ -52,6 +52,14 @@ function Card({ rowId, column, view, multi }: { rowId: string; column: string; v
             })
           }
           const c = computed(rowId, p.id)
+          if (p.type === 'relation' && p.id === view.groupBy) {
+            const others = (c?.links ?? []).filter((l) => l.id !== column).map((l) => l.title || t('database.untitled'))
+            return others.length ? (
+              <span key={p.id} className="text-xs text-muted-foreground" title={p.name}>
+                {others.join(', ')}
+              </span>
+            ) : null
+          }
           const text = c ? c.display : p.type === 'checkbox' ? (v === true ? `✓ ${p.name}` : '') : v === undefined || v === null ? '' : String(v)
           return text ? (
             <span key={p.id} className="text-xs text-muted-foreground" title={p.name}>
@@ -122,7 +130,9 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
     )
   }
   const groups = result.groups
-  const multi = groupProp.type === 'multi_select'
+  const multi = groupProp.type !== 'checkbox' && !isSingleValue(groupProp)
+  // relation 分組時每一欄就是目標資料庫的一列；拿來判斷儲存格裡的連結是否還存在
+  const exists = (id: string) => groups.some((g) => g.key === id)
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     const a = active.data.current as ItemData | undefined
@@ -143,7 +153,7 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
       }
     }
     doc.transact(() => {
-      if (src !== dest) setCell(doc, rowId, groupProp.id, boardMoveValue(groupProp, readRow(doc, rowId)?.[groupProp.id], src, dest))
+      if (src !== dest) setCell(doc, rowId, groupProp.id, boardMoveValue(groupProp, readRow(doc, rowId)?.[groupProp.id], src, dest, exists))
       if (view.sorts.length === 0) moveRow(doc, rowId, list[index - 1] ?? null, list[index] ?? null)
     })
   }
@@ -153,7 +163,10 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
       <DndContext sensors={sensors} collisionDetection={closestCorners} onDragEnd={onDragEnd}>
         <div className="flex items-start gap-3">
           {groups.map((g) => {
-            const label = g.key === '' ? t('database.noValue') : groupProp.type === 'checkbox' ? (g.key === 'true' ? '✓' : '✗') : g.label
+            const label =
+              g.key === '' ? t('database.noValue')
+              : groupProp.type === 'checkbox' ? (g.key === 'true' ? '✓' : '✗')
+              : g.label || t('database.untitled')
             return (
               <Column
                 key={g.key}

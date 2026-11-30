@@ -306,11 +306,15 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                                 a.iter().filter_map(|v| v.as_str()).filter_map(|id| p.option(id)).map(|o| J::String(o.name.clone())).collect(),
                             ),
                             (PropKind::Relation, Some(J::Array(a))) => {
+                                // 跟查詢端一樣：去掉重複和不存在的列，「只能連一筆」只匯出第一筆
                                 let t = p.target.as_ref().and_then(|t| target_titles.get(t));
+                                let mut seen = HashSet::new();
                                 J::Array(
                                     a.iter()
                                         .filter_map(|v| v.as_str())
+                                        .filter(|id| seen.insert(*id))
                                         .filter_map(|id| t.and_then(|t| t.get(id)))
+                                        .take(p.limit.map_or(usize::MAX, |n| n as usize))
                                         .map(|title| J::String(format!("[[{title}]]")))
                                         .collect(),
                                 )
@@ -720,6 +724,9 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                             "relation" => {
                                 let target = p["target"].as_str().unwrap_or("");
                                 let idx = row_title_index.get(target);
+                                // 去掉重複；「只能連一筆」只留第一筆
+                                let limit = p["limit"].as_f64().filter(|n| *n >= 1.0).map_or(usize::MAX, |n| n as usize);
+                                let mut seen = HashSet::new();
                                 J::Array(
                                     v.as_array()
                                         .map(|a| {
@@ -727,6 +734,8 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                                                 .filter_map(|x| x.as_str())
                                                 .map(|s| s.trim_start_matches("[[").trim_end_matches("]]"))
                                                 .filter_map(|t| idx.and_then(|i| i.get(t)).cloned())
+                                                .filter(|id| seen.insert(id.clone()))
+                                                .take(limit)
                                                 .map(J::String)
                                                 .collect()
                                         })

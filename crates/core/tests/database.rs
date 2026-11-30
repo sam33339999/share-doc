@@ -214,6 +214,49 @@ fn groups() {
 }
 
 #[test]
+fn relation_groups_and_limit() {
+    let mut ws = fixture();
+    let summary = |r: &sd_core::db::ViewResult| -> Vec<(String, String, Vec<String>)> {
+        r.groups.as_ref().unwrap().iter().map(|g| (g.key.clone(), g.label.clone(), g.rows.clone())).collect()
+    };
+    let s = |x: &str| x.to_string();
+
+    // 依 relation 分組：目標資料庫每一列一組（照列順序），不存在的連結忽略，沒有連結的放「無」
+    let r = with_view(&mut ws, json!({ "groupBy": "tasks" }));
+    assert_eq!(
+        summary(&r),
+        vec![
+            (s("t1"), s("設計"), vec![s("p1")]),
+            (s("t2"), s("實作"), vec![s("p1")]),
+            (s("t3"), s("測試"), vec![s("p2")]),
+            (s(""), s(""), vec![s("p3")]),
+        ]
+    );
+
+    // 重複的連結只算一次（分組、rollup 都是）
+    edit(&mut ws, "projects", |d| d.row("p3", "a3", json!({ "tasks": ["t2", "t2"] })));
+    let r = with_view(&mut ws, json!({ "groupBy": "tasks" }));
+    assert_eq!(summary(&r)[1].2, vec!["p1", "p3"]);
+    assert_eq!(r.computed["p3"]["hours"].display, "5");
+
+    // 只能連一筆：舊資料存了好幾筆也只看第一筆（顯示、rollup、分組、篩選都一樣）
+    edit(&mut ws, "projects", |d| d.prop("tasks", "任務", "relation", json!({ "target": "tasks", "limit": 1 })));
+    let r = with_view(&mut ws, json!({ "groupBy": "tasks" }));
+    assert_eq!(summary(&r)[0].2, vec!["p1"]);
+    assert_eq!(summary(&r)[1].2, vec!["p3"], "p1 的第二筆（t2）不再算進去");
+    let links: Vec<String> = r.computed["p1"]["tasks"].links.as_ref().unwrap().iter().map(|l| l.id.clone()).collect();
+    assert_eq!(links, vec!["t1"]);
+    assert_eq!(r.computed["p1"]["hours"].display, "3");
+    let r = with_view(&mut ws, json!({ "filters": [{ "prop": "tasks", "op": "contains", "value": "t2" }] }));
+    assert_eq!(r.rows, vec!["p3"]);
+
+    // 第一筆指向已刪除的列時，往後找第一筆存在的
+    edit(&mut ws, "projects", |d| d.row("p2", "a2", json!({ "tasks": ["missing", "t3"] })));
+    let r = with_view(&mut ws, json!({ "groupBy": "tasks" }));
+    assert_eq!(summary(&r)[2].2, vec!["p2"]);
+}
+
+#[test]
 fn formula_cycles_and_errors() {
     let mut ws = fixture();
     edit(&mut ws, "projects", |d| {

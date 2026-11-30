@@ -24,7 +24,8 @@ const features = tableFeatures({ columnSizingFeature, columnResizingFeature })
 // 資料列由我們自己渲染（虛擬捲動）；TanStack Table 只負責欄寬和拖曳調整。
 const EMPTY: Record<string, unknown>[] = []
 
-type Item = { kind: 'group'; key: string; label: string; count: number; color?: string } | { kind: 'row'; id: string }
+// 用多個值的欄位分組時同一列會出現在好幾組，所以列的 React key 要帶上組別
+type Item = { kind: 'group'; key: string; label: string; count: number; color?: string } | { kind: 'row'; id: string; group?: string }
 
 const DEFAULT_WIDTH: Partial<Record<PropDef['type'], number>> = { title: 260, checkbox: 90, number: 120, date: 150 }
 
@@ -60,10 +61,12 @@ export function TableView({ view, result }: { view: ViewDef; result: ViewResult 
     if (!result.groups) return result.rows.map((id) => ({ kind: 'row', id }))
     return result.groups.flatMap((g): Item[] => {
       const label =
-        g.key === '' ? t('database.noValue') : groupProp?.type === 'checkbox' ? (g.key === 'true' ? '✓' : '✗') : g.label || g.key
+        g.key === '' ? t('database.noValue')
+        : groupProp?.type === 'checkbox' ? (g.key === 'true' ? '✓' : '✗')
+        : g.label || (groupProp?.type === 'relation' ? t('database.untitled') : g.key)
       const color = groupProp?.options.find((o) => o.id === g.key)?.color
       const head: Item = { kind: 'group', key: g.key, label, count: g.rows.length, color }
-      return collapsed.has(g.key) ? [head] : [head, ...g.rows.map((id): Item => ({ kind: 'row', id }))]
+      return collapsed.has(g.key) ? [head] : [head, ...g.rows.map((id): Item => ({ kind: 'row', id, group: g.key }))]
     })
   }, [result, collapsed, groupProp, t])
 
@@ -133,7 +136,7 @@ export function TableView({ view, result }: { view: ViewDef; result: ViewResult 
             }
             const values = readRow(doc, item.id) ?? {}
             return (
-              <ContextMenu key={item.id}>
+              <ContextMenu key={item.group === undefined ? item.id : `${item.group}\u0000${item.id}`}>
                 <ContextMenuTrigger asChild>
                   <div ref={virtual.measureElement} data-index={vi.index} style={style} className="flex border-b hover:bg-muted/30" role="row" data-testid="table-row" data-row-id={item.id}>
                     {headers.map((h) => {

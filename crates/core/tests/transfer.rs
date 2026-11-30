@@ -193,6 +193,38 @@ fn import_dedupes_multi_select() {
 }
 
 #[test]
+fn import_relation_dedupes_and_respects_limit() {
+    let mut ws = build();
+    let files = export(&mut ws);
+    let row_path = "專案/任務/設計.md".to_string();
+    let row = s(&files, &row_path);
+    let (fm, _) = parse_frontmatter(&row);
+    let who = fm.iter().find(|(k, _)| k == "負責人").map(|(_, v)| v.to_string()).unwrap();
+    let row = row.replacen(&who, r#"["[[小明]]", "[[小華]]", "[[小明]]"]"#, 1);
+
+    let import = |files: &BTreeMap<String, Vec<u8>>| -> serde_json::Value {
+        let input: Vec<(String, Vec<u8>)> = files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut fresh = Workspace::open(Box::new(MemoryStore::new()));
+        apply_import(&mut fresh, &plan_import(&input).unwrap()).unwrap();
+        let (fm, _) = parse_frontmatter(&s(&export(&mut fresh), &row_path));
+        fm.into_iter().find(|(k, _)| k == "負責人").unwrap().1
+    };
+
+    // 不限筆數：重複的只留一個
+    let mut edited = files.clone();
+    edited.insert(row_path.clone(), row.clone().into_bytes());
+    assert_eq!(import(&edited), json!(["[[小明]]", "[[小華]]"]));
+
+    // 只能連一筆：只留第一筆
+    let schema_path = "專案/任務/_database.yaml";
+    let mut schema: serde_json::Value = serde_json::from_str(&s(&files, schema_path)).unwrap();
+    let who_prop = schema["props"].as_array_mut().unwrap().iter_mut().find(|p| p["id"] == "who").expect("_database.yaml 裡要有 who 欄位");
+    who_prop["limit"] = json!(1);
+    edited.insert(schema_path.to_string(), serde_json::to_vec_pretty(&schema).unwrap());
+    assert_eq!(import(&edited), json!(["[[小明]]"]));
+}
+
+#[test]
 fn import_plain_markdown_folder() {
     let files = vec![
         ("筆記/日記.md".to_string(), "---\ntags: daily\n---\n\n今天 ![圖](../img/a.png) 與 [連結](https://x.y)".as_bytes().to_vec()),

@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::{Result, Workspace};
 use formula::{Context, Expr, FormulaError};
-use model::{read_database, relation_ids, stored_value, DatabaseSnapshot, Filter, PropKind, RowData};
+use model::{read_database, relation_ids, stored_value, DatabaseSnapshot, Filter, PropDef, PropKind, RowData};
 use value::{DateValue, Value};
 
 /// relation 的目標 Database 最多往下追幾層（rollup 指向另一個 rollup 時）。
@@ -182,7 +182,7 @@ impl Engine {
         let raw = self.row(db, row).and_then(|r| r.values.get(prop)).cloned();
         match def.kind {
             PropKind::Relation => {
-                let links = self.links(def.target.as_deref(), raw.as_ref());
+                let links = self.links(&def, raw.as_ref());
                 Ok(if links.is_empty() {
                     Value::Empty
                 } else {
@@ -196,8 +196,7 @@ impl Engine {
                 if !self.dbs.contains_key(&target) {
                     return Err("目標資料庫不存在".into());
                 }
-                let ids = relation_ids(self.row(db, row).and_then(|x| x.values.get(&r.relation)));
-                let ids: Vec<String> = ids.into_iter().filter(|id| self.row(&target, id).is_some()).collect();
+                let ids = self.linked_ids(&rel, self.row(db, row).and_then(|x| x.values.get(&r.relation)));
                 let mut vals = Vec::new();
                 for id in &ids {
                     vals.push(self.value(&target, id, &r.target)?);
@@ -213,9 +212,21 @@ impl Engine {
         }
     }
 
-    fn links(&self, target: Option<&str>, raw: Option<&serde_json::Value>) -> Vec<RelationLink> {
-        let Some(t) = target.and_then(|t| self.dbs.get(t)) else { return vec![] };
-        relation_ids(raw)
+    /// relation 實際生效的 rowId：去掉重複、去掉目標資料庫裡不存在的列；
+    /// 「只能連一筆」時只取第一筆（舊資料可能存了好幾筆，不主動刪除）。
+    fn linked_ids(&self, def: &PropDef, raw: Option<&serde_json::Value>) -> Vec<String> {
+        let Some(t) = def.target.as_deref().and_then(|t| self.dbs.get(t)) else { return vec![] };
+        let mut seen = HashSet::new();
+        let ids = relation_ids(raw).into_iter().filter(|id| t.row(id).is_some() && seen.insert(id.clone()));
+        match def.limit {
+            Some(n) => ids.take(n as usize).collect(),
+            None => ids.collect(),
+        }
+    }
+
+    fn links(&self, def: &PropDef, raw: Option<&serde_json::Value>) -> Vec<RelationLink> {
+        let Some(t) = def.target.as_deref().and_then(|t| self.dbs.get(t)) else { return vec![] };
+        self.linked_ids(def, raw)
             .into_iter()
             .filter_map(|id| t.row(&id).map(|r| RelationLink { title: t.row_title(r), id }))
             .collect()
@@ -240,7 +251,7 @@ impl Engine {
                     other => relation_ids(other),
                 };
                 let ids: Vec<String> = match def.kind {
-                    PropKind::Relation => ids,
+                    PropKind::Relation => self.linked_ids(&def, raw),
                     _ => ids.into_iter().filter(|id| def.option(id).is_some()).collect(),
                 };
                 return match f.op.as_str() {
@@ -446,6 +457,16 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
                 Group { key: "false".into(), label: "false".into(), rows: vec![] },
                 Group { key: "true".into(), label: "true".into(), rows: vec![] },
             ],
+            // 目標資料庫的每一列各一組（照那邊的列順序），沒有連結的放在最後
+            PropKind::Relation => gp
+                .target
+                .as_deref()
+                .and_then(|t| e.dbs.get(t))
+                .map(|t| t.rows.iter().map(|r| Group { key: r.id.clone(), label: t.row_title(r), rows: vec![] }).collect::<Vec<_>>())
+                .unwrap_or_default()
+                .into_iter()
+                .chain([Group { key: String::new(), label: String::new(), rows: vec![] }])
+                .collect(),
             _ => vec![],
         };
         for r in &rows {
@@ -460,8 +481,14 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
                     let ids: Vec<(String, String)> = ids
                         .into_iter()
                         .filter(|id| gp.option(id).is_some() && seen.insert(id.clone()))
+                        .take(if gp.single() { 1 } else { usize::MAX })
                         .map(|id| (id, String::new()))
                         .collect();
+                    if ids.is_empty() { vec![(String::new(), String::new())] } else { ids }
+                }
+                PropKind::Relation => {
+                    let ids: Vec<(String, String)> =
+                        e.linked_ids(&gp, r.values.get(&gp.id)).into_iter().map(|id| (id, String::new())).collect();
                     if ids.is_empty() { vec![(String::new(), String::new())] } else { ids }
                 }
                 PropKind::Checkbox => {
@@ -480,7 +507,7 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
                 }
             }
         }
-        if !matches!(gp.kind, PropKind::Select | PropKind::MultiSelect | PropKind::Checkbox) {
+        if !matches!(gp.kind, PropKind::Select | PropKind::MultiSelect | PropKind::Checkbox | PropKind::Relation) {
             groups.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
         }
         groups
@@ -504,7 +531,7 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
                     display: v.display(),
                     value: v.to_json(),
                     error: None,
-                    links: (p.kind == PropKind::Relation).then(|| e.links(p.target.as_deref(), r.values.get(&p.id))),
+                    links: (p.kind == PropKind::Relation).then(|| e.links(p, r.values.get(&p.id))),
                 },
                 Err(err) => Computed { display: String::new(), value: serde_json::Value::Null, error: Some(err), links: None },
             };

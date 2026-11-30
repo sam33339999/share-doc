@@ -79,11 +79,17 @@ pub struct PropDef {
     pub target: Option<String>,
     pub rollup: Option<RollupDef>,
     pub formula: Option<String>,
+    /// relation 最多能連幾筆；`Some(1)` 是「只能連一筆」。`None` 不限。
+    pub limit: Option<u32>,
 }
 
 impl PropDef {
     pub fn option(&self, id: &str) -> Option<&SelectOption> {
         self.options.iter().find(|o| o.id == id)
+    }
+    /// 一列只會有一個值：select，或設定成「只能連一筆」的 relation。
+    pub fn single(&self) -> bool {
+        self.kind == PropKind::Select || (self.kind == PropKind::Relation && self.limit == Some(1))
     }
     pub fn option_index(&self, id: &str) -> Option<usize> {
         self.options.iter().position(|o| o.id == id)
@@ -205,6 +211,7 @@ pub fn read_database(id: &str, doc: &Doc) -> DatabaseSnapshot {
             let rollup = serde_json::from_value(out_json(&txn, m.get(&txn, "rollup"))).ok();
             let target = out_json(&txn, m.get(&txn, "target")).as_str().map(str::to_string);
             let formula = out_json(&txn, m.get(&txn, "formula")).as_str().map(str::to_string);
+            let limit = out_json(&txn, m.get(&txn, "limit")).as_f64().filter(|n| *n >= 1.0).map(|n| n as u32);
             Some(PropDef {
                 name: str_of(&out_json(&txn, m.get(&txn, "name"))),
                 order: str_of(&out_json(&txn, m.get(&txn, "order"))),
@@ -214,6 +221,7 @@ pub fn read_database(id: &str, doc: &Doc) -> DatabaseSnapshot {
                 target,
                 rollup,
                 formula,
+                limit,
             })
         })
         .collect();

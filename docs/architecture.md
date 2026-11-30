@@ -73,7 +73,8 @@
 - **接上 Relay 之前要改的資料形狀**（單機版不會發生，同步後才會出現）：
   - multi_select 和 relation 的儲存格是整個陣列存成一個值，也是後寫入的覆蓋先寫入的。兩個人同時改同一列的標籤（例如一人在看板拖曳、一人在表格加標籤），其中一方的修改會消失。要改成每個選項各一個 key（例如 `Y.Map<optionId, true>`，順序另外存），才能正確合併。
   - select / multi_select 的選項清單也一樣：兩個人同時新增選項，只會留下一方的清單。另一方的資料列還存著那個選項 id，但找不到對應的選項，畫面上會顯示成空的。選項清單也要改成 `Y.Map<optionId, {name, color, order}>`。
-  - 讀取端已經把 multi_select 當成集合處理（去掉重複、忽略已刪除的選項：`crates/core/src/db` 的分組和 `stored_value`、`packages/model` 的 `selectedOptionIds`），之後換資料形狀時不用改查詢邏輯。
+  - relation 的「只能連一筆」（`limit: 1`）只是讀寫規則，不是資料形狀：兩個人同時選了不同的一筆，合併後陣列可能有兩筆，讀取端只取第一筆存在的列。改成每筆一個 key 之後也要保留這個規則。
+  - 讀取端已經把 multi_select 當成集合處理（去掉重複、忽略已刪除的選項：`crates/core/src/db` 的分組和 `stored_value`、`packages/model` 的 `selectedOptionIds`），relation 也一樣（`Engine::linked_ids`、`linkedRowIds`），之後換資料形狀時不用改查詢邏輯。
 - `queryView` 的結果型別由 Rust 用 ts-rs 自動產生（`pnpm gen:types` → `packages/host-api/src/generated`），CI 會檢查是否最新。
 - 表格：TanStack Table v9 只負責欄寬和拖曳調整，資料列由我們自己渲染（TanStack Virtual）；看板用 dnd-kit（core 6 + sortable）。
 

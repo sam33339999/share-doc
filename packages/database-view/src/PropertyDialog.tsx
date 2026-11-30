@@ -5,6 +5,7 @@ import {
   type PropDef, type PropType, type RollupFn,
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
+import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Label } from '@share-doc/ui-kit/components/label'
@@ -97,6 +98,7 @@ export function PropertyDialog({ propId, open, onClose }: { propId: string | nul
   const [target, setTarget] = useState<string | undefined>()
   const [rollup, setRollup] = useState<{ relation?: string; target?: string; fn: RollupFn }>({ fn: 'count' })
   const [formula, setFormula] = useState('')
+  const [single, setSingle] = useState(false)
   const [newOption, setNewOption] = useState('')
 
   useEffect(() => {
@@ -106,6 +108,7 @@ export function PropertyDialog({ propId, open, onClose }: { propId: string | nul
     setTarget(existing?.target)
     setRollup(existing?.rollup ?? { fn: 'count' })
     setFormula(existing?.formula ?? '')
+    setSingle(existing?.limit === 1)
     setNewOption('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, propId])
@@ -117,6 +120,8 @@ export function PropertyDialog({ propId, open, onClose }: { propId: string | nul
   const save = () => {
     const patch: Partial<PropDef> = { name: name.trim() || t(`database.types.${type}`), type }
     if (type === 'relation') patch.target = target
+    // 明確寫 undefined，取消勾選或換成別的型別時會把舊設定刪掉
+    patch.limit = type === 'relation' && single ? 1 : undefined
     if (type === 'rollup' && rollup.relation && rollup.target) patch.rollup = { relation: rollup.relation, target: rollup.target, fn: rollup.fn }
     if (type === 'formula') patch.formula = formula
     if (existing) updateProp(doc, existing.id, patch)
@@ -184,6 +189,10 @@ export function PropertyDialog({ propId, open, onClose }: { propId: string | nul
           {type === 'relation' && (
             <Field label={t('database.relationTarget')}>
               <SimpleSelect testId="relation-target" value={target} onChange={setTarget} items={databases.map((d) => ({ value: d.id, label: d.id === dbId ? `${d.title}（本身）` : d.title }))} />
+              <label className="flex items-center gap-2 pt-1 text-sm">
+                <Checkbox checked={single} onCheckedChange={(c) => setSingle(c === true)} data-testid="relation-single" />
+                {t('database.relationSingle')}
+              </label>
             </Field>
           )}
           {type === 'rollup' && (

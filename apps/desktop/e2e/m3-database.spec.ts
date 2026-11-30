@@ -209,6 +209,61 @@ test('看板依多選欄位分組：一張卡片出現在多欄，拖曳只換�
   await expect(rowByTitle(page, 'API').getByRole('cell').nth(1)).toHaveText('後端')
 })
 
+test('看板依「只能連一筆」的關聯分組：欄就是另一個資料庫的資料列', async () => {
+  const { page } = s
+  await newDatabase(page, '狀態')
+  await addRow(page, 'backlog')
+  await addRow(page, 'ing')
+  await addRow(page, 'done')
+
+  await newDatabase(page, 'tasks')
+  await addProp(page, '狀態', '關聯', async () => {
+    await page.getByTestId('relation-target').click()
+    await page.getByRole('option', { name: '狀態' }).click()
+    await page.getByTestId('relation-single').click()
+  })
+  await addRow(page, '寫文件')
+  await addRow(page, '修 bug')
+
+  // 只能連一筆：選另一筆會取代原本的，選完選單就關掉
+  const setStatus = async (title: string, status: string) => {
+    await rowByTitle(page, title).getByRole('cell').nth(1).locator('button').click()
+    await page.getByRole('option', { name: status, exact: true }).click()
+    await expect(page.getByPlaceholder('搜尋資料列…')).toBeHidden()
+  }
+  await setStatus('寫文件', 'ing')
+  await setStatus('寫文件', 'done')
+  await expect(rowByTitle(page, '寫文件').getByRole('cell').nth(1)).toHaveText('done')
+  await setStatus('修 bug', 'backlog')
+
+  // 看板：沒有單選、多選欄位時預設用關聯分組；欄的順序照「狀態」資料庫的列順序
+  await page.getByTestId('add-view').click()
+  await page.getByTestId('add-board').click()
+  await expect(page.getByTestId('board-view')).toBeVisible()
+  await expect(page.getByTestId('board-column-label')).toHaveText([/^backlog/, /^ing/, /^done/, /^無/])
+  const col = (name: string) =>
+    page.getByTestId('board-column').filter({ has: page.getByTestId('board-column-label').getByText(name, { exact: true }) })
+  const cards = (name: string) => col(name).getByTestId('board-card')
+  await expect(cards('done')).toHaveText([/寫文件/])
+  await expect(cards('backlog')).toHaveText([/修 bug/])
+
+  // 拖曳就是搬家
+  await dragCard(page, cards('done').first(), col('ing'))
+  await expect(cards('ing')).toHaveText([/寫文件/])
+  await expect(cards('done')).toHaveCount(0)
+
+  // 在「狀態」資料庫新增一列，看板就多一欄
+  await treeItem(page, '狀態').click()
+  await addRow(page, 'review')
+  await treeItem(page, 'tasks').click()
+  await page.getByTestId('view-tab').nth(1).click()
+  await expect(page.getByTestId('board-column-label')).toHaveText([/^backlog/, /^ing/, /^done/, /^review/, /^無/])
+
+  // 切回表格確認值
+  await page.getByTestId('view-tab').first().click()
+  await expect(rowByTitle(page, '寫文件').getByRole('cell').nth(1)).toHaveText('ing')
+})
+
 test('關聯（relation）與彙總（rollup）跨資料庫', async () => {
   const { page } = s
   await newDatabase(page, '任務表')

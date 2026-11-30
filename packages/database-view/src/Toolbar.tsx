@@ -224,7 +224,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
             </DropdownMenuItem>
             <DropdownMenuItem
               data-testid="add-board"
-              onSelect={() => onSelectView(addView(doc, 'board', t('database.boardView'), (props.find((p) => p.type === 'select') ?? props.find((p) => p.type === 'multi_select'))?.id ?? null))}
+              onSelect={() => onSelectView(addView(doc, 'board', t('database.boardView'), (['select', 'multi_select', 'relation'] as const).map((type) => props.find((p) => p.type === type)).find(Boolean)?.id ?? null))}
             >
               <KanbanSquare /> {t('database.addBoard')}
             </DropdownMenuItem>

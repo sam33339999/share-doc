@@ -1,5 +1,7 @@
 import { useT } from '@share-doc/i18n'
-import { addOption, readRow, rowIds, selectedOptionIds, setCell, TITLE_PROP, type PropDef } from '@share-doc/model'
+import {
+  addOption, isSingleValue, linkedRowIds, readRow, rowIds, selectedOptionIds, setCell, TITLE_PROP, type PropDef,
+} from '@share-doc/model'
 import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
@@ -117,15 +119,23 @@ function SelectEditor({ prop, rowId, value, multi }: { prop: PropDef; rowId: str
 function RelationEditor({ prop, rowId, value }: { prop: PropDef; rowId: string; value: unknown }) {
   const t = useT()
   const { doc, targets, computed } = useDb()
+  const [open, setOpen] = useState(false)
   const target = prop.target ? targets.get(prop.target) : undefined
-  const ids: string[] = Array.isArray(value) ? (value as string[]) : []
+  const single = isSingleValue(prop)
+  const ids = linkedRowIds(prop, value, target ? (id) => readRow(target, id) !== null : undefined)
   const links = computed(rowId, prop.id)?.links ?? []
   const options = target
     ? rowIds(target).map((id) => ({ id, title: String(readRow(target, id)?.[TITLE_PROP] ?? '') || t('database.untitled') }))
     : []
-  const toggle = (id: string) => setCell(doc, rowId, prop.id, ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])
+  const toggle = (id: string) => {
+    if (single) {
+      // 只能連一筆：選另一筆就取代，再點同一筆就清掉
+      setCell(doc, rowId, prop.id, ids.includes(id) ? null : [id])
+      setOpen(false)
+    } else setCell(doc, rowId, prop.id, ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])
+  }
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button className="flex min-h-8 w-full flex-wrap items-center gap-1 px-2 py-1 text-left" data-testid={`cell-${prop.id}`}>
           {links.map((l) => (
