@@ -29,6 +29,7 @@ const makeHost = async () => {
     call: async (m, ...a) => structuredClone(await dispatch(backend, m, structuredClone(a))),
     onUpdate: (cb) => backend.onUpdate(cb),
     onSyncStatus: (cb) => backend.onSyncStatus(cb),
+    onAwareness: (cb) => backend.onAwareness(cb),
   })
 }
 

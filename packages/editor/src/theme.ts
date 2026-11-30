@@ -15,6 +15,19 @@ export const editorTheme = EditorView.theme({
   '.cm-gutters': { display: 'none' },
   '.cm-placeholder': { color: 'var(--muted-foreground)' },
 
+  // 共編：別人的游標（y-codemirror.next 畫的）。名字標籤平常淡淡顯示，滑過去才完整顯示
+  '.cm-ySelectionInfo': {
+    fontFamily: 'var(--font-sans)',
+    fontSize: '11px',
+    fontWeight: '500',
+    lineHeight: '1.4',
+    top: '-1.45em',
+    padding: '0 4px',
+    borderRadius: '3px 3px 3px 0',
+    opacity: '0.85',
+  },
+  '.cm-ySelectionCaret': { borderLeftWidth: '2px', borderRightWidth: '0', marginLeft: '-1px', marginRight: '-1px' },
+
   // 標題
   '.cm-sd-h': { fontWeight: '650', lineHeight: '1.35' },
   '.cm-sd-h1': { fontSize: '1.9em', paddingTop: '0.6em' },

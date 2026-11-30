@@ -42,6 +42,8 @@ function fakeHost() {
     setMirror: async () => null,
     setSyncConfig: async () => {},
     onSyncStatus: () => () => {},
+    sendAwareness: () => {},
+    onAwareness: () => () => {},
     exportFiles: async () => [],
     exportWorkspace: async () => null,
     importWorkspace: async () => null,

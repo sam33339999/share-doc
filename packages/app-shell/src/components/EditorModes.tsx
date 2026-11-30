@@ -12,6 +12,7 @@ import type { EditorView } from '@codemirror/view'
 import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PanelsLeftRight, PenLine, Rows2, SquareDashed, X } from 'lucide-react'
 import { lineToOffset, offsetToLine, previewAnchors } from '../scroll-sync'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Awareness } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 import { useEditorOptions, useSlashCommands } from './NotePage'
 
@@ -184,7 +185,7 @@ function useToolbar() {
 const SPLIT_KEY = 'sd:split-ratio'
 
 /** 分割模式（像 HackMD）：左邊原始碼、右邊即時預覽，捲動同步，中間可以拖曳調整寬度。 */
-export function SplitEditor({ docId, text, placeholder }: { docId: string; text: Y.Text; placeholder: string }) {
+export function SplitEditor({ docId, text, awareness, placeholder }: { docId: string; text: Y.Text; awareness: Awareness | null; placeholder: string }) {
   const live = useEditorOptions()
   const toolbar = useToolbar()
   const slash = useSlashCommands()
@@ -265,7 +266,7 @@ export function SplitEditor({ docId, text, placeholder }: { docId: string; text:
           data-testid="split-editor"
           onContextMenu={(e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
         >
-          <MarkdownEditor key={`${docId}:split`} text={text} extensions={[sourceMode, live.files, toolbar, slash]} placeholder={placeholder} onView={setView} className="h-full" />
+          <MarkdownEditor key={`${docId}:split`} text={text} awareness={awareness} extensions={[sourceMode, live.files, toolbar, slash]} placeholder={placeholder} onView={setView} className="h-full" />
         </div>
       </LayoutMenu>
       <div
@@ -283,9 +284,10 @@ export function SplitEditor({ docId, text, placeholder }: { docId: string; text:
 }
 
 /** 依模式顯示原始碼編輯器、混合模式編輯器或預覽（分割模式見 SplitEditor）。 */
-export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
+export function ModalEditor({ docId, text, awareness, mode, placeholder, editorRef }: {
   docId: string
   text: Y.Text
+  awareness: Awareness | null
   mode: EditorMode
   placeholder: string
   editorRef?: React.Ref<HTMLDivElement>
@@ -308,6 +310,7 @@ export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
         <MarkdownEditor
           key={`${docId}:${mode}`}
           text={text}
+          awareness={awareness}
           extensions={mode === 'source' ? [sourceMode, live.files, toolbar, slash] : [live.extension, toolbar, slash]}
           placeholder={placeholder}
           onView={setView}

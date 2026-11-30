@@ -8,6 +8,7 @@ interface SdBridge {
   call(method: string, ...args: unknown[]): Promise<unknown>
   onUpdate(cb: (docId: string, update: Uint8Array) => void): () => void
   onSyncStatus?(cb: (status: SyncStatus) => void): () => void
+  onAwareness?(cb: (payload: Uint8Array) => void): () => void
 }
 
 export function createElectronHost(bridge: SdBridge = (globalThis as unknown as { sdBridge: SdBridge }).sdBridge): Host {
@@ -56,6 +57,11 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
         off?.()
       }
     },
+    sendAwareness(payload) {
+      // 不等結果：游標跟不上也沒關係，下一次移動會再送
+      call<void>('sendAwareness', payload).catch((e) => console.warn('[sync] awareness 送出失敗', e))
+    },
+    onAwareness: (cb) => bridge.onAwareness?.((p) => cb(p)) ?? (() => {}),
     exportFiles: () => call<ExportedFile[]>('exportFiles'),
     exportWorkspace: () => call<{ location: string; files: number } | null>('exportWorkspace'),
     importWorkspace: (input) => call<{ workspace: WorkspaceInfo; report: ImportReport } | null>('importWorkspace', input),

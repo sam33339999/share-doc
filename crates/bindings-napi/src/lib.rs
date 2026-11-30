@@ -262,6 +262,12 @@ impl NativeWorkspace {
         sd_core::sync::Message::Update { doc: doc_id, update: update.to_vec() }.encode().into()
     }
 
+    /// 游標、在線狀態：payload 由 JS 編碼（Relay 不解讀，直接轉播給同一個 room 的其他連線）。
+    #[napi]
+    pub fn sync_encode_awareness(&self, payload: Buffer) -> Buffer {
+        sd_core::sync::Message::Awareness { payload: payload.to_vec() }.encode().into()
+    }
+
     /// 匯出整個 workspace（asset 的內容由 JS 另外寫入）。
     #[napi]
     pub fn export_workspace(&self) -> Result<JsExport> {

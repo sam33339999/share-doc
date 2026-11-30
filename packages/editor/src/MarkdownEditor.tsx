@@ -4,6 +4,7 @@ import { EditorState, type Extension } from '@codemirror/state'
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view'
 import { useEffect, useRef } from 'react'
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
+import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { codeBlockHighlighting } from './code-blocks'
 import { editorTheme } from './theme'
@@ -11,6 +12,8 @@ import { editorTheme } from './theme'
 export interface MarkdownEditorProps {
   /** 要綁定的 Y.Text（Note Doc 的 `body`）。 */
   text: Y.Text
+  /** 共編時的游標和選取範圍（別人的會畫出來，自己的會送出去）；沒有時只做本地編輯。 */
+  awareness?: Awareness | null
   placeholder?: string
   /** 額外的 CodeMirror extension（live preview 等）。 */
   extensions?: Extension[]
@@ -20,7 +23,7 @@ export interface MarkdownEditorProps {
   onView?: (view: EditorView | null) => void
 }
 
-export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFocus, className, onView }: MarkdownEditorProps) {
+export function MarkdownEditor({ text, awareness = null, placeholder: ph, extensions = [], autoFocus, className, onView }: MarkdownEditorProps) {
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -37,7 +40,7 @@ export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFoc
           EditorView.lineWrapping,
           // 不要內建的 HTML 標籤補完：自動完成只留我們自己的來源（[[、/）。
           markdown({ base: markdownLanguage, completeHTMLTags: false }),
-          yCollab(text, null, { undoManager }),
+          yCollab(text, awareness, { undoManager }),
           codeBlockHighlighting(),
           editorTheme,
           ph ? placeholder(ph) : [],
@@ -54,7 +57,7 @@ export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFoc
     }
     // extensions 只在建立時讀取；要換 extension 請換 key 重建元件。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text])
+  }, [text, awareness])
 
   return <div ref={host} className={className} data-region="editor" data-testid="markdown-editor" />
 }

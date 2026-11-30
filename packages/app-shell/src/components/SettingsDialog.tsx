@@ -1,10 +1,12 @@
 import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
+import { Input } from '@share-doc/ui-kit/components/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
 import { Monitor, Moon, Settings, Sun } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useHost } from '../host-context'
+import { PRESENCE_COLORS, usePresenceSettings } from '../presence'
 import { useTheme, type ThemeMode } from '../theme'
 import { APP_VERSION } from '../version'
 
@@ -55,6 +57,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
   const t = useT()
   const { host } = useHost()
   const { mode, setMode } = useTheme()
+  const presence = usePresenceSettings()
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="settings-dialog">
@@ -83,6 +86,37 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
                 ))}
               </div>
             </Row>
+          </Section>
+          <Section title={t('settings.collab')}>
+            <Row label={t('settings.displayName')}>
+              <Input
+                className="h-8 w-48"
+                value={presence.name}
+                placeholder={t('presence.guest', { tag: presence.tag })}
+                maxLength={40}
+                onChange={(e) => presence.setName(e.target.value)}
+                aria-label={t('settings.displayName')}
+                data-testid="settings-display-name"
+              />
+            </Row>
+            <Row label={t('settings.cursorColor')}>
+              <div className="flex gap-1.5" role="radiogroup" aria-label={t('settings.cursorColor')}>
+                {PRESENCE_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    role="radio"
+                    aria-checked={presence.color === c}
+                    aria-label={c}
+                    onClick={() => presence.setColor(c)}
+                    className="size-5 rounded-full ring-offset-2 ring-offset-background outline-none focus-visible:ring-2 focus-visible:ring-ring aria-checked:ring-2 aria-checked:ring-foreground"
+                    style={{ backgroundColor: c }}
+                    data-testid={`settings-color-${c.slice(1)}`}
+                  />
+                ))}
+              </div>
+            </Row>
+            <p className="text-xs text-muted-foreground">{t('settings.collabHint')}</p>
           </Section>
           <Section title={t('settings.about')}>
             <Row label={t('settings.version')}>

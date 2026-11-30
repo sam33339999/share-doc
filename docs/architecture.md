@@ -170,8 +170,19 @@ Blob（圖片、GIF）同步（2026-11-30）：
   UI 找不到 blob 時不快取結果，背景重試約 1 分鐘（對方可能還在上傳）。
 - Relay 用 Arc 的引用數決定能不能卸下 room：連線和 HTTP 請求各自拿著一份，避免同一個 room 出現兩份正本。
 
-還沒做：帳號、權限、E2EE（blob 也要加密）、awareness（格式已保留，伺服器會轉播但客戶端還沒用）、
-多個分頁同時開同一個 Web 工作區。
+Awareness（共編游標、誰在看哪篇，2026-12-01）：
+- 同步協定的 `Awareness` 訊息原本就有，Relay 不解讀、不保存，原樣轉播給同一個 room 的其他連線；`PROTOCOL_VERSION` 不變。
+- payload 的格式由客戶端決定（`packages/host-api/src/presence.ts`，格式版本 `PRESENCE_FORMAT = 1`）：
+  `[格式版本][旗標][文件 ID][y-protocols 的 awareness update]`，都用 lib0 的 varint / varString 編碼。認不得的格式版本直接忽略。
+- 每篇打開的文件（筆記、資料列）一個 y-protocols `Awareness`，clientID 就是 UI 那份 Y.Doc 的 clientID；
+  y-codemirror.next 用它畫別人的游標和選取範圍。收到的 update 只套用到同一個文件 ID 的 Awareness。
+- Relay 沒有狀態，所以客戶端自己處理「後來的人看不到先在的人」：打開文件、重新連線時送出自己的狀態並帶 `ASK` 旗標，
+  收到 `ASK` 的人重新設定自己的狀態（clock 加一，避免被當成舊狀態忽略）再送一次。
+- 離開：關掉文件、換 workspace、`pagehide` 時送出「離開」；斷線時清掉別人的狀態。對方沒說再見就斷線時，靠 y-protocols 的 30 秒逾時。
+- 名稱、顏色存在 localStorage（設定頁「共編」），每台裝置各自設定；之後有帳號時改用帳號資料。
+- E2EE 時 awareness 也要加密（見第 6 節）。
+
+還沒做：帳號、權限、E2EE（blob 也要加密）、多個分頁同時開同一個 Web 工作區。
 
 ## 6. E2EE
 

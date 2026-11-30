@@ -161,3 +161,37 @@ test('兩個 App 透過 Relay 即時同步：檔案樹、正文、Database；斷
   await a.page.waitForTimeout(500)
   await expect(editor(a.page)).not.toContainText('只在 B')
 })
+
+test('共編游標：同一篇裡看得到對方的頭像、游標和選取範圍（名稱來自設定頁）；離開這篇後消失', async () => {
+  await a.page.getByTestId('open-settings').click()
+  await a.page.getByTestId('settings-display-name').fill('小明')
+  await a.page.keyboard.press('Escape')
+  await createNote(a.page, '一起寫', '第一行\n第二行')
+  const room = await startSync(a.page, relay.url)
+  await join(b.page, relay.url, room, '加入的工作區')
+  await treeItem(b.page, '一起寫').click()
+  await expect(editor(b.page)).toContainText('第二行')
+
+  // 標題列的頭像：B 沒有設定名稱，用預設的「訪客 1234」
+  await expect(b.page.getByTestId('presence-user')).toHaveAttribute('title', '小明')
+  await expect(a.page.getByTestId('presence-user')).toHaveCount(1)
+  await expect(a.page.getByTestId('presence-user')).toHaveAttribute('title', /^訪客 \d{4}$/)
+
+  // A 的游標和選取範圍出現在 B 的編輯器裡
+  await editor(a.page).click()
+  await a.page.keyboard.press('ControlOrMeta+End')
+  await a.page.keyboard.press('Shift+Home')
+  await expect(b.page.locator('.cm-ySelectionCaret')).toHaveCount(1)
+  await expect(b.page.locator('.cm-ySelectionInfo')).toHaveText('小明')
+  await expect(b.page.locator('.cm-ySelection')).toContainText('第二行')
+
+  // B 改名稱：A 那邊跟著變
+  await b.page.getByTestId('open-settings').click()
+  await b.page.getByTestId('settings-display-name').fill('小華')
+  await b.page.keyboard.press('Escape')
+  await expect(a.page.getByTestId('presence-user')).toHaveAttribute('title', '小華')
+
+  // B 去別篇：A 那邊的頭像消失
+  await createNote(b.page, '別篇')
+  await expect(a.page.getByTestId('presence-user')).toHaveCount(0)
+})

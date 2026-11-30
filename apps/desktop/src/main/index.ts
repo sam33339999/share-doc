@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { DesktopBackend, MemorySecrets, type SecretStore } from '@share-doc/host-electron/backend'
-import { CALL_CHANNEL, dispatch, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
+import { AWARENESS_CHANNEL, CALL_CHANNEL, dispatch, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
 
 // 測試時用環境變數指定獨立的資料目錄。
 if (process.env.SD_USER_DATA) app.setPath('userData', process.env.SD_USER_DATA)
@@ -104,6 +104,7 @@ void app.whenReady().then(() => {
   // 同步收到的遠端修改、同步狀態 → renderer
   backend.onUpdate((docId, update) => mainWindow?.webContents.send(UPDATE_CHANNEL, docId, update))
   backend.onSyncStatus((status) => mainWindow?.webContents.send(SYNC_STATUS_CHANNEL, status))
+  backend.onAwareness((payload) => mainWindow?.webContents.send(AWARENESS_CHANNEL, payload))
   app.on('before-quit', () => backend.dispose())
   createWindow()
   app.on('activate', () => {

@@ -155,6 +155,12 @@ impl WasmWorkspace {
         sd_core::sync::Message::Update { doc: doc_id.to_owned(), update: update.to_vec() }.encode()
     }
 
+    /// 游標、在線狀態：payload 由 JS 編碼（Relay 不解讀，直接轉播給同一個 room 的其他連線）。
+    #[wasm_bindgen(js_name = syncEncodeAwareness)]
+    pub fn sync_encode_awareness(&self, payload: &[u8]) -> Vec<u8> {
+        sd_core::sync::Message::Awareness { payload: payload.to_vec() }.encode()
+    }
+
     /// 匯出：回傳 [files: [path, Uint8Array][], assets: [blobId, path][]]。`mimes` 是 {blobId: mime} 的 JSON。
     #[wasm_bindgen(js_name = exportWorkspace)]
     pub fn export_workspace(&mut self, mimes: &str) -> Result<Array, JsError> {

@@ -9,6 +9,8 @@ export interface SyncEngine {
   manifest(): Uint8Array
   receive(data: Uint8Array): SyncReceived | Promise<SyncReceived>
   encodeUpdate(docId: string, update: Uint8Array): Uint8Array
+  /** 游標、在線狀態（payload 的格式由 UI 決定，Relay 不解讀）。 */
+  encodeAwareness(payload: Uint8Array): Uint8Array
 }
 
 export type SyncReceived =
@@ -36,6 +38,8 @@ export interface SyncClientOptions {
   client: string
   /** 遠端的修改已經套用到本地正本，要轉給 UI。 */
   onApplied(docId: string, update: Uint8Array): void
+  /** 其他連線送來的 awareness（游標、在線狀態），原樣轉給 UI。 */
+  onAwareness?(payload: Uint8Array): void
   onStatus?(status: SyncStatus): void
   /** 測試時可以換掉。 */
   createSocket?: (url: string) => SocketLike
@@ -101,6 +105,12 @@ export class SyncClient {
     this.socket.send(this.opts.engine.encodeUpdate(docId, update))
   }
 
+  /** 游標、在線狀態：只在連線中送出，離線時直接丟掉（重新連線後 UI 會重送目前的狀態）。 */
+  pushAwareness(payload: Uint8Array) {
+    if (!this.ready || this.socket?.readyState !== OPEN) return
+    this.socket.send(this.opts.engine.encodeAwareness(payload))
+  }
+
   private setStatus(s: SyncStatus) {
     if (s.state === this.status.state && s.message === this.status.message) return
     this.status = s
@@ -162,6 +172,7 @@ export class SyncClient {
         for (const a of r.applied) this.opts.onApplied(a.docId, a.update)
         break
       case 'awareness':
+        this.opts.onAwareness?.(r.payload)
         break
     }
   }

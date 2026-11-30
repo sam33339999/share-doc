@@ -1,16 +1,18 @@
-import { DocRegistry, type Host } from '@share-doc/host-api'
+import { DocRegistry, Presence, type Host } from '@share-doc/host-api'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 
 interface HostContextValue {
   host: Host
   registry: DocRegistry
+  /** 共編的游標、在線狀態（每篇打開的文件一個 Awareness）。 */
+  presence: Presence
 }
 
 const HostContext = createContext<HostContextValue | null>(null)
 
 export function HostProvider({ host, children }: { host: Host; children: ReactNode }) {
-  const [value] = useState(() => ({ host, registry: new DocRegistry(host) }))
+  const [value] = useState(() => ({ host, registry: new DocRegistry(host), presence: new Presence(host) }))
   return <HostContext.Provider value={value}>{children}</HostContext.Provider>
 }
 

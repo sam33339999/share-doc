@@ -12,6 +12,7 @@ import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
 import { pushRecent } from './recent'
 import { useNav } from './stores'
+import { usePresenceUserSync } from './presence'
 import { useTheme } from './theme'
 import { useWorkspace, WorkspaceProvider } from './workspace-context'
 
@@ -64,21 +65,23 @@ function MainPane({ ext }: { ext: AppExtensions }) {
 }
 
 function Shell({ ext }: { ext: AppExtensions }) {
-  const { host, registry } = useHost()
+  const { host, registry, presence } = useHost()
   const t = useT()
+  usePresenceUserSync()
   const [list, setList] = useState<WorkspaceInfo[]>([])
   const [ws, setWs] = useState<WorkspaceInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const openWs = useCallback(
     async (w: WorkspaceInfo) => {
+      presence.clear()
       registry.clear()
       useNav.setState({ current: null, renaming: null, expanded: new Set(), pendingRow: null })
       await host.openWorkspace(w.id)
       localStorage.setItem(LAST_WS_KEY, w.id)
       setWs(w)
     },
-    [host, registry],
+    [host, registry, presence],
   )
 
   useEffect(() => {
@@ -94,6 +97,13 @@ function Shell({ ext }: { ext: AppExtensions }) {
       }
     })()
   }, [host, t, openWs])
+
+  // 關掉分頁或視窗：告訴別人我離開了（不然要等 30 秒逾時，別人那邊的游標才會消失）
+  useEffect(() => {
+    const leave = () => presence.clear()
+    addEventListener('pagehide', leave)
+    return () => removeEventListener('pagehide', leave)
+  }, [presence])
 
   if (error) return <div role="alert" className="p-8 text-destructive">{t('error.generic', { message: error })}</div>
   if (!ws) return <Loading />

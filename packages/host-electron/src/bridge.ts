@@ -12,6 +12,7 @@ export interface Dialogs {
 export const CALL_CHANNEL = 'sd:call'
 export const UPDATE_CHANNEL = 'sd:update'
 export const SYNC_STATUS_CHANNEL = 'sd:sync-status'
+export const AWARENESS_CHANNEL = 'sd:awareness'
 
 function str(v: unknown, name: string): string {
   if (typeof v !== 'string') throw new TypeError(`${name} 必須是字串`)
@@ -74,6 +75,8 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
     }
     case 'getSyncStatus':
       return backend.syncStatus()
+    case 'sendAwareness':
+      return backend.sendAwareness(bytes(args[0], 'payload'))
     case 'backlinks':
       return backend.backlinks(str(args[0], 'title'))
     case 'exportFiles':

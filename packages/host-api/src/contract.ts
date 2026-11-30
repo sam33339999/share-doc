@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { DocRegistry } from './doc-registry'
 import type { Host } from './host'
+import { otherUsers, Presence } from './presence'
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -306,6 +307,51 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await b.host.setSyncConfig(null)
       expect((await b.host.getBlob(img3.id))?.data).toEqual(png(3))
       await a.host.setSyncConfig(null)
+    })
+
+    it('游標和在線狀態：同一篇文件的人透過 Relay 看到彼此，關掉文件後消失；別篇的人不會出現', async () => {
+      const a = await device()
+      await a.connect()
+      await a.online()
+      const b = await device(a.ws.id)
+      await b.connect()
+      await b.online()
+      const pa = new Presence(a.host)
+      const pb = new Presence(b.host)
+      pa.setUser({ name: '甲', color: '#e11d48', colorLight: '#e11d4833' })
+      pb.setUser({ name: '乙', color: '#2563eb', colorLight: '#2563eb33' })
+      const names = (aw: ReturnType<Presence['acquire']>) => otherUsers(aw).map((u) => u.user.name).join(',')
+
+      const docA = await a.reg.acquire('n1')
+      const awA = pa.acquire('n1', docA)
+      const docB = await b.reg.acquire('n1')
+      const awB = pb.acquire('n1', docB)
+      await until(() => names(awA) === '乙' && names(awB) === '甲', '互相看到對方')
+
+      // 游標（相對位置）傳過去
+      docA.getText('body').insert(0, 'hello')
+      await a.reg.flush()
+      await until(() => docB.getText('body').toString() === 'hello', 'B 收到內容')
+      const pos = Y.createRelativePositionFromTypeIndex(docA.getText('body'), 2)
+      awA.setLocalStateField('cursor', { anchor: pos, head: pos })
+      const headIn = () => {
+        const c = (awB.getStates().get(awA.clientID) as { cursor?: { head: unknown } } | undefined)?.cursor
+        return c ? Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(c.head), docB)?.index : undefined
+      }
+      await until(() => headIn() === 2, 'B 看到 A 的游標')
+
+      // 別篇
+      const awOther = pb.acquire('n2', await b.reg.acquire('n2'))
+      await new Promise((r) => setTimeout(r, 300))
+      expect(names(awOther)).toBe('')
+
+      // 關掉文件 → 對方那邊消失
+      pb.release('n1', docB)
+      await until(() => names(awA) === '', 'B 離開後 A 那邊消失')
+      pa.dispose()
+      pb.dispose()
+      await a.host.setSyncConfig(null)
+      await b.host.setSyncConfig(null)
     })
 
     it('拒絕不合法的設定', async () => {

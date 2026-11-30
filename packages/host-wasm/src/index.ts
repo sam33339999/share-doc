@@ -206,6 +206,7 @@ class OpenWorkspace {
       hello: (room, client) => ws.syncHello(room, client),
       manifest: () => ws.syncManifest(),
       encodeUpdate: (docId, update) => ws.syncEncodeUpdate(docId, update),
+      encodeAwareness: (payload) => ws.syncEncodeAwareness(payload),
       receive(data) {
         const r = ws.syncReceive(data) as {
           kind: string
@@ -275,6 +276,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   let blobs: BlobSync | null = null
   let syncState: SyncStatus = { state: 'off' }
   const statusListeners = new Set<(s: SyncStatus) => void>()
+  const awarenessListeners = new Set<(payload: Uint8Array) => void>()
   const docSubs = new Map<string, Set<(u: Uint8Array) => void>>()
   // GitHub：設定存在工作區清單，token 存在 localStorage（瀏覽器沒有系統鑰匙圈）
   let github: GitHubExporter | null = null
@@ -331,6 +333,9 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         docSubs.get(docId)?.forEach((cb) => cb(update))
         github?.schedule()
         b.scheduleReconcile() // 別人可能貼了新圖片
+      },
+      onAwareness(payload) {
+        for (const l of awarenessListeners) l(payload)
       },
       onStatus(s) {
         setSyncState(s)
@@ -440,6 +445,13 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       statusListeners.add(cb)
       cb(syncState)
       return () => statusListeners.delete(cb)
+    },
+    sendAwareness(payload) {
+      sync?.pushAwareness(payload)
+    },
+    onAwareness(cb) {
+      awarenessListeners.add(cb)
+      return () => awarenessListeners.delete(cb)
     },
     async putBlob(data, mime) {
       const ref = await (await ws()).putBlob(data, mime)

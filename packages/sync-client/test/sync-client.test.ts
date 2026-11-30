@@ -39,10 +39,12 @@ const engine: SyncEngine = {
   hello: (room, client) => new TextEncoder().encode(`hello ${room} ${client}`),
   manifest: () => new TextEncoder().encode('manifest'),
   encodeUpdate: (docId, u) => new TextEncoder().encode(`update ${docId} ${new TextDecoder().decode(u)}`),
+  encodeAwareness: (p) => new TextEncoder().encode(`awareness ${new TextDecoder().decode(p)}`),
   async receive(data): Promise<SyncReceived> {
     const [kind, ...rest] = new TextDecoder().decode(data).split(' ')
     if (kind === 'welcome') return { kind, version: 1 }
     if (kind === 'error') return { kind, code: rest[0]!, message: rest.slice(1).join(' ') }
+    if (kind === 'awareness') return { kind, payload: new TextEncoder().encode(rest.join(' ')) }
     // "sync reply1,reply2 doc:text"
     const replies = rest[0] ? rest[0].split(',').map((r) => new TextEncoder().encode(r)) : []
     const applied = rest[1] ? [{ docId: rest[1].split(':')[0]!, update: new TextEncoder().encode(rest[1].split(':')[1]) }] : []
@@ -57,9 +59,11 @@ const flush = async () => {
 
 let statuses: SyncStatus['state'][]
 let applied: string[]
+let awareness: string[]
 function make() {
   statuses = []
   applied = []
+  awareness = []
   const c = new SyncClient({
     config: { url: 'ws://relay/sync', room: 'r1' },
     engine,
@@ -68,6 +72,7 @@ function make() {
     backoff: (n) => 100 * (n + 1),
     onApplied: (doc, u) => applied.push(`${doc}:${new TextDecoder().decode(u)}`),
     onStatus: (s) => statuses.push(s.state),
+    onAwareness: (p) => awareness.push(new TextDecoder().decode(p)),
   })
   c.start()
   return c
@@ -100,6 +105,27 @@ describe('SyncClient', () => {
 
     c.pushLocal('n2', new TextEncoder().encode('即時'))
     expect(s.sent.at(-1)).toBe('update n2 即時')
+  })
+
+  it('awareness：連線中才送出（離線時丟掉，不排隊）；收到的原樣轉給 UI', async () => {
+    const c = make()
+    const s = FakeSocket.all[0]!
+    s.open()
+    c.pushAwareness(new TextEncoder().encode('還沒 Welcome'))
+    s.receive('welcome')
+    await flush()
+    c.pushAwareness(new TextEncoder().encode('游標 3'))
+    expect(s.sent).toEqual(['hello r1 test', 'manifest', 'awareness 游標 3'])
+
+    s.receive('awareness 別人的游標')
+    await flush()
+    expect(awareness).toEqual(['別人的游標'])
+    expect(applied).toEqual([])
+
+    s.drop()
+    c.pushAwareness(new TextEncoder().encode('離線'))
+    expect(s.sent.at(-1)).toBe('awareness 游標 3')
+    c.stop()
   })
 
   it('斷線後依 backoff 重新連線，連上後重置次數', async () => {

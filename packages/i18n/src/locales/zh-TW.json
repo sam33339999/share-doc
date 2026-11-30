@@ -187,8 +187,12 @@
   },
   "settings": {
     "title": "設定",
-    "description": "外觀和 App 資訊",
+    "description": "外觀、共編和 App 資訊",
     "appearance": "外觀",
+    "collab": "共編",
+    "displayName": "顯示名稱",
+    "cursorColor": "游標顏色",
+    "collabHint": "一起編輯同一篇時，別人會看到這個名稱和顏色的游標。",
     "about": "關於",
     "version": "版本",
     "platform": "平台",
@@ -196,6 +200,10 @@
       "desktop": "桌面版",
       "web": "Web 版"
     }
+  },
+  "presence": {
+    "guest": "訪客 {{tag}}",
+    "here": "正在看這篇的人"
   },
   "common": {
     "ok": "確定",

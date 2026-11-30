@@ -187,8 +187,12 @@
   },
   "settings": {
     "title": "Settings",
-    "description": "Appearance and app information",
+    "description": "Appearance, collaboration and app info",
     "appearance": "Appearance",
+    "collab": "Collaboration",
+    "displayName": "Display name",
+    "cursorColor": "Cursor color",
+    "collabHint": "When editing the same page together, others see your cursor with this name and color.",
     "about": "About",
     "version": "Version",
     "platform": "Platform",
@@ -196,6 +200,10 @@
       "desktop": "Desktop",
       "web": "Web"
     }
+  },
+  "presence": {
+    "guest": "Guest {{tag}}",
+    "here": "People on this page"
   },
   "common": {
     "ok": "OK",

@@ -63,6 +63,13 @@ export interface Host {
   setSyncConfig(config: SyncConfig | null): Promise<void>
   /** 訂閱同步狀態；訂閱時會先收到一次目前的狀態。 */
   onSyncStatus(cb: (status: SyncStatus) => void): () => void
+  /**
+   * 送出 awareness（游標、誰在看哪篇；格式見 presence.ts），Relay 轉播給同一個 room 的其他裝置。
+   * 沒有連線時直接丟掉，不會排隊：重新連線後 UI 會重送目前的狀態。
+   */
+  sendAwareness(payload: Uint8Array): void
+  /** 其他裝置送來的 awareness。 */
+  onAwareness(cb: (payload: Uint8Array) => void): () => void
 
   // ── 鏡像資料夾（只有桌面版） ──
   /** 目前工作區的鏡像資料夾；沒有開啟（或 Web 版）時是 null。 */

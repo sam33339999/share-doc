@@ -54,6 +54,7 @@ export class DesktopBackend {
   private github: GitHubExporter | null = null
   private syncState: SyncStatus = { state: 'off' }
   private statusListeners = new Set<(s: SyncStatus) => void>()
+  private awarenessListeners = new Set<(payload: Uint8Array) => void>()
 
   private readonly secrets: SecretStore
 
@@ -270,6 +271,16 @@ export class DesktopBackend {
     return () => this.statusListeners.delete(cb)
   }
 
+  /** 游標、在線狀態：沒有連線時丟掉。 */
+  sendAwareness(payload: Uint8Array) {
+    this.sync?.pushAwareness(payload)
+  }
+
+  onAwareness(cb: (payload: Uint8Array) => void) {
+    this.awarenessListeners.add(cb)
+    return () => this.awarenessListeners.delete(cb)
+  }
+
   private setSyncState(s: SyncStatus) {
     this.syncState = s
     for (const l of this.statusListeners) l(s)
@@ -284,6 +295,7 @@ export class DesktopBackend {
       hello: (room, client) => new Uint8Array(ws.syncHello(room, client)),
       manifest: () => new Uint8Array(ws.syncManifest()),
       encodeUpdate: (docId, update) => new Uint8Array(ws.syncEncodeUpdate(docId, buf(update))),
+      encodeAwareness: (payload) => new Uint8Array(ws.syncEncodeAwareness(buf(payload))),
       receive(data) {
         const r = ws.syncReceive(buf(data))
         switch (r.kind) {
@@ -311,6 +323,9 @@ export class DesktopBackend {
         this.mirror?.schedule()
         this.github?.schedule()
         this.blobs?.scheduleReconcile() // 別人可能貼了新圖片
+      },
+      onAwareness: (payload) => {
+        for (const l of this.awarenessListeners) l(payload)
       },
       onStatus: (s) => {
         this.setSyncState(s)

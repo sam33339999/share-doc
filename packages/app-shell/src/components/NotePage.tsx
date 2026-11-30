@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import { createBlobResolver } from '../blob-urls'
 import { createMediaMounter } from './MediaEmbed'
 import { useHost, useYDoc } from '../host-context'
+import { PresenceAvatars, useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 
@@ -137,6 +138,7 @@ export function useEditorOptions() {
 export function NotePage({ node }: { node: TreeNode }) {
   const t = useT()
   const doc = useYDoc(node.id)
+  const awareness = useAwareness(node.id, doc)
   const editorRef = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useEditorMode(node.id)
   if (mode === 'split') {
@@ -148,10 +150,11 @@ export function NotePage({ node }: { node: TreeNode }) {
           <div className="min-w-0 flex-1">
             <TitleInput node={node} onEnter={() => focusEditorIn(document.querySelector('[data-testid="split-editor"]'))} />
           </div>
+          <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />
         </div>
-        {doc ? (
-          <SplitEditor docId={node.id} text={doc.getText('body')} placeholder={t('note.bodyPlaceholder')} />
+        {doc && awareness ? (
+          <SplitEditor docId={node.id} text={doc.getText('body')} awareness={awareness} placeholder={t('note.bodyPlaceholder')} />
         ) : (
           <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
         )}
@@ -162,7 +165,8 @@ export function NotePage({ node }: { node: TreeNode }) {
     <div className="flex h-full flex-col" data-region="note" data-testid="note-page">
       <TrashBanner node={node} />
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="sticky top-0 z-10 flex justify-end bg-background/80 px-4 pt-2 backdrop-blur">
+        <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
+          <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />
         </div>
         <Breadcrumbs node={node} />
@@ -170,8 +174,8 @@ export function NotePage({ node }: { node: TreeNode }) {
           <TitleInput node={node} onEnter={() => focusEditorIn(editorRef.current)} />
         </div>
         <div>
-          {doc ? (
-            <ModalEditor docId={node.id} text={doc.getText('body')} mode={mode} placeholder={t('note.bodyPlaceholder')} editorRef={editorRef} />
+          {doc && awareness ? (
+            <ModalEditor docId={node.id} text={doc.getText('body')} awareness={awareness} mode={mode} placeholder={t('note.bodyPlaceholder')} editorRef={editorRef} />
           ) : (
             <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
           )}

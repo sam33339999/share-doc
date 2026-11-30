@@ -11,7 +11,7 @@ const corpus: Record<string, string> = {
   class: 'classDiagram\n  class Note {\n    +String title\n    +save()\n  }\n  Note <|-- Page',
   state: 'stateDiagram-v2\n  [*] --> 草稿\n  草稿 --> 發布\n  發布 --> [*]',
   er: 'erDiagram\n  NOTE ||--o{ TAG : has\n  NOTE {\n    string id\n    string title\n  }',
-  gantt: 'gantt\n  title 計畫\n  dateFormat YYYY-MM-DD\n  section M1\n  編輯器 :a1, 2026-12-01, 5d\n  檔案樹 :after a1, 3d',
+  gantt: 'gantt\n  title 計畫\n  dateFormat YYYY-MM-DD\n  todayMarker off\n  section M1\n  編輯器 :a1, 2026-12-01, 5d\n  檔案樹 :after a1, 3d',
   pie: 'pie title 分布\n  "筆記" : 40\n  "資料庫" : 25\n  "圖片" : 35',
   mindmap: 'mindmap\n  root((share-doc))\n    編輯器\n    Database\n    GIF',
   timeline: 'timeline\n  title 里程碑\n  2026-11 : M0\n  2026-12 : M1 : M2',

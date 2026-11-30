@@ -4,6 +4,7 @@ import { useT } from '@share-doc/i18n'
 import { isInTrash, type TreeNode } from '@share-doc/model'
 import { useMemo } from 'react'
 import { useHost, useYDoc } from '../host-context'
+import { useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions, useSlashCommands } from './NotePage'
@@ -11,10 +12,11 @@ import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions, useSlashCommand
 function RowBody({ rowId }: { rowId: string }) {
   const t = useT()
   const doc = useYDoc(rowId)
+  const awareness = useAwareness(rowId, doc)
   const { extension } = useEditorOptions()
   const slash = useSlashCommands()
-  if (!doc) return <div className="p-6 text-muted-foreground">{t('app.loading')}</div>
-  return <MarkdownEditor key={rowId} text={doc.getText('body')} extensions={[extension, slash]} placeholder={t('note.bodyPlaceholder')} />
+  if (!doc || !awareness) return <div className="p-6 text-muted-foreground">{t('app.loading')}</div>
+  return <MarkdownEditor key={rowId} text={doc.getText('body')} awareness={awareness} extensions={[extension, slash]} placeholder={t('note.bodyPlaceholder')} />
 }
 
 export function DatabasePage({ node }: { node: TreeNode }) {
