@@ -36,6 +36,12 @@ jobs:
       - name: Rust 測試
         run: cargo nextest run --workspace
 
+      - name: 從 Rust 產生的 TS 型別必須是最新的
+        if: runner.os == 'Linux'
+        run: |
+          pnpm gen:types
+          git diff --exit-code packages/host-api/src/generated
+
       - name: 建置（napi、wasm、Electron、Web）
         run: pnpm build
 

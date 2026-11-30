@@ -1,3 +1,5 @@
+import type { FormulaCheck } from './generated/FormulaCheck'
+import type { ViewResult } from './generated/ViewResult'
 import type { Blob, BlobRef, Platform, WorkspaceInfo } from './types'
 
 /**
@@ -27,4 +29,15 @@ export interface Host {
   // ── Blob ──
   putBlob(data: Uint8Array, mime: string): Promise<BlobRef>
   getBlob(id: string): Promise<Blob | null>
+
+  // ── Database（計算在 Rust 端） ──
+  /** 執行檢視：篩選、排序、分組，以及 relation / rollup / formula 的計算結果。呼叫前要先把 update 都送出去（DocRegistry.flush）。 */
+  queryView(dbId: string, viewId: string): Promise<ViewResult>
+  /** 檢查 formula 語法和引用的欄位。 */
+  checkFormula(dbId: string, expression: string): Promise<FormulaCheck>
+}
+
+/** 「現在」與時區偏移（分鐘，東八區是 480），給 Rust 端計算 now() / today()。 */
+export function clockNow() {
+  return { nowMs: Date.now(), tzOffsetMin: -new Date().getTimezoneOffset() }
 }

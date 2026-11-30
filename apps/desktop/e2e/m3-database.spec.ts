@@ -1,0 +1,189 @@
+import { expect, test, type Page } from '@playwright/test'
+import { cleanup, launch, type Launched } from './fixtures'
+import { settle, treeItem } from './helpers'
+
+let s: Launched
+test.beforeEach(async () => {
+  s = await launch()
+})
+test.afterEach(async () => {
+  await s.app.close()
+  cleanup(s.userData)
+})
+
+async function newDatabase(page: Page, title: string) {
+  await page.getByTestId('new-database').click()
+  await expect(page.getByTestId('database-page')).toBeVisible()
+  const t = page.getByTestId('note-title')
+  await t.fill(title)
+  await expect(treeItem(page, title)).toBeVisible()
+}
+
+async function addProp(page: Page, name: string, type: string, configure?: () => Promise<void>) {
+  await page.getByTestId('add-prop').click()
+  const dlg = page.getByTestId('property-dialog')
+  await dlg.getByTestId('prop-name').fill(name)
+  await dlg.getByTestId('prop-type').click()
+  await page.getByRole('option', { name: type, exact: true }).click()
+  if (configure) await configure()
+  await dlg.getByTestId('prop-save').click()
+  await expect(dlg).toBeHidden()
+  await expect(page.getByTestId('column-header').filter({ hasText: name })).toBeVisible()
+}
+
+/** 在表格新增一列並填標題（新增後會打開 Row Page，關掉再填表格）。 */
+async function addRow(page: Page, title: string) {
+  await page.getByTestId('new-row').click()
+  const row = page.getByTestId('row-page')
+  await row.getByTestId('row-title').fill(title)
+  await page.keyboard.press('Escape')
+  await expect(row).toBeHidden()
+  await expect(rowByTitle(page, title)).toBeVisible()
+}
+
+const rowByTitle = (page: Page, title: string) =>
+  page.getByTestId('table-row').filter({ has: page.locator(`[data-testid="title-input"][value="${title}"]`) })
+
+async function fillCell(page: Page, title: string, colIndex: number, value: string) {
+  const cell = rowByTitle(page, title).getByRole('cell').nth(colIndex).locator('input')
+  await cell.fill(value)
+  await cell.press('Enter')
+}
+
+const titles = (page: Page) => page.getByTestId('table-row').getByTestId('title-input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))
+
+test('表格：新增欄位與資料、formula、篩選、排序', async () => {
+  const { page } = s
+  await newDatabase(page, '水果')
+  await addProp(page, '價格', '數字')
+  await addProp(page, '數量', '數字')
+  await addProp(page, '小計', '公式', async () => {
+    await page.getByTestId('formula-input').fill('prop("價格") * prop("數量")')
+    await expect(page.getByTestId('formula-status')).toContainText('公式正確')
+  })
+  await addRow(page, '蘋果')
+  await addRow(page, '香蕉')
+  await addRow(page, '芒果')
+  await fillCell(page, '蘋果', 1, '30')
+  await fillCell(page, '蘋果', 2, '2')
+  await fillCell(page, '香蕉', 1, '10')
+  await fillCell(page, '香蕉', 2, '5')
+  await fillCell(page, '芒果', 1, '80')
+  await fillCell(page, '芒果', 2, '1')
+  await expect(rowByTitle(page, '蘋果').getByRole('cell').nth(3)).toHaveText('60')
+  await expect(rowByTitle(page, '香蕉').getByRole('cell').nth(3)).toHaveText('50')
+
+  // 依小計遞減排序（計算在 Rust 端）
+  await page.getByTestId('sort-button').click()
+  await page.getByTestId('add-sort').click()
+  await page.getByTestId('sort-prop').selectOption({ label: '小計' })
+  await page.getByTestId('sort-dir').selectOption('desc')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => titles(page)).toEqual(['芒果', '蘋果', '香蕉'])
+
+  // 篩選：價格 ≥ 20
+  await page.getByTestId('filter-button').click()
+  await page.getByTestId('add-filter').click()
+  await page.getByTestId('filter-prop').selectOption({ label: '價格' })
+  await page.getByTestId('filter-op').selectOption('gte')
+  await page.getByTestId('filter-value').fill('20')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => titles(page)).toEqual(['芒果', '蘋果'])
+  await expect(page.getByTestId('row-count')).toHaveText('2 / 3 筆')
+
+  // 重開後資料與檢視設定都還在
+  await settle(page)
+  await s.app.close()
+  s = await launch(s.userData)
+  await expect(s.page.getByTestId('database-page')).toBeVisible()
+  await expect.poll(() => titles(s.page)).toEqual(['芒果', '蘋果'])
+  await expect(rowByTitle(s.page, '芒果').getByRole('cell').nth(3)).toHaveText('80')
+})
+
+test('單選欄位、看板拖曳改變狀態、Row Page 正文', async () => {
+  const { page } = s
+  await newDatabase(page, '任務')
+  await addProp(page, '狀態', '單選')
+  await addRow(page, '寫文件')
+  await addRow(page, '修 bug')
+
+  // 在儲存格裡直接建立選項
+  const pick = async (title: string, option: string) => {
+    await rowByTitle(page, title).getByRole('cell').nth(1).locator('button').click()
+    await page.getByPlaceholder('搜尋或建立選項…').fill(option)
+    await page.getByRole('option', { name: new RegExp(`(建立「${option}」|^${option}$)`) }).first().click()
+    await page.keyboard.press('Escape')
+  }
+  await pick('寫文件', '待辦')
+  await pick('修 bug', '進行中')
+  await expect(rowByTitle(page, '寫文件').getByRole('cell').nth(1)).toHaveText('待辦')
+
+  // 看板
+  await page.getByTestId('add-view').click()
+  await page.getByTestId('add-board').click()
+  await expect(page.getByTestId('board-view')).toBeVisible()
+  const col = (name: string) => page.getByTestId('board-column').filter({ has: page.getByText(name, { exact: true }) })
+  await expect(col('待辦').getByTestId('board-card')).toHaveText(/寫文件/)
+  // 拖曳：寫文件 → 進行中
+  const card = col('待辦').getByTestId('board-card').first()
+  const target = col('進行中')
+  const from = (await card.boundingBox())!
+  const to = (await target.boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(from.x + from.width / 2 + 20, from.y + 20, { steps: 5 })
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height - 30, { steps: 15 })
+  await page.mouse.up()
+  await expect(col('進行中').getByTestId('board-card')).toHaveCount(2)
+  await expect(col('待辦').getByTestId('board-card')).toHaveCount(0)
+
+  // 點開卡片 → Row Page，寫正文
+  await col('進行中').getByTestId('board-card').filter({ hasText: '修 bug' }).click()
+  const rp = page.getByTestId('row-page')
+  await expect(rp.getByTestId('row-title')).toHaveValue('修 bug')
+  await rp.locator('.cm-content').click()
+  await page.keyboard.type('重現步驟：\n- [ ] 第一步')
+  await expect(rp.locator('.cm-content')).toContainText('重現步驟')
+  await page.keyboard.press('Escape')
+
+  // 切回表格，狀態欄跟著改變
+  await page.getByTestId('view-tab').first().click()
+  await expect(rowByTitle(page, '寫文件').getByRole('cell').nth(1)).toHaveText('進行中')
+})
+
+test('關聯（relation）與彙總（rollup）跨資料庫', async () => {
+  const { page } = s
+  await newDatabase(page, '任務表')
+  await addProp(page, '工時', '數字')
+  await addRow(page, '設計')
+  await addRow(page, '開發')
+  await fillCell(page, '設計', 1, '3')
+  await fillCell(page, '開發', 1, '8')
+
+  await newDatabase(page, '專案表')
+  await addProp(page, '任務', '關聯', async () => {
+    await page.getByTestId('relation-target').click()
+    await page.getByRole('option', { name: '任務表' }).click()
+  })
+  await addProp(page, '總工時', '彙總', async () => {
+    await page.getByTestId('rollup-relation').click()
+    await page.getByRole('option', { name: '任務' }).click()
+    await page.getByTestId('rollup-target').click()
+    await page.getByRole('option', { name: '工時' }).click()
+    await page.getByTestId('rollup-fn').click()
+    await page.getByRole('option', { name: '加總' }).click()
+  })
+  await addRow(page, '官網')
+  await rowByTitle(page, '官網').getByRole('cell').nth(1).locator('button').click()
+  await page.getByRole('option', { name: '設計' }).click()
+  await page.getByRole('option', { name: '開發' }).click()
+  await page.keyboard.press('Escape')
+  await expect(rowByTitle(page, '官網').getByRole('cell').nth(1)).toContainText('設計')
+  await expect(rowByTitle(page, '官網').getByRole('cell').nth(2)).toHaveText('11')
+
+  // 改目標資料庫的值，rollup 跟著更新
+  await treeItem(page, '任務表').click()
+  await fillCell(page, '開發', 1, '10')
+  await treeItem(page, '專案表').click()
+  await expect(rowByTitle(page, '官網').getByRole('cell').nth(2)).toHaveText('13')
+})

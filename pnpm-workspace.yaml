@@ -4,3 +4,6 @@ packages:
   - crates/bindings-napi
 allowBuilds:
   electron: true
+minimumReleaseAgeExclude:
+  - '@tanstack/react-virtual@3.14.29'
+  - '@tanstack/virtual-core@3.19.14'

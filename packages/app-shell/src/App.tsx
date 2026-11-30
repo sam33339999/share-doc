@@ -3,6 +3,7 @@ import { useT } from '@share-doc/i18n'
 import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { DatabasePage } from './components/DatabasePage'
 import { NotePage } from './components/NotePage'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { Sidebar } from './components/Sidebar'
@@ -46,7 +47,7 @@ function MainPane({ ext }: { ext: AppExtensions }) {
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t('note.nothingOpen')}</div>
   }
   if (node.kind === 'database') {
-    return ext.renderDatabase ? <>{ext.renderDatabase(node.id)}</> : <div className="p-8">{t('database.comingSoon')}</div>
+    return ext.renderDatabase ? <>{ext.renderDatabase(node.id)}</> : <DatabasePage key={node.id} node={node} />
   }
   return <NotePage key={node.id} node={node} />
 }

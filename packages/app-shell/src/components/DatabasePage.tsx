@@ -1,0 +1,46 @@
+import { DatabaseView } from '@share-doc/database-view'
+import { MarkdownEditor } from '@share-doc/editor'
+import { useT } from '@share-doc/i18n'
+import { isInTrash, type TreeNode } from '@share-doc/model'
+import { useMemo } from 'react'
+import { useHost, useYDoc } from '../host-context'
+import { useWorkspace } from '../workspace-context'
+import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions } from './NotePage'
+
+function RowBody({ rowId }: { rowId: string }) {
+  const t = useT()
+  const doc = useYDoc(rowId)
+  const extensions = useEditorOptions()
+  if (!doc) return <div className="p-6 text-muted-foreground">{t('app.loading')}</div>
+  return <MarkdownEditor key={rowId} text={doc.getText('body')} extensions={[extensions]} placeholder={t('note.bodyPlaceholder')} />
+}
+
+export function DatabasePage({ node }: { node: TreeNode }) {
+  const { host, registry } = useHost()
+  const { tree } = useWorkspace()
+  const databases = useMemo(
+    () =>
+      [...tree.values()]
+        .filter((n) => n.kind === 'database' && !isInTrash(tree, n.id))
+        .map((n) => ({ id: n.id, title: n.title || '—' })),
+    [tree],
+  )
+  return (
+    <DatabaseView
+      host={host}
+      registry={registry}
+      dbId={node.id}
+      databases={databases}
+      renderRowBody={(rowId) => <RowBody rowId={rowId} />}
+      header={
+        <>
+          <TrashBanner node={node} />
+          <Breadcrumbs node={node} />
+          <div className="px-6 pt-5 pb-2">
+            <TitleInput node={node} />
+          </div>
+        </>
+      }
+    />
+  )
+}

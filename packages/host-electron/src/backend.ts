@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Blob, BlobRef, WorkspaceInfo } from '@share-doc/host-api'
+import { clockNow, type Blob, type BlobRef, type FormulaCheck, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
 import native from '@share-doc/native'
@@ -94,6 +94,15 @@ export class DesktopBackend {
   getBlob(id: string): Blob | null {
     const b = this.ws().getBlob(id)
     return b ? { mime: b.mime, data: new Uint8Array(b.data) } : null
+  }
+
+  queryView(dbId: string, viewId: string): ViewResult {
+    const { nowMs, tzOffsetMin } = clockNow()
+    return JSON.parse(this.ws().queryView(dbId, viewId, nowMs, tzOffsetMin)) as ViewResult
+  }
+
+  checkFormula(dbId: string, expression: string): FormulaCheck {
+    return JSON.parse(this.ws().checkFormula(dbId, expression)) as FormulaCheck
   }
 
   /** 之後的同步或匯入用：通知 UI 有外部 update。 */

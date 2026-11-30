@@ -32,6 +32,10 @@ export function dispatch(backend: DesktopBackend, method: string, args: unknown[
       return backend.putBlob(bytes(args[0], 'data'), str(args[1], 'mime'))
     case 'getBlob':
       return backend.getBlob(str(args[0], 'id'))
+    case 'queryView':
+      return backend.queryView(str(args[0], 'dbId'), str(args[1], 'viewId'))
+    case 'checkFormula':
+      return backend.checkFormula(str(args[0], 'dbId'), str(args[1], 'expression'))
     default:
       throw new Error(`不允許的方法：${method}`)
   }

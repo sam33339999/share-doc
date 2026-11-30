@@ -1,5 +1,5 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
-import type { Blob, BlobRef, Host, WorkspaceInfo } from '@share-doc/host-api'
+import type { Blob, BlobRef, FormulaCheck, Host, ViewResult, WorkspaceInfo } from '@share-doc/host-api'
 
 interface SdBridge {
   call(method: string, ...args: unknown[]): Promise<unknown>
@@ -28,5 +28,7 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     },
     putBlob: (data, mime) => call<BlobRef>('putBlob', data, mime),
     getBlob: (id) => call<Blob | null>('getBlob', id),
+    queryView: (dbId, viewId) => call<ViewResult>('queryView', dbId, viewId),
+    checkFormula: (dbId, expression) => call<FormulaCheck>('checkFormula', dbId, expression),
   }
 }

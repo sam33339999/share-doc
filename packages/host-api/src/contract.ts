@@ -62,6 +62,46 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       expect(new TextDecoder().decode(got!.data)).toBe('fake-png')
     })
 
+    it('Database 查詢：篩選、排序、formula（計算在 Rust 端）', async () => {
+      const host = await makeHost()
+      const ws = await host.createWorkspace('w')
+      await host.openWorkspace(ws.id)
+      const reg = new DocRegistry(host)
+      const doc = await reg.acquire('db-1')
+      doc.transact(() => {
+        const schema = doc.getMap<Y.Map<unknown>>('schema')
+        const prop = (id: string, f: Record<string, unknown>) => {
+          const m = new Y.Map<unknown>()
+          schema.set(id, m)
+          for (const [k, v] of Object.entries(f)) m.set(k, v)
+        }
+        prop('title', { name: '名稱', type: 'title', order: 'a0' })
+        prop('price', { name: '價格', type: 'number', order: 'a1' })
+        prop('double', { name: '兩倍', type: 'formula', order: 'a2', formula: 'prop("價格") * 2' })
+        const rows = doc.getMap<Y.Map<unknown>>('rows')
+        for (const [id, title, price, order] of [['r1', '蘋果', 30, 'a1'], ['r2', '香蕉', 10, 'a2'], ['r3', '芒果', 50, 'a3']] as const) {
+          const m = new Y.Map<unknown>()
+          rows.set(id, m)
+          m.set('_order', order)
+          m.set('title', title)
+          m.set('price', price)
+        }
+        const v = new Y.Map<unknown>()
+        doc.getMap<Y.Map<unknown>>('views').set('v1', v)
+        v.set('name', '表格')
+        v.set('type', 'table')
+        v.set('filters', [{ prop: 'price', op: 'gte', value: 20 }])
+        v.set('sorts', [{ prop: 'price', desc: true }])
+      })
+      await reg.flush()
+      const r = await host.queryView('db-1', 'v1')
+      expect(r.rows).toEqual(['r3', 'r1'])
+      expect(r.total).toBe(3)
+      expect(r.computed.r3?.double?.display).toBe('100')
+      expect(await host.checkFormula('db-1', 'prop("價格") +')).toMatchObject({ ok: false })
+      expect(await host.checkFormula('db-1', 'prop("價格") + 1')).toEqual({ ok: true })
+    })
+
     it('拒絕不合法的文件 ID', async () => {
       const host = await makeHost()
       const ws = await host.createWorkspace('w')

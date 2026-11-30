@@ -1,5 +1,5 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
-import type { Blob, BlobRef, Host, WorkspaceInfo } from '@share-doc/host-api'
+import { clockNow, type Blob, type BlobRef, type FormulaCheck, type Host, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
 import init, { isValidDocId, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
 
@@ -95,6 +95,15 @@ class OpenWorkspace {
     return row ? { mime: row.mime, data: row.data } : null
   }
 
+  queryView(dbId: string, viewId: string): ViewResult {
+    const { nowMs, tzOffsetMin } = clockNow()
+    return JSON.parse(this.ws.queryView(dbId, viewId, nowMs, tzOffsetMin)) as ViewResult
+  }
+
+  checkFormula(dbId: string, expression: string): FormulaCheck {
+    return JSON.parse(this.ws.checkFormula(dbId, expression)) as FormulaCheck
+  }
+
   close() {
     this.db.close()
     this.ws.free()
@@ -163,6 +172,8 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     onUpdate: () => () => {},
     putBlob: async (data, mime) => (await ws()).putBlob(data, mime),
     getBlob: async (id) => (await ws()).getBlob(id),
+    queryView: async (dbId, viewId) => (await ws()).queryView(dbId, viewId),
+    checkFormula: async (dbId, expression) => (await ws()).checkFormula(dbId, expression),
   }
 }
 

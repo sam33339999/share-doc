@@ -3,6 +3,7 @@
 //! 這個 crate 不直接碰 IO；持久化透過 [`store::Store`] 介面注入。
 
 pub mod blob;
+pub mod db;
 pub mod error;
 pub mod schema;
 pub mod store;

@@ -11,4 +11,5 @@ crate-type = ["cdylib", "rlib"]
 sd-core = { path = "../core" }
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
+serde_json.workspace = true
 fastrand = { version = "2", features = ["js"] }

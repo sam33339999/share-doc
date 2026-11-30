@@ -66,6 +66,13 @@
 - 範圍：P0 做 relation、rollup、基本 formula（運算、`if`、字串、日期、`prop()`）；P1 做 list 函式（`map`、`filter`、`let`、`current`）。
 - DuckDB：MVP 不採用（少量寫入慢、wasm 很大、擴充套件預設從網路下載、手機支援不明）。等做 server sync 時再評估要不要用在分析和 Parquet 匯出，接法是把 Query IR 翻譯成 SQL。DuckDB 永遠不參與合併。
 
+### 3.3.2 實作備註（M3）
+- 欄位設定、資料列、檢視都存在 Database Doc 的三個 Y.Map（`schema`、`rows`、`views`）；寫入端在 `packages/model/src/database.ts`，讀取和計算在 `crates/core/src/db`。
+- 標題欄位和預設檢視使用固定 ID（`title`、`default`），兩個副本同時初始化不會重複。
+- select 的選項清單、檢視的篩選和排序設定，各自整包存成一個值（後寫入的覆蓋先寫入的）。多人同時改同一個檢視的篩選時，只會留下一方的設定；資料本身不受影響。
+- `queryView` 的結果型別由 Rust 用 ts-rs 自動產生（`pnpm gen:types` → `packages/host-api/src/generated`），CI 會檢查是否最新。
+- 表格：TanStack Table v9 只負責欄寬和拖曳調整，資料列由我們自己渲染（TanStack Virtual）；看板用 dnd-kit（core 6 + sortable）。
+
 ### 3.4 Blob（圖片、GIF、檔案）
 - 不進 CRDT，以內容定址且不可修改。
 - ID：

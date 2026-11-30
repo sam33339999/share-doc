@@ -803,6 +803,7 @@ dependencies = [
  "napi-derive",
  "sd-core",
  "sd-storage",
+ "serde_json",
 ]
 
 [[package]]
@@ -812,6 +813,7 @@ dependencies = [
  "fastrand",
  "js-sys",
  "sd-core",
+ "serde_json",
  "wasm-bindgen",
 ]
 

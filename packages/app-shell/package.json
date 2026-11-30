@@ -20,7 +20,8 @@
     "yjs": "13.6.33",
     "zustand": "5.1.0",
     "@share-doc/model": "workspace:*",
-    "sonner": "^2.0.8"
+    "sonner": "^2.0.8",
+    "@share-doc/database-view": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.3.1",

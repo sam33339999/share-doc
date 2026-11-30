@@ -71,6 +71,20 @@ impl NativeWorkspace {
         Ok(JsBlobRef { id: r.id, mime: r.mime, size: r.size })
     }
 
+    /// 執行 Database 的檢視，回傳 JSON（型別見 host-api 的 ViewResult）。
+    #[napi]
+    pub fn query_view(&self, db_id: String, view_id: String, now_ms: f64, tz_offset_min: i32) -> Result<String> {
+        let clock = sd_core::db::Clock { now_ms, tz_offset_min: tz_offset_min as i64 };
+        let r = sd_core::db::query_view(&mut self.ws(), &db_id, &view_id, clock).map_err(to_napi)?;
+        serde_json::to_string(&r).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    #[napi]
+    pub fn check_formula(&self, db_id: String, expression: String) -> Result<String> {
+        let r = sd_core::db::check_formula(&mut self.ws(), &db_id, &expression).map_err(to_napi)?;
+        serde_json::to_string(&r).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
     #[napi]
     pub fn get_blob(&self, id: String) -> Result<Option<JsBlob>> {
         Ok(self

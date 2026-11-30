@@ -20,3 +20,9 @@ export interface Blob {
 }
 
 export type Platform = 'desktop' | 'web'
+
+export type { Computed } from './generated/Computed'
+export type { FormulaCheck } from './generated/FormulaCheck'
+export type { Group } from './generated/Group'
+export type { RelationLink } from './generated/RelationLink'
+export type { ViewResult } from './generated/ViewResult'

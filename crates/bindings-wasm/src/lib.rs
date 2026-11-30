@@ -38,6 +38,19 @@ impl WasmWorkspace {
         self.inner.apply_update(id, update).map_err(js_err)
     }
 
+    #[wasm_bindgen(js_name = queryView)]
+    pub fn query_view(&mut self, db_id: &str, view_id: &str, now_ms: f64, tz_offset_min: i32) -> Result<String, JsError> {
+        let clock = sd_core::db::Clock { now_ms, tz_offset_min: tz_offset_min as i64 };
+        let r = sd_core::db::query_view(&mut self.inner, db_id, view_id, clock).map_err(js_err)?;
+        serde_json::to_string(&r).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = checkFormula)]
+    pub fn check_formula(&mut self, db_id: &str, expression: &str) -> Result<String, JsError> {
+        let r = sd_core::db::check_formula(&mut self.inner, db_id, expression).map_err(js_err)?;
+        serde_json::to_string(&r).map_err(|e| JsError::new(&e.to_string()))
+    }
+
     #[wasm_bindgen(js_name = listDocs)]
     pub fn list_docs(&self) -> Result<Vec<String>, JsError> {
         self.inner.list_docs().map_err(js_err)

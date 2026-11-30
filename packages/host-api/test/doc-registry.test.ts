@@ -20,6 +20,8 @@ function fakeHost() {
     },
     putBlob: async () => ({ id: 'x', mime: 'x', size: 0 }),
     getBlob: async () => null,
+    queryView: async () => ({ viewId: null, rows: [], computed: {}, propErrors: {}, total: 0 }),
+    checkFormula: async () => ({ ok: true }),
   }
   return { host, pushed, listeners }
 }
