@@ -43,6 +43,28 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       const c = args[0] as { url?: unknown; room?: unknown } | null
       return backend.setSyncConfig(c === null ? null : { url: str(c?.url, 'url'), room: str(c?.room, 'room') })
     }
+    case 'getGitHubConfig':
+      return backend.getGitHubConfig()
+    case 'setGitHubConfig': {
+      const c = args[0] as { repo?: unknown; branch?: unknown; autoPush?: unknown; token?: unknown } | null
+      if (c === null) return backend.setGitHubConfig(null)
+      return backend.setGitHubConfig({
+        repo: str(c?.repo, 'repo'),
+        branch: str(c?.branch, 'branch'),
+        autoPush: c?.autoPush === true,
+        token: c?.token === undefined ? undefined : str(c.token, 'token'),
+      })
+    }
+    case 'pushToGitHub':
+      return backend.pushToGitHub()
+    case 'importFromGitHub': {
+      const i = args[0] as { repo?: unknown; branch?: unknown; token?: unknown }
+      return backend.importFromGitHub({
+        repo: str(i?.repo, 'repo'),
+        branch: i?.branch === undefined ? undefined : str(i.branch, 'branch'),
+        token: i?.token === undefined ? undefined : str(i.token, 'token'),
+      })
+    }
     case 'getMirror':
       return backend.getMirror()
     case 'setMirror': {

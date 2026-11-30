@@ -24,7 +24,7 @@ const csp: Plugin = {
 }
 
 // workspace 內的 TS 套件要打包進來；原生模組 @share-doc/native 維持 external（runtime 用 require 載入 .node）。
-const bundled = ['@share-doc/host-electron', '@share-doc/host-api', '@share-doc/sync-client']
+const bundled = ['@share-doc/host-electron', '@share-doc/host-api', '@share-doc/sync-client', '@share-doc/github-bridge']
 
 export default defineConfig({
   main: { build: { externalizeDeps: { exclude: bundled } } },

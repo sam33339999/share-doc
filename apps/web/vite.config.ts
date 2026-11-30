@@ -12,7 +12,7 @@ const csp: Plugin = {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' blob: data:",
       "font-src 'self' data:",
-      "connect-src 'self' ws: wss:", // 同步：連到使用者設定的 Relay
+      "connect-src 'self' ws: wss: https://api.github.com", // 同步：連到使用者設定的 Relay；GitHub 匯出、匯入
       "object-src 'none'",
       "base-uri 'none'",
       "frame-src 'none'",

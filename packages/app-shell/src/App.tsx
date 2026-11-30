@@ -157,6 +157,12 @@ function Shell({ ext }: { ext: AppExtensions }) {
             }
           : undefined
       }
+      onGitHubImport={async (input) => {
+        const r = await host.importFromGitHub(input)
+        setList(await host.listWorkspaces())
+        await openWs(r.workspace)
+        toast.success(t('transfer.imported', { ...r.report }))
+      }}
       onRename={async (name) => {
         await host.renameWorkspace(ws.id, name)
         const all = await host.listWorkspaces()

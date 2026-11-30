@@ -1,13 +1,14 @@
-import { runHostContract, runSyncContract } from '@share-doc/host-api/contract'
+import { runGitHubContract, runHostContract, runSyncContract } from '@share-doc/host-api/contract'
 import { describe, expect, inject, it } from 'vitest'
 import * as Y from 'yjs'
 import { createWasmHost } from '../src'
 
 let n = 0
-const fresh = () => createWasmHost({ prefix: `sd-test-${Date.now()}-${n++}` })
+const fresh = () => createWasmHost({ prefix: `sd-test-${Date.now()}-${n++}`, githubApi: inject('githubApi') })
 
 runHostContract('web（wasm + IndexedDB）', async () => fresh())
 runSyncContract('web（wasm + IndexedDB）', async () => fresh(), () => inject('relayUrl'))
+runGitHubContract('web（wasm + IndexedDB）', async () => fresh(), () => inject('githubApi'), () => inject('githubToken'))
 
 describe('host-wasm', () => {
   it('超過門檻會合併成快照，重新開啟後內容一致', async () => {

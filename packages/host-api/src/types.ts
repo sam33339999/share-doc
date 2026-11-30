@@ -10,6 +10,43 @@ export interface WorkspaceInfo {
   sync?: SyncConfig
   /** 桌面版：鏡像資料夾的位置（有開啟時才有）。 */
   mirror?: string
+  /** 有設定 GitHub 匯出時才有（token 另外存，不在這裡）。 */
+  github?: GitHubLink
+}
+
+/** 工作區連到哪個 GitHub repo。 */
+export interface GitHubLink {
+  /** owner/name */
+  repo: string
+  /** 空字串代表 repo 的預設分支。 */
+  branch: string
+  /** 停止編輯一段時間後自動推送。 */
+  autoPush: boolean
+  lastPush?: { commit: string; url: string; at: number }
+  lastError?: string
+}
+
+export interface GitHubConfig extends GitHubLink {
+  /** 有沒有存 token（token 本身不會傳到 UI）。 */
+  hasToken: boolean
+}
+
+export interface GitHubSettings {
+  repo: string
+  branch: string
+  autoPush: boolean
+  /** undefined：沿用已經存的 token；空字串：刪掉 token。 */
+  token?: string
+}
+
+export interface GitHubPushResult {
+  /** false：跟 GitHub 上的內容一樣，沒有新的 commit。 */
+  changed: boolean
+  commit: string
+  branch: string
+  url: string
+  uploaded: number
+  removed: number
 }
 
 export interface BlobRef {

@@ -4,14 +4,41 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
   clockNow, validateSyncConfig, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type SearchHit, type SyncConfig, type SyncStatus, type ViewResult, type WorkspaceInfo,
+  type Backlink, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type SearchHit, type SyncConfig, type SyncStatus,
+  type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
+import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import { SyncClient, type SyncEngine } from '@share-doc/sync-client'
 import { MirrorWriter } from './mirror'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
 import native from '@share-doc/native'
 type NativeWorkspace = InstanceType<typeof native.NativeWorkspace>
+
+/** 存 token 之類的機密。Electron 用 safeStorage（系統鑰匙圈）加密；測試用記憶體。 */
+export interface SecretStore {
+  get(key: string): string | null
+  set(key: string, value: string | null): void
+}
+
+export class MemorySecrets implements SecretStore {
+  private m = new Map<string, string>()
+  get(key: string) {
+    return this.m.get(key) ?? null
+  }
+  set(key: string, value: string | null) {
+    if (value === null) this.m.delete(key)
+    else this.m.set(key, value)
+  }
+}
+
+export interface BackendOptions {
+  secrets?: SecretStore
+  /** GitHub API 的位址（測試時換成假的伺服器）。 */
+  githubApi?: string
+  /** 自動推送：停止編輯多久之後推（毫秒）。 */
+  githubDelay?: number
+}
 
 interface Registry {
   version: 1
@@ -23,10 +50,17 @@ export class DesktopBackend {
   private listeners = new Set<(docId: string, update: Uint8Array) => void>()
   private sync: SyncClient | null = null
   private mirror: MirrorWriter | null = null
+  private github: GitHubExporter | null = null
   private syncState: SyncStatus = { state: 'off' }
   private statusListeners = new Set<(s: SyncStatus) => void>()
 
-  constructor(private readonly root: string) {
+  private readonly secrets: SecretStore
+
+  constructor(
+    private readonly root: string,
+    private readonly opts: BackendOptions = {},
+  ) {
+    this.secrets = opts.secrets ?? new MemorySecrets()
     mkdirSync(join(root, 'workspaces'), { recursive: true })
   }
 
@@ -85,6 +119,8 @@ export class DesktopBackend {
     this.current = { id, ws: native.NativeWorkspace.open(join(dir, 'workspace.sqlite')) }
     this.startSync()
     this.startMirror()
+    this.github?.dispose()
+    this.github = this.createGitHub(id)
   }
 
   private ws(): NativeWorkspace {
@@ -100,6 +136,59 @@ export class DesktopBackend {
     this.ws().applyUpdate(docId, Buffer.from(update.buffer, update.byteOffset, update.byteLength))
     this.sync?.pushLocal(docId, update)
     this.mirror?.schedule()
+    this.github?.schedule()
+  }
+
+  // ── GitHub ──
+
+  private updateEntry(id: string, f: (w: WorkspaceInfo) => void) {
+    const r = this.readRegistry()
+    const w = r.workspaces.find((x) => x.id === id)
+    if (!w) throw new Error(`找不到 workspace：${id}`)
+    f(w)
+    this.writeRegistry(r)
+  }
+
+  private createGitHub(id: string) {
+    const tokenKey = `github-token:${id}`
+    return new GitHubExporter(
+      {
+        getLink: () => this.readRegistry().workspaces.find((w) => w.id === id)?.github ?? null,
+        setLink: (link: GitHubLink | null) =>
+          this.updateEntry(id, (w) => {
+            if (link) w.github = JSON.parse(JSON.stringify(link)) as GitHubLink // 去掉 undefined 欄位
+            else delete w.github
+          }),
+        getToken: () => this.secrets.get(tokenKey),
+        setToken: (token) => this.secrets.set(tokenKey, token),
+        exportFiles: () => this.exportFiles(),
+      },
+      { api: this.opts.githubApi, delay: this.opts.githubDelay },
+    )
+  }
+
+  private gh() {
+    if (!this.github) throw new Error('尚未打開任何 workspace')
+    return this.github
+  }
+
+  getGitHubConfig(): Promise<GitHubConfig | null> {
+    return this.gh().config()
+  }
+
+  setGitHubConfig(s: GitHubSettings | null): Promise<void> {
+    return this.gh().configure(s)
+  }
+
+  pushToGitHub(): Promise<GitHubPushResult> {
+    return this.gh().push()
+  }
+
+  /** 下載 GitHub 上的分支，匯入成新的工作區並打開它。 */
+  async importFromGitHub(input: { repo: string; branch?: string; token?: string }) {
+    const { name } = parseRepo(input.repo)
+    const snap = await fetchSnapshot({ repo: input.repo, branch: input.branch || undefined, token: input.token || undefined, api: this.opts.githubApi })
+    return this.importFiles(name, snap.files)
   }
 
   // ── 鏡像資料夾 ──
@@ -219,6 +308,7 @@ export class DesktopBackend {
       onApplied: (docId, update) => {
         this.emitUpdate(docId, update)
         this.mirror?.schedule()
+        this.github?.schedule()
       },
       onStatus: (s) => this.setSyncState(s),
     })
@@ -235,6 +325,7 @@ export class DesktopBackend {
   dispose() {
     this.stopSync()
     this.stopMirror()
+    this.github?.dispose()
   }
 
   putBlob(data: Uint8Array, mime: string): BlobRef {

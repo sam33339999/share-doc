@@ -1,7 +1,7 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
-  Backlink, Blob, BlobRef, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, Host, ImportReport, SearchHit, SyncConfig, SyncStatus, ViewResult,
-  WorkspaceInfo,
+  Backlink, Blob, BlobRef, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
+  SearchHit, SyncConfig, SyncStatus, ViewResult, WorkspaceInfo,
 } from '@share-doc/host-api'
 
 interface SdBridge {
@@ -39,6 +39,10 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     gifThumbnails: (blobId, max, height) => call<{ meta: GifThumbsMeta; data: Uint8Array }>('gifThumbnails', blobId, max, height),
     search: (query, limit) => call<SearchHit[]>('search', query, limit),
     backlinks: (title) => call<Backlink[]>('backlinks', title),
+    getGitHubConfig: () => call<GitHubConfig | null>('getGitHubConfig'),
+    setGitHubConfig: (s) => call<void>('setGitHubConfig', s),
+    pushToGitHub: () => call<GitHubPushResult>('pushToGitHub'),
+    importFromGitHub: (input) => call<{ workspace: WorkspaceInfo; report: ImportReport }>('importFromGitHub', input),
     getMirror: () => call<string | null>('getMirror'),
     setMirror: (enable) => call<string | null>('setMirror', enable),
     getSyncConfig: () => call<SyncConfig | null>('getSyncConfig'),

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, inject } from 'vitest'
-import { runHostContract, runSyncContract } from '@share-doc/host-api/contract'
+import { runGitHubContract, runHostContract, runSyncContract } from '@share-doc/host-api/contract'
 import { DesktopBackend } from '../src/backend'
 import { dispatch } from '../src/bridge'
 import { createElectronHost } from '../src/renderer'
@@ -24,7 +24,7 @@ afterAll(() =>
 const makeHost = async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sd-host-electron-'))
   dirs.push(dir)
-  const backend = new DesktopBackend(dir)
+  const backend = new DesktopBackend(dir, { githubApi: inject('githubApi') })
   return createElectronHost({
     call: async (m, ...a) => structuredClone(await dispatch(backend, m, structuredClone(a))),
     onUpdate: (cb) => backend.onUpdate(cb),
@@ -34,3 +34,4 @@ const makeHost = async () => {
 
 runHostContract('electron（napi）', makeHost)
 runSyncContract('electron（napi）', makeHost, () => inject('relayUrl'))
+runGitHubContract('electron（napi）', makeHost, () => inject('githubApi'), () => inject('githubToken'))

@@ -7,6 +7,7 @@ import {
 import { ChevronsUpDown } from 'lucide-react'
 import { useState } from 'react'
 import { PromptDialog } from './PromptDialog'
+import { GitHubDialog, GitHubImportDialog } from './GitHubPanel'
 import { JoinDialog } from './SyncPanel'
 
 export function WorkspaceSwitcher(props: {
@@ -20,9 +21,10 @@ export function WorkspaceSwitcher(props: {
   onJoin: (name: string, config: SyncConfig) => Promise<void>
   /** 只有桌面版有：開啟或關閉鏡像資料夾。 */
   onToggleMirror?: () => void
+  onGitHubImport: (input: { repo: string; branch?: string; token?: string }) => Promise<void>
 }) {
   const t = useT()
-  const [dialog, setDialog] = useState<'create' | 'rename' | 'join' | null>(null)
+  const [dialog, setDialog] = useState<'create' | 'rename' | 'join' | 'github' | 'github-import' | null>(null)
   return (
     <>
       <DropdownMenu>
@@ -60,6 +62,13 @@ export function WorkspaceSwitcher(props: {
           <DropdownMenuItem onSelect={props.onImport} data-testid="import-workspace">
             {t('transfer.import')}
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setDialog('github')} data-testid="github-settings">
+            {t('github.menu')}…
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setDialog('github-import')} data-testid="github-import">
+            {t('github.importTitle')}…
+          </DropdownMenuItem>
           {props.onToggleMirror && (
             <DropdownMenuItem onSelect={props.onToggleMirror} data-testid="toggle-mirror" title={props.current.mirror}>
               {props.current.mirror ? t('mirror.stop') : `${t('mirror.start')}…`}
@@ -76,6 +85,8 @@ export function WorkspaceSwitcher(props: {
         onSubmit={props.onCreate}
       />
       <JoinDialog open={dialog === 'join'} onClose={() => setDialog(null)} onJoin={props.onJoin} />
+      <GitHubDialog open={dialog === 'github'} onClose={() => setDialog(null)} />
+      <GitHubImportDialog open={dialog === 'github-import'} onClose={() => setDialog(null)} onImport={props.onGitHubImport} />
       <PromptDialog
         open={dialog === 'rename'}
         title={t('workspace.renameTitle')}

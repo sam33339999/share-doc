@@ -1,7 +1,8 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
+import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import { SyncClient, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
 import {
-  clockNow, validateSyncConfig, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  clockNow, validateSyncConfig, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
@@ -232,6 +233,8 @@ function pickZip(): Promise<File | null> {
 export interface WasmHostOptions {
   /** IndexedDB 資料庫名稱前綴（測試時用來隔離）。 */
   prefix?: string
+  /** GitHub API 的位址（測試時換成假的伺服器）。 */
+  githubApi?: string
 }
 
 export function createWasmHost(opts: WasmHostOptions = {}): Host {
@@ -248,6 +251,38 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   let syncState: SyncStatus = { state: 'off' }
   const statusListeners = new Set<(s: SyncStatus) => void>()
   const docSubs = new Map<string, Set<(u: Uint8Array) => void>>()
+  // GitHub：設定存在工作區清單，token 存在 localStorage（瀏覽器沒有系統鑰匙圈）
+  let github: GitHubExporter | null = null
+  const updateInfo = async (id: string, f: (w: WorkspaceInfo) => void) => {
+    const tx = (await reg()).transaction('workspaces', 'readwrite')
+    const store = tx.objectStore('workspaces')
+    const info = (await req(store.get(id))) as WorkspaceInfo | undefined
+    if (!info) throw new Error(`找不到 workspace：${id}`)
+    f(info)
+    store.put(info)
+    await done(tx)
+  }
+  const createGitHub = (id: string) => {
+    const tokenKey = `${prefix}:github-token:${id}`
+    return new GitHubExporter(
+      {
+        getLink: async () => (await listWorkspaces()).find((w) => w.id === id)?.github ?? null,
+        setLink: (link) =>
+          updateInfo(id, (w) => {
+            if (link) w.github = JSON.parse(JSON.stringify(link)) as GitHubLink
+            else delete w.github
+          }),
+        getToken: () => localStorage.getItem(tokenKey),
+        setToken: (token) => (token ? localStorage.setItem(tokenKey, token) : localStorage.removeItem(tokenKey)),
+        exportFiles: async () => (await ws()).exportFiles(),
+      },
+      { api: opts.githubApi },
+    )
+  }
+  const gh = () => {
+    if (!github) throw new Error('尚未打開任何 workspace')
+    return github
+  }
   const setSyncState = (s: SyncStatus) => {
     syncState = s
     for (const l of statusListeners) l(s)
@@ -266,6 +301,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       onApplied(docId, update) {
         void w.persist(docId, update).catch((e) => console.error('[sync] 寫入 IndexedDB 失敗', e))
         docSubs.get(docId)?.forEach((cb) => cb(update))
+        github?.schedule()
       },
       onStatus: setSyncState,
     })
@@ -303,6 +339,8 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       opening = null
     }
     startSync(current, (await listWorkspaces()).find((w) => w.id === id)?.sync)
+    github?.dispose()
+    github = createGitHub(id)
   }
 
   const host: Host = {
@@ -323,12 +361,23 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     async pushUpdate(docId, update) {
       await (await ws()).pushUpdate(docId, update)
       sync?.pushLocal(docId, update)
+      github?.schedule()
     },
     onUpdate(docId, cb) {
       let set = docSubs.get(docId)
       if (!set) docSubs.set(docId, (set = new Set()))
       set.add(cb)
       return () => set.delete(cb)
+    },
+    getGitHubConfig: () => gh().config(),
+    setGitHubConfig: (s) => gh().configure(s),
+    pushToGitHub: () => gh().push(),
+    async importFromGitHub(input) {
+      const { name } = parseRepo(input.repo)
+      const snap = await fetchSnapshot({ repo: input.repo, branch: input.branch || undefined, token: input.token || undefined, api: opts.githubApi })
+      const r = await host.importWorkspace({ name, files: snap.files })
+      if (!r) throw new Error('匯入失敗')
+      return r
     },
     getMirror: async () => null,
     async setMirror() {

@@ -1,0 +1,25 @@
+{
+  "name": "@share-doc/github-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "description": "GitHub 單向匯出、手動匯入（REST API；桌面版和 Web 版共用）",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./testing/fake-github.ts",
+    "./global-setup": "./testing/global-setup.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@share-doc/host-api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

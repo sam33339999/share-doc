@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     // 啟動真的 sd-relay，給同步的契約測試用
-    globalSetup: ['../sync-client/testing/global-setup.ts'],
+    globalSetup: ['../sync-client/testing/global-setup.ts', '../github-bridge/testing/global-setup.ts'],
     browser: { enabled: true, provider: playwright(), headless: true, instances: [{ browser: 'chromium' }] },
   },
 })

@@ -31,6 +31,14 @@ function fakeHost() {
     backlinks: async () => [],
     getSyncConfig: async () => null,
     getMirror: async () => null,
+    getGitHubConfig: async () => null,
+    setGitHubConfig: async () => {},
+    pushToGitHub: async () => {
+      throw new Error('not used')
+    },
+    importFromGitHub: async () => {
+      throw new Error('not used')
+    },
     setMirror: async () => null,
     setSyncConfig: async () => {},
     onSyncStatus: () => () => {},

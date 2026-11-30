@@ -8,6 +8,9 @@ declare module 'vitest' {
   export interface ProvidedContext {
     /** sd-relay 的位址（@share-doc/sync-client 的 globalSetup 啟動）。 */
     relayUrl: string
+    /** 假的 GitHub（@share-doc/github-bridge 的 globalSetup 啟動）。 */
+    githubApi: string
+    githubToken: string
   }
 }
 
@@ -280,6 +283,72 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)
       await expect(a.host.setSyncConfig({ url: relayUrl(), room: '../x' })).rejects.toThrow(/Room/)
       expect(await a.host.getSyncConfig()).toBeNull()
+    })
+  })
+}
+
+/**
+ * GitHub 匯出、匯入的契約測試（接 @share-doc/github-bridge/global-setup 啟動的假 GitHub）。
+ * makeHost 要把 GitHub API 的位址設成 githubApi()。
+ */
+export function runGitHubContract(name: string, makeHost: () => Promise<Host>, githubApi: () => string, githubToken: () => string) {
+  describe(`GitHub 契約：${name}`, () => {
+    let n = 0
+    const newRepo = async () => {
+      const repo = `me/${name.replace(/[^a-z]/gi, '')}-${Date.now()}-${n++}`
+      await fetch(`${githubApi()}/_fake/repos`, { method: 'POST', body: JSON.stringify({ name: repo }) })
+      return repo
+    }
+    const remoteFiles = async (repo: string) =>
+      (await (await fetch(`${githubApi()}/_fake/files?repo=${encodeURIComponent(repo)}`)).json()) as Record<string, string> | null
+
+    it('設定 repo 和 token、推送（沒變就不推）、從 GitHub 匯入成新的工作區', async () => {
+      const host = await makeHost()
+      const ws = await host.createWorkspace('要推的')
+      await host.openWorkspace(ws.id)
+      const reg = new DocRegistry(host)
+      const tree = await reg.acquire('workspace')
+      const m = new Y.Map<unknown>()
+      tree.getMap('nodes').set('n1', m)
+      m.set('kind', 'note')
+      m.set('title', '推上去的筆記')
+      m.set('parent', '')
+      m.set('order', 'a0')
+      m.set('trashed', false)
+      ;(await reg.acquire('n1')).getText('body').insert(0, '# 在 GitHub 上')
+      await reg.flush()
+
+      const repo = await newRepo()
+      expect(await host.getGitHubConfig()).toBeNull()
+      await expect(host.pushToGitHub()).rejects.toThrow(/GitHub/)
+      await expect(host.setGitHubConfig({ repo: '不合法', branch: '', autoPush: false })).rejects.toThrow(/owner\/name/)
+      await host.setGitHubConfig({ repo: `https://github.com/${repo}`, branch: '', autoPush: false, token: githubToken() })
+      expect(await host.getGitHubConfig()).toMatchObject({ repo, branch: '', autoPush: false, hasToken: true })
+      expect(JSON.stringify(await host.listWorkspaces())).not.toContain(githubToken()) // token 不會出現在工作區清單
+
+      const r = await host.pushToGitHub()
+      expect(r.changed).toBe(true)
+      expect((await remoteFiles(repo))?.['推上去的筆記.md']).toBe('# 在 GitHub 上')
+      expect((await host.getGitHubConfig())?.lastPush?.commit).toBe(r.commit)
+      expect((await host.pushToGitHub()).changed).toBe(false)
+
+      // 改設定但不給 token：沿用原本的 token
+      await host.setGitHubConfig({ repo, branch: '', autoPush: true })
+      expect(await host.getGitHubConfig()).toMatchObject({ autoPush: true, hasToken: true })
+
+      // 匯入成新的工作區（會打開它）
+      const imported = await host.importFromGitHub({ repo, token: githubToken() })
+      expect(imported.report.notes).toBe(1)
+      expect(imported.workspace.name).toBe(repo.split('/')[1])
+      const d = new Y.Doc()
+      Y.applyUpdate(d, await host.openDoc('n1'))
+      expect(d.getText('body').toString()).toBe('# 在 GitHub 上')
+      expect(await host.getGitHubConfig()).toBeNull() // 新的工作區沒有 GitHub 設定
+
+      // 移除設定
+      await host.openWorkspace(ws.id)
+      await host.setGitHubConfig(null)
+      expect(await host.getGitHubConfig()).toBeNull()
     })
   })
 }

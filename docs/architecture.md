@@ -222,6 +222,19 @@ assets/<blob-id>.<ext>
 assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
 ```
 
+### 8.0 決定變更：客戶端用 GitHub REST API，不用 gix（2026-11-30）
+- gix 目前沒有 push；Web 版也不能用 gix。改用 REST 的 Git Data API（blobs / trees / commits / refs）：
+  桌面版（main process）和 Web 版（api.github.com 支援 CORS）共用 `packages/github-bridge`，不需要 git 執行檔，也不用在本機留 clone。
+- 推送：以遠端分支為 base 建新的 tree（快轉，不強制覆蓋）；只上傳 git blob sha 不同的檔案；內容沒變就不產生 commit。
+  只刪除「我們產生的檔案」：上一次推送的 `.share-doc/manifest.json` 列出的路徑、`assets/`、`.share-doc/`；
+  使用者在 GitHub 上自己加的檔案（README、`.github/`…）保留。空的 repo 先用 Contents API 建第一個 commit。
+- 自動推送：停止編輯 1 分鐘後推（可關）。手動匯入：下載分支的檔案，一律匯入成新的工作區（跟 8.1 一樣）；
+  「對上次匯出的版本算 diff 再套回 Doc」留到 v2 雙向同步。
+- token：桌面版用 Electron safeStorage（系統鑰匙圈）加密存檔，只在 main process；系統沒有可用的加密時只放記憶體。
+  Web 版存在 localStorage。token 不會出現在工作區清單裡。
+- 測試：`packages/github-bridge/testing/fake-github.ts` 是假的 GitHub（真的 HTTP 伺服器，有 CORS），
+  契約測試（napi、wasm）和 Electron E2E 都接它。
+
 ### 8.1 匯出和匯入（M5 已實作）
 - Rust：`crates/core/src/transfer.rs`。匯出格式就是上面的格式，另外加上 `.share-doc/manifest.json`（ID 和順序），重新匯入時可以完整還原；有來回轉換測試保證「匯出 → 匯入 → 再匯出」完全相同。
 - 沒有 manifest 的一般 Markdown 資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾、`.md` 變成筆記、圖片變成 blob，連結會改成 `blob:`。

@@ -4,7 +4,7 @@ import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
-import type { Blob, BlobRef, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
+import type { Blob, BlobRef, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
 
 /**
  * UI 與平台之間唯一的介面。UI 套件只能依賴這個介面，
@@ -73,6 +73,16 @@ export interface Host {
    * 關閉時不會刪掉已經寫出的檔案。Web 版不支援（會丟出錯誤）。
    */
   setMirror(enable: boolean): Promise<string | null>
+
+  // ── GitHub（單向匯出、手動匯入；推上去的是明文） ──
+  /** 目前工作區的 GitHub 設定；沒有設定時是 null。 */
+  getGitHubConfig(): Promise<GitHubConfig | null>
+  /** 設定（或用 null 移除）目前工作區的 GitHub repo 和 token。token 存在 Host 端（桌面版用系統鑰匙圈加密）。 */
+  setGitHubConfig(settings: GitHubSettings | null): Promise<void>
+  /** 把目前工作區匯出成一個 commit 推上去（內容沒變就不會有新的 commit）。 */
+  pushToGitHub(): Promise<GitHubPushResult>
+  /** 下載 GitHub 上某個分支，匯入成新的工作區並打開它。公開的 repo 不用 token。 */
+  importFromGitHub(input: { repo: string; branch?: string; token?: string }): Promise<{ workspace: WorkspaceInfo; report: ImportReport }>
 
   // ── 匯出、匯入 ──
   /** 目前 workspace 的所有匯出檔案（含 assets）。 */
