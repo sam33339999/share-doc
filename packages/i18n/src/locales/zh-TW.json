@@ -162,7 +162,10 @@
     "title": "快速切換",
     "placeholder": "輸入標題…",
     "empty": "找不到符合的項目",
-    "create": "建立筆記「{{title}}」"
+    "create": "建立筆記「{{title}}」",
+    "description": "輸入標題快速打開筆記或資料庫",
+    "recent": "最近開啟",
+    "searchContent": "在全文中搜尋「{{query}}」"
   },
   "theme": {
     "label": "主題",

@@ -1,23 +1,28 @@
 import { useT } from '@share-doc/i18n'
 import { ancestors, createNode, isInTrash } from '@share-doc/model'
-import {
-  Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
-} from '@share-doc/ui-kit/components/command'
-import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@share-doc/ui-kit/components/command'
+import { Plus, Search } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { getRecent, rankSwitcher } from '../recent'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { kindIcon } from './TreeView'
 
+/** 一次最多列幾筆（排序在我們這邊做，cmdk 只負責鍵盤操作）。 */
+const LIMIT = 50
+const CREATE = '__create__'
+const SEARCH = '__search__'
+
 export function QuickSwitcher() {
   const t = useT()
-  const { doc, tree } = useWorkspace()
-  const { switcherOpen, setSwitcherOpen, open } = useNav()
+  const { doc, tree, info } = useWorkspace()
+  const { switcherOpen, setSwitcherOpen, open, openSearch, current } = useNav()
   const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState('')
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.key === 'o')) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'p' || e.key === 'o')) {
         e.preventDefault()
         setSwitcherOpen(true)
       }
@@ -30,37 +35,60 @@ export function QuickSwitcher() {
     if (switcherOpen) setQuery('')
   }, [switcherOpen])
 
-  const items = [...tree.values()].filter((n) => n.kind !== 'folder' && !isInTrash(tree, n.id))
+  // 打開時讀一次最近開過的清單（關著的時候不用算）
+  const recent = useMemo(() => (switcherOpen ? getRecent(info.id) : []), [switcherOpen, info.id])
+  const all = useMemo(
+    () =>
+      [...tree.values()]
+        .filter((n) => n.kind !== 'folder' && !isInTrash(tree, n.id))
+        .map((n) => ({ id: n.id, kind: n.kind, title: n.title || t('note.titlePlaceholder'), path: ancestors(tree, n.id).map((a) => a.title).join(' / ') })),
+    [tree, t],
+  )
+  const results = useMemo(
+    () => (switcherOpen ? rankSwitcher(all, query, recent, current).slice(0, LIMIT) : []),
+    [switcherOpen, all, query, recent, current],
+  )
+  const q = query.trim()
+
+  // 結果改變時選第一筆（沒有結果時選「建立」）
+  useEffect(() => {
+    setSelected(results[0]?.id ?? (q ? CREATE : ''))
+  }, [results, q])
+
   const go = (id: string) => {
     open(id)
     setSwitcherOpen(false)
   }
 
   return (
-    <CommandDialog open={switcherOpen} onOpenChange={setSwitcherOpen} title={t('switcher.title')}>
-      <Command>
+    <CommandDialog open={switcherOpen} onOpenChange={setSwitcherOpen} title={t('switcher.title')} description={t('switcher.description')}>
+      <Command shouldFilter={false} value={selected} onValueChange={setSelected} loop>
         <CommandInput placeholder={t('switcher.placeholder')} value={query} onValueChange={setQuery} data-testid="switcher-input" />
         <CommandList>
           <CommandEmpty>{t('switcher.empty')}</CommandEmpty>
-          <CommandGroup>
-            {items.map((n) => {
-              const Icon = kindIcon(n.kind)
-              const path = ancestors(tree, n.id).map((a) => a.title).join(' / ')
-              const title = n.title || t('note.titlePlaceholder')
-              return (
-                <CommandItem key={n.id} value={`${title} ${path} ${n.id}`} onSelect={() => go(n.id)}>
-                  <Icon />
-                  <span className="truncate">{title}</span>
-                  {path && <span className="ml-auto truncate text-xs text-muted-foreground">{path}</span>}
-                </CommandItem>
-              )
-            })}
-          </CommandGroup>
-          {query.trim() && (
+          {results.length > 0 && (
+            <CommandGroup heading={q ? undefined : t('switcher.recent')}>
+              {results.map((n) => {
+                const Icon = kindIcon(n.kind)
+                return (
+                  <CommandItem key={n.id} value={n.id} onSelect={() => go(n.id)} data-testid="switcher-item">
+                    <Icon />
+                    <span className="truncate">{n.title}</span>
+                    {n.path && <span className="ml-auto truncate text-xs text-muted-foreground">{n.path}</span>}
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          )}
+          {q && (
             <CommandGroup forceMount>
-              <CommandItem value={`__create__ ${query}`} onSelect={() => go(createNode(doc, { kind: 'note', title: query.trim() }))}>
+              <CommandItem value={CREATE} onSelect={() => go(createNode(doc, { kind: 'note', title: q }))} data-testid="switcher-create">
                 <Plus />
-                {t('switcher.create', { title: query.trim() })}
+                {t('switcher.create', { title: q })}
+              </CommandItem>
+              <CommandItem value={SEARCH} onSelect={() => openSearch(q)} data-testid="switcher-search">
+                <Search />
+                {t('switcher.searchContent', { query: q })}
               </CommandItem>
             </CommandGroup>
           )}

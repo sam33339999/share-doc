@@ -162,7 +162,10 @@
     "title": "Quick switcher",
     "placeholder": "Type a title…",
     "empty": "No matches",
-    "create": "Create note “{{title}}”"
+    "create": "Create note “{{title}}”",
+    "description": "Type a title to open a note or database",
+    "recent": "Recent",
+    "searchContent": "Search contents for “{{query}}”"
   },
   "theme": {
     "label": "Theme",

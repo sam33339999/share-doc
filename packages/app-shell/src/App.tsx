@@ -10,6 +10,7 @@ import { SearchDialog } from './components/SearchDialog'
 import { Sidebar } from './components/Sidebar'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
+import { pushRecent } from './recent'
 import { useNav } from './stores'
 import { useTheme } from './theme'
 import { useWorkspace, WorkspaceProvider } from './workspace-context'
@@ -43,6 +44,7 @@ function MainPane({ ext }: { ext: AppExtensions }) {
       if (last && tree.has(last)) open(last)
     } else {
       localStorage.setItem(lastDocKey(info.id), current)
+      pushRecent(info.id, current)
     }
   }, [current, info.id, tree, open])
 

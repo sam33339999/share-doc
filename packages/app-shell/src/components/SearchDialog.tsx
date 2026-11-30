@@ -46,6 +46,15 @@ export function SearchDialog() {
     return () => window.removeEventListener('keydown', onKey)
   }, [setSearchOpen])
 
+  // 從快速切換帶過來的關鍵字
+  const seed = useNav((s) => s.searchSeed)
+  useEffect(() => {
+    if (searchOpen && seed !== null) {
+      setQuery(seed)
+      useNav.setState({ searchSeed: null })
+    }
+  }, [searchOpen, seed])
+
   useEffect(() => {
     if (!searchOpen) return
     const my = ++seq.current
