@@ -11,9 +11,9 @@ import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions } from './NotePa
 function RowBody({ rowId }: { rowId: string }) {
   const t = useT()
   const doc = useYDoc(rowId)
-  const extensions = useEditorOptions()
+  const { extension } = useEditorOptions()
   if (!doc) return <div className="p-6 text-muted-foreground">{t('app.loading')}</div>
-  return <MarkdownEditor key={rowId} text={doc.getText('body')} extensions={[extensions]} placeholder={t('note.bodyPlaceholder')} />
+  return <MarkdownEditor key={rowId} text={doc.getText('body')} extensions={[extension]} placeholder={t('note.bodyPlaceholder')} />
 }
 
 export function DatabasePage({ node }: { node: TreeNode }) {

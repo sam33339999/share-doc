@@ -15,9 +15,11 @@ export interface MarkdownEditorProps {
   extensions?: Extension[]
   autoFocus?: boolean
   className?: string
+  /** 取得 EditorView（右鍵選單等需要直接操作編輯器時使用）。 */
+  onView?: (view: EditorView | null) => void
 }
 
-export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFocus, className }: MarkdownEditorProps) {
+export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFocus, className, onView }: MarkdownEditorProps) {
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -41,7 +43,9 @@ export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFoc
       }),
     })
     if (autoFocus) view.focus()
+    onView?.(view)
     return () => {
+      onView?.(null)
       view.destroy()
       undoManager.destroy()
     }

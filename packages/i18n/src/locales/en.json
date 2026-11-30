@@ -209,5 +209,23 @@
     "imported": "Imported {{notes}} notes, {{databases}} databases, {{rows}} rows",
     "failed": "Failed: {{message}}",
     "warnings": "{{count}} warnings, see the developer console"
+  },
+  "mode": {
+    "label": "View mode",
+    "source": "Source",
+    "hybrid": "Live preview",
+    "preview": "Reading",
+    "toggleHint": "Ctrl+E toggles editing / reading"
+  },
+  "layout": {
+    "title": "Layout",
+    "alignCenter": "Center",
+    "alignLeft": "Align left",
+    "alignRight": "Align right",
+    "alignNone": "Remove alignment",
+    "joinNext": "Place next to the following block",
+    "splitRow": "Unstack columns",
+    "ratios": "Column widths",
+    "noBlock": "No block here"
   }
 }

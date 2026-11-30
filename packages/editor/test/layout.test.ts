@@ -1,0 +1,148 @@
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { ensureSyntaxTree } from '@codemirror/language'
+import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { parseLayoutTree, scanLayout, serialize } from '../src/layout'
+import { blockAt, joinWithNext, rowInfo, setAlign, setRatios, splitRow } from '../src/layout-commands'
+import { livePreview, setPreviewFocus } from '../src/live-preview'
+import { mountRendered, renderMarkdown } from '../src/render'
+
+const MERMAID = '```mermaid\nflowchart LR\n  A --> B\n```'
+
+describe('版面容器解析', () => {
+  it('對齊與並排，含比例', () => {
+    const tree = parseLayoutTree(`前言\n:::center\n${MERMAID}\n:::\n:::row 1 2\n左邊\n|||\n右邊\n:::\n結尾`)
+    expect(tree.map((n) => n.type)).toEqual(['md', 'align', 'row', 'md'])
+    expect(tree[1]).toMatchObject({ type: 'align', align: 'center' })
+    expect(tree[2]).toMatchObject({ type: 'row', ratios: [1, 2] })
+    if (tree[2]!.type === 'row') expect(tree[2]!.columns.map(serialize)).toEqual(['左邊', '右邊'])
+  })
+
+  it('巢狀：並排的某一欄裡置中', () => {
+    const tree = parseLayoutTree(':::row\n:::center\n置中的內容\n:::\n|||\n右\n:::')
+    expect(tree).toHaveLength(1)
+    const row = tree[0]!
+    if (row.type !== 'row') throw new Error()
+    expect(row.columns[0]![0]).toMatchObject({ type: 'align', align: 'center' })
+  })
+
+  it('程式碼區塊裡的標記不算；沒有結尾的容器當成一般文字', () => {
+    expect(scanLayout('```\n:::center\n:::\n```')).toEqual([])
+    expect(parseLayoutTree('```md\n:::row\n|||\n:::\n```')).toEqual([{ type: 'md', text: '```md\n:::row\n|||\n:::\n```' }])
+    const t = parseLayoutTree(':::center\n還沒打完')
+    expect(t).toEqual([{ type: 'md', text: ':::center\n還沒打完' }])
+  })
+
+  it('scanLayout 回傳最上層容器的位置', () => {
+    const src = `a\n:::row\nx\n|||\n:::center\ny\n:::\n:::\nb`
+    const r = scanLayout(src)
+    expect(r).toHaveLength(1)
+    expect(src.slice(r[0]!.from, r[0]!.to)).toBe(':::row\nx\n|||\n:::center\ny\n:::\n:::')
+  })
+})
+
+describe('Markdown 渲染（預覽模式）', () => {
+  it('對齊、並排、Mermaid、wikilink、待辦', () => {
+    const html = renderMarkdown(`:::row 1 2\n${MERMAID}\n|||\n:::center\n看 [[規格|這裡]]\n:::\n:::\n\n- [x] 完成\n- [ ] 未完成`)
+    const el = document.createElement('div')
+    el.innerHTML = html
+    const row = el.querySelector('.sd-row')!
+    expect(row.querySelectorAll(':scope > .sd-col')).toHaveLength(2)
+    expect((row.children[1] as HTMLElement).style.flex).toMatch(/^2 1 0/)
+    expect(row.querySelector('.sd-mermaid svg')).not.toBeNull()
+    expect(row.querySelector('.sd-align-center a.sd-wikilink')?.textContent).toBe('這裡')
+    expect(el.querySelectorAll('input.sd-task')).toHaveLength(2)
+    expect(el.querySelector<HTMLInputElement>('input.sd-task')!.checked).toBe(true)
+  })
+
+  it('使用者寫的 HTML 會被跳脫', () => {
+    const html = renderMarkdown('<img src=x onerror=alert(1)> <script>alert(1)</script>')
+    expect(html).not.toMatch(/<img|<script/)
+  })
+
+  it('掛上媒體元件、處理連結點擊', () => {
+    const el = document.createElement('div')
+    const mountMedia = vi.fn(() => () => {})
+    const onOpenLink = vi.fn()
+    const cleanup = mountRendered(el, renderMarkdown('![圖](blob:abc) [[目標]] [外部](https://example.com)'), { mountMedia, onOpenLink })
+    expect(mountMedia).toHaveBeenCalledWith(expect.any(HTMLElement), 'blob:abc', '圖')
+    el.querySelector<HTMLElement>('a.sd-wikilink')!.click()
+    expect(onOpenLink).toHaveBeenCalledWith('目標', 'wikilink')
+    el.querySelector<HTMLElement>('a.sd-link')!.click()
+    expect(onOpenLink).toHaveBeenCalledWith('https://example.com', 'url')
+    cleanup()
+  })
+})
+
+let view: EditorView | null = null
+afterEach(() => {
+  view?.destroy()
+  view = null
+})
+
+function make(doc: string, cursor = 0, focused = true) {
+  const parent = document.createElement('div')
+  parent.style.width = '800px'
+  document.body.appendChild(parent)
+  view = new EditorView({
+    parent,
+    state: EditorState.create({ doc, selection: { anchor: cursor }, extensions: [markdown({ base: markdownLanguage }), livePreview()] }),
+  })
+  ensureSyntaxTree(view.state, view.state.doc.length, 1000)
+  view.dispatch({ selection: { anchor: cursor }, effects: setPreviewFocus.of(focused) })
+  return view
+}
+
+describe('版面指令', () => {
+  it('找到游標所在的區塊', () => {
+    const v = make(`第一段\n第二行\n\n${MERMAID}\n\n最後`)
+    expect(v.state.sliceDoc(blockAt(v.state, 2)!.from, blockAt(v.state, 2)!.to)).toBe('第一段\n第二行')
+    const m = blockAt(v.state, v.state.doc.toString().indexOf('A -->'))!
+    expect(v.state.sliceDoc(m.from, m.to)).toBe(MERMAID)
+    expect(blockAt(v.state, v.state.doc.toString().indexOf('\n\n') + 1)).toBeNull()
+  })
+
+  it('置中、改成靠右、取消對齊', () => {
+    const v = make(`${MERMAID}\n\n後面`)
+    setAlign(v, 5, 'center')
+    expect(v.state.doc.toString()).toBe(`:::center\n${MERMAID}\n:::\n\n後面`)
+    setAlign(v, 15, 'right')
+    expect(v.state.doc.toString()).toBe(`:::right\n${MERMAID}\n:::\n\n後面`)
+    setAlign(v, 15, null)
+    expect(v.state.doc.toString()).toBe(`${MERMAID}\n\n後面`)
+  })
+
+  it('並排、加第三欄、改比例、取消並排', () => {
+    const v = make('甲\n\n乙\n\n丙')
+    joinWithNext(v, 0)
+    expect(v.state.doc.toString()).toBe(':::row\n甲\n|||\n乙\n:::\n\n丙')
+    joinWithNext(v, 0)
+    expect(v.state.doc.toString()).toBe(':::row\n甲\n|||\n乙\n|||\n丙\n:::')
+    expect(rowInfo(v.state, 0)).toEqual({ columns: 3, ratios: [] })
+    setRatios(v, 0, [1, 2, 1])
+    expect(v.state.doc.toString().split('\n')[0]).toBe(':::row 1 2 1')
+    splitRow(v, 0)
+    expect(v.state.doc.toString()).toBe('甲\n\n乙\n\n丙')
+  })
+})
+
+describe('混合模式的版面容器', () => {
+  it('游標不在容器裡時整塊渲染；移進去顯示原始碼', () => {
+    const doc = `開頭\n\n:::row\n${MERMAID}\n|||\n第二欄\n:::\n\n結尾`
+    const v = make(doc, doc.length)
+    const block = v.dom.querySelector('[data-testid="layout-block"]')!
+    expect(block.querySelectorAll('.sd-col')).toHaveLength(2)
+    expect(block.querySelector('.sd-mermaid svg')).not.toBeNull()
+    // 容器裡的 Mermaid 不會另外再畫一次
+    expect(v.dom.querySelectorAll('[data-testid="mermaid-preview"]')).toHaveLength(0)
+    v.dispatch({ selection: { anchor: doc.indexOf('第二欄') } })
+    expect(v.dom.querySelector('[data-testid="layout-block"]')).toBeNull()
+    expect(v.contentDOM.textContent).toContain(':::row')
+  })
+
+  it('編輯器沒有焦點時也渲染', () => {
+    const v = make(':::center\n置中\n:::', 3, false)
+    expect(v.dom.querySelector('[data-testid="layout-block"] .sd-align-center')?.textContent).toContain('置中')
+  })
+})

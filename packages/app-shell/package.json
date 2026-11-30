@@ -22,7 +22,8 @@
     "@share-doc/model": "workspace:*",
     "sonner": "^2.0.8",
     "@share-doc/database-view": "workspace:*",
-    "@share-doc/media": "workspace:*"
+    "@share-doc/media": "workspace:*",
+    "@codemirror/view": "6.44.2"
   },
   "peerDependencies": {
     "react": "^19.3.1",

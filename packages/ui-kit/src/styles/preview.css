@@ -1,0 +1,80 @@
+/* 預覽模式與混合模式裡的版面容器共用的樣式（.sd-* 是穩定的語意 class，可以用自訂 CSS 覆蓋）。 */
+
+.sd-preview {
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.sd-reading {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 24px 32px 40vh;
+}
+.sd-preview > :first-child { margin-top: 0; }
+.sd-preview h1, .sd-preview h2, .sd-preview h3, .sd-preview h4, .sd-preview h5, .sd-preview h6 {
+  font-weight: 650;
+  line-height: 1.35;
+  margin: 1.2em 0 0.4em;
+}
+.sd-preview h1 { font-size: 1.9em; }
+.sd-preview h2 { font-size: 1.5em; }
+.sd-preview h3 { font-size: 1.25em; }
+.sd-preview p, .sd-preview ul, .sd-preview ol, .sd-preview blockquote, .sd-preview pre, .sd-preview table { margin: 0.5em 0; }
+.sd-preview ul { list-style: disc; padding-left: 1.5em; }
+.sd-preview ol { list-style: decimal; padding-left: 1.5em; }
+.sd-preview li.sd-task-item { list-style: none; margin-left: -1.3em; }
+.sd-preview .sd-task { margin-right: 0.4em; vertical-align: middle; accent-color: var(--primary); }
+.sd-preview .sd-task-done { color: var(--muted-foreground); text-decoration: line-through; }
+.sd-preview strong { font-weight: 650; }
+.sd-preview a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.sd-preview a.sd-wikilink { text-decoration-style: dotted; }
+.sd-preview blockquote { border-left: 3px solid var(--border); padding-left: 1em; color: var(--muted-foreground); }
+.sd-preview hr { border: 0; border-top: 1px solid var(--border); margin: 1.2em 0; }
+.sd-preview code { font-family: var(--font-mono); font-size: 0.9em; background: var(--muted); border-radius: 4px; padding: 0.1em 0.3em; }
+.sd-preview pre { background: var(--muted); border-radius: 8px; padding: 12px 16px; overflow-x: auto; }
+.sd-preview pre code { background: transparent; padding: 0; }
+.sd-preview table { border-collapse: collapse; }
+.sd-preview th, .sd-preview td { border: 1px solid var(--border); padding: 4px 10px; }
+.sd-preview th { background: var(--muted); font-weight: 600; }
+.sd-preview .sd-media { display: inline-block; max-width: 100%; }
+.sd-preview .sd-media img { max-width: 100%; border-radius: 6px; display: block; }
+.sd-preview .sd-mermaid {
+  overflow-x: auto;
+  margin: 0.5em 0;
+  --pele-bg: transparent;
+  --pele-fg: var(--foreground);
+  --pele-accent: var(--primary);
+  --pele-font: var(--font-sans);
+}
+.sd-preview .sd-mermaid svg { max-width: 100%; height: auto; }
+.sd-preview .sd-mermaid-error pre { color: var(--destructive); background: transparent; white-space: pre-wrap; }
+
+/* 對齊：區塊本身（圖、Mermaid、GIF）跟著文字對齊 */
+.sd-align-left { text-align: left; }
+.sd-align-center { text-align: center; }
+.sd-align-right { text-align: right; }
+.sd-align .sd-mermaid { display: flex; }
+.sd-align-center .sd-mermaid { justify-content: center; }
+.sd-align-right .sd-mermaid { justify-content: flex-end; }
+.sd-align-center .sd-media img { margin: 0 auto; }
+.sd-align-right .sd-media img { margin-left: auto; }
+.sd-align ul, .sd-align ol { display: inline-block; text-align: left; }
+
+/* 並排：視窗太窄時自動改成上下排列 */
+.sd-row { display: flex; gap: 16px; align-items: flex-start; margin: 0.5em 0; }
+.sd-col { min-width: 0; }
+.sd-col > :first-child { margin-top: 0; }
+@container (max-width: 520px) {
+  .sd-row { flex-direction: column; }
+  .sd-col { width: 100%; }
+}
+@media (max-width: 640px) {
+  .sd-row { flex-direction: column; }
+  .sd-col { width: 100%; }
+}
+
+/* 混合模式裡的版面容器 */
+.cm-sd-layout { padding: 4px 32px; cursor: text; container-type: inline-size; }
+.cm-sd-layout:hover { outline: 1px dashed var(--border); outline-offset: -2px; border-radius: 6px; }

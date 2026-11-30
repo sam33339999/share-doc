@@ -1,0 +1,132 @@
+import { expect, test, type Page } from '@playwright/test'
+import { cleanup, launch, type Launched } from './fixtures'
+import { createNote, editor, settle } from './helpers'
+
+let s: Launched
+test.beforeEach(async () => {
+  s = await launch()
+})
+test.afterEach(async () => {
+  await s.app.close()
+  cleanup(s.userData)
+})
+
+const FLOW = (a: string, b: string) => `\`\`\`mermaid\nflowchart LR\n  ${a} --> ${b}\n\`\`\``
+
+/** 直接設定編輯器內容（避免打字時被自動補上的清單或括號干擾）。 */
+async function setBody(page: Page, text: string) {
+  await editor(page).click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Delete')
+  await page.evaluate((t) => navigator.clipboard?.writeText?.(t).catch(() => {}), text)
+  await editor(page).evaluate((el, t) => {
+    const dt = new DataTransfer()
+    dt.setData('text/plain', t)
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  }, text)
+}
+
+/** 讀出原始 Markdown：混合模式下容器是整塊 widget，所以暫時切到原始碼模式讀取。 */
+async function docText(page: Page) {
+  await page.getByTestId('mode-source').click()
+  await expect(editor(page)).toBeVisible()
+  const text = await editor(page).evaluate((el) => [...el.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'))
+  await page.getByTestId('mode-hybrid').click()
+  await page.locator('.cm-content').click({ position: { x: 5, y: 5 } }).catch(() => {})
+  await page.keyboard.press('Control+End')
+  return text
+}
+
+test('三種模式：原始碼、混合、預覽；Ctrl+E 切換；重開後記住', async () => {
+  const { page } = s
+  await createNote(page, '模式測試')
+  await setBody(page, `# 標題\n\n${FLOW('甲', '乙')}\n\n最後一行`)
+  await page.keyboard.press('Control+End')
+
+  // 混合（預設）：Mermaid 渲染成圖
+  await expect(page.getByTestId('mode-hybrid')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('mermaid-preview').locator('svg')).toBeVisible()
+
+  // 原始碼：看得到 ``` 和 #
+  await page.getByTestId('mode-source').click()
+  await expect(editor(page)).toContainText('```mermaid')
+  await expect(editor(page)).toContainText('# 標題')
+  await expect(page.getByTestId('mermaid-preview')).toHaveCount(0)
+
+  // 預覽：唯讀 HTML
+  await page.getByTestId('mode-preview').click()
+  const preview = page.getByTestId('markdown-preview')
+  await expect(preview.locator('h1')).toHaveText('標題')
+  await expect(preview.getByTestId('preview-mermaid').locator('svg')).toBeVisible()
+  await expect(page.locator('.cm-content')).toHaveCount(0)
+
+  // Ctrl+E 回到上一次的編輯模式（原始碼），再按一次回到預覽
+  await page.keyboard.press('Control+e')
+  await expect(page.getByTestId('mode-source')).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Control+e')
+  await expect(page.getByTestId('mode-preview')).toHaveAttribute('aria-checked', 'true')
+
+  await settle(page)
+  await s.app.close()
+  s = await launch(s.userData)
+  await expect(s.page.getByTestId('mode-preview')).toHaveAttribute('aria-checked', 'true')
+  await expect(s.page.getByTestId('markdown-preview').locator('h1')).toHaveText('標題')
+})
+
+test('版面：右鍵置中、並排、調整欄寬；預覽模式顯示同樣的版面', async () => {
+  const { page } = s
+  await createNote(page, '版面測試')
+  await setBody(page, `${FLOW('需求', '設計')}\n\n${FLOW('實作', '測試')}\n\n結尾`)
+  await page.keyboard.press('Control+End')
+  await expect(page.getByTestId('mermaid-preview')).toHaveCount(2)
+
+  // 第一張圖置中
+  await page.getByTestId('mermaid-preview').first().click({ button: 'right' })
+  await page.getByTestId('layout-center').click()
+  await page.keyboard.press('Control+End')
+  expect(await docText(page)).toContain(':::center\n```mermaid')
+  const centered = page.getByTestId('layout-block').first()
+  await expect(centered.locator('.sd-align-center svg')).toBeVisible()
+  const box = (await centered.boundingBox())!
+  const svg = (await centered.locator('svg').boundingBox())!
+  expect(Math.abs(svg.x + svg.width / 2 - (box.x + box.width / 2))).toBeLessThan(40)
+
+  // 置中的區塊和下一張圖並排
+  await centered.click({ button: 'right', position: { x: 5, y: 5 } })
+  await page.getByTestId('layout-join').click()
+  await page.keyboard.press('Control+End')
+  expect(await docText(page)).toMatch(/^:::row\n:::center\n```mermaid[\s\S]*\n\|\|\|\n```mermaid[\s\S]*\n:::\n/)
+  const row = page.getByTestId('layout-block').first()
+  const cols = row.locator('.sd-row > .sd-col')
+  await expect(cols).toHaveCount(2)
+  const [c1, c2] = [(await cols.nth(0).boundingBox())!, (await cols.nth(1).boundingBox())!]
+  expect(Math.abs(c1.y - c2.y)).toBeLessThan(2) // 同一列
+  expect(c2.x).toBeGreaterThan(c1.x + c1.width - 1) // 左右排列
+  expect(Math.abs(c1.width - c2.width)).toBeLessThan(4) // 預設等寬
+
+  // 欄寬 1 : 2
+  await row.click({ button: 'right', position: { x: 5, y: 5 } })
+  await page.getByTestId('layout-ratios').click()
+  await page.getByTestId('layout-ratio-1-2').click()
+  await page.keyboard.press('Control+End')
+  expect((await docText(page)).split('\n')[0]).toBe(':::row 1 2')
+  await expect.poll(async () => {
+    const a = (await row.locator('.sd-row > .sd-col').nth(0).boundingBox())!
+    const b = (await row.locator('.sd-row > .sd-col').nth(1).boundingBox())!
+    return Math.round((b.width / a.width) * 10) / 10
+  }).toBeGreaterThan(1.8)
+
+  // 預覽模式也是並排
+  await page.getByTestId('mode-preview').click()
+  const pcols = page.getByTestId('markdown-preview').locator('.sd-row > .sd-col')
+  await expect(pcols).toHaveCount(2)
+  await expect(pcols.nth(0).locator('.sd-align-center svg')).toBeVisible()
+  await expect(pcols.nth(1).locator('svg')).toBeVisible()
+
+  // 取消並排
+  await page.getByTestId('mode-hybrid').click()
+  await page.keyboard.press('Control+End')
+  await page.getByTestId('layout-block').first().click({ button: 'right', position: { x: 5, y: 5 } })
+  await page.getByTestId('layout-split').click()
+  expect(await docText(page)).not.toContain(':::row')
+})

@@ -209,5 +209,23 @@
     "imported": "已匯入：{{notes}} 篇筆記、{{databases}} 個資料庫、{{rows}} 筆資料",
     "failed": "失敗：{{message}}",
     "warnings": "有 {{count}} 個警告，詳情請看開發者工具"
+  },
+  "mode": {
+    "label": "顯示模式",
+    "source": "原始碼",
+    "hybrid": "混合",
+    "preview": "預覽",
+    "toggleHint": "Ctrl+E 切換編輯／預覽"
+  },
+  "layout": {
+    "title": "版面",
+    "alignCenter": "置中",
+    "alignLeft": "靠左",
+    "alignRight": "靠右",
+    "alignNone": "取消對齊",
+    "joinNext": "和下一個區塊並排",
+    "splitRow": "取消並排",
+    "ratios": "欄寬",
+    "noBlock": "這裡沒有可以排版的區塊"
   }
 }

@@ -1,8 +1,9 @@
-import { livePreview, MarkdownEditor } from '@share-doc/editor'
+import { livePreview } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useMemo, useRef } from 'react'
+import { ModalEditor, ModeSwitch, useEditorMode } from './EditorModes'
 import { toast } from 'sonner'
 import { createBlobResolver } from '../blob-urls'
 import { createMediaMounter } from './MediaEmbed'
@@ -56,7 +57,7 @@ export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => 
   )
 }
 
-/** 給 live preview 用的選項：圖片、連結、上傳、[[ 自動完成。 */
+/** 給 live preview 和預覽模式用的選項：圖片、連結、上傳、[[ 自動完成。 */
 export function useEditorOptions() {
   const { host } = useHost()
   const ws = useWorkspace()
@@ -65,10 +66,8 @@ export function useEditorOptions() {
   latest.current = ws
   return useMemo(() => {
     const resolveBlob = createBlobResolver(host)
-    return livePreview({
-      resolveImage: async (url) => (await resolveBlob(url))?.url ?? null,
-      mountMedia: createMediaMounter(host, resolveBlob),
-      onOpenLink: (target, kind) => {
+    const mountMedia = createMediaMounter(host, resolveBlob)
+    const onOpenLink = (target: string, kind: 'url' | 'wikilink') => {
         if (kind === 'url') {
           if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
           return
@@ -81,7 +80,11 @@ export function useEditorOptions() {
           open(id)
           toast(tr('note.linkNotFound', { title: target }))
         }
-      },
+    }
+    const extension = livePreview({
+      resolveImage: async (url) => (await resolveBlob(url))?.url ?? null,
+      mountMedia,
+      onOpenLink,
       uploadFile: async (file) => {
         try {
           const ref = await host.putBlob(new Uint8Array(await file.arrayBuffer()), file.type || 'application/octet-stream')
@@ -97,25 +100,29 @@ export function useEditorOptions() {
           .filter((n) => n.kind !== 'folder' && n.title && !isInTrash(latest.current.tree, n.id))
           .map((n) => n.title),
     })
+    return { extension, mountMedia, onOpenLink }
   }, [host, open])
 }
 
 export function NotePage({ node }: { node: TreeNode }) {
   const t = useT()
   const doc = useYDoc(node.id)
-  const extensions = useEditorOptions()
   const editorRef = useRef<HTMLDivElement>(null)
+  const [mode, setMode] = useEditorMode(node.id)
   return (
     <div className="flex h-full flex-col" data-region="note" data-testid="note-page">
       <TrashBanner node={node} />
       <div className="min-h-0 flex-1 overflow-auto">
+        <div className="sticky top-0 z-10 flex justify-end bg-background/80 px-4 pt-2 backdrop-blur">
+          <ModeSwitch mode={mode} onChange={setMode} />
+        </div>
         <Breadcrumbs node={node} />
-        <div className="mx-auto max-w-[820px] px-8 pt-6">
+        <div className="mx-auto max-w-[820px] px-8 pt-4">
           <TitleInput node={node} onEnter={() => editorRef.current?.querySelector<HTMLElement>('.cm-content')?.focus()} />
         </div>
-        <div ref={editorRef}>
+        <div>
           {doc ? (
-            <MarkdownEditor key={node.id} text={doc.getText('body')} extensions={[extensions]} placeholder={t('note.bodyPlaceholder')} />
+            <ModalEditor docId={node.id} text={doc.getText('body')} mode={mode} placeholder={t('note.bodyPlaceholder')} editorRef={editorRef} />
           ) : (
             <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
           )}

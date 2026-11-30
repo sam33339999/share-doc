@@ -5,6 +5,8 @@ import { EditorState, StateEffect, StateField, type Extension, type Range } from
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
+import { scanLayout } from './layout'
+import { mountRendered, renderMarkdown } from './render'
 
 export interface LivePreviewOptions {
   diagrams?: DiagramRenderer
@@ -177,6 +179,44 @@ class MermaidWidget extends WidgetType {
   }
 }
 
+/** 版面容器（:::center、:::row…）：整塊渲染成對齊或並排的樣子。 */
+const layoutCleanups = new WeakMap<HTMLElement, () => void>()
+
+class LayoutWidget extends WidgetType {
+  constructor(readonly source: string, readonly opts: LivePreviewOptions, readonly renderer: DiagramRenderer) {
+    super()
+  }
+  eq(o: LayoutWidget) {
+    return o.source === this.source
+  }
+  toDOM(view: EditorView) {
+    const box = document.createElement('div')
+    box.className = 'cm-sd-layout'
+    box.dataset.testid = 'layout-block'
+    const inner = document.createElement('div')
+    inner.className = 'sd-preview'
+    box.appendChild(inner)
+    layoutCleanups.set(box, mountRendered(inner, renderMarkdown(this.source, this.renderer), this.opts))
+    // 點空白處進入編輯（游標移到容器第一行）
+    box.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement).closest('a, .sd-media, input')) return
+      e.preventDefault()
+      const pos = view.posAtDOM(box)
+      view.dispatch({ selection: { anchor: view.state.doc.lineAt(pos).to } })
+      view.focus()
+    })
+    return box
+  }
+  destroy(dom: HTMLElement) {
+    layoutCleanups.get(dom)?.()
+    layoutCleanups.delete(dom)
+  }
+  /** 連結、媒體播放器自己處理事件；其他交給上面的 mousedown。 */
+  ignoreEvent() {
+    return true
+  }
+}
+
 // ── 行內的 live preview（ViewPlugin，只處理可視範圍） ──
 
 const WIKILINK = /\[\[([^[\]\n|]+)(?:\|([^[\]\n]+))?\]\]/g
@@ -346,14 +386,29 @@ function inlinePreview(opts: LivePreviewOptions) {
 
 // ── 區塊（Mermaid）的 live preview：block 裝飾只能來自 StateField ──
 
-function buildBlocks(state: EditorState, renderer: DiagramRenderer): DecorationSet {
+function buildBlocks(state: EditorState, renderer: DiagramRenderer, opts: LivePreviewOptions): DecorationSet {
   const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)
   const decos: Range<Decoration>[] = []
   const active = activeLines(state)
+
+  // 版面容器：游標不在裡面時整塊取代
+  const replaced: { from: number; to: number }[] = []
+  for (const r of scanLayout(state.doc.toString())) {
+    const a = state.doc.lineAt(r.from).number
+    const b = state.doc.lineAt(r.to).number
+    let editing = false
+    for (let i = a; i <= b && !editing; i++) editing = active.has(i)
+    if (editing) continue
+    replaced.push(r)
+    decos.push(Decoration.replace({ widget: new LayoutWidget(r.source, opts, renderer), block: true }).range(r.from, r.to))
+  }
+  const inReplaced = (pos: number) => replaced.some((r) => pos >= r.from && pos <= r.to)
+
   tree.iterate({
     enter: (ref) => {
       if (ref.name !== 'FencedCode') return
       const n = ref.node
+      if (inReplaced(n.from)) return false
       const info = n.getChild('CodeInfo')
       const lang = info ? state.doc.sliceString(info.from, info.to).trim().toLowerCase() : ''
       if (lang !== 'mermaid') return false
@@ -371,11 +426,11 @@ function buildBlocks(state: EditorState, renderer: DiagramRenderer): DecorationS
   return Decoration.set(decos, true)
 }
 
-function blockPreview(renderer: DiagramRenderer) {
+function blockPreview(renderer: DiagramRenderer, opts: LivePreviewOptions) {
   return StateField.define<DecorationSet>({
-    create: (state) => buildBlocks(state, renderer),
+    create: (state) => buildBlocks(state, renderer, opts),
     update: (value, tr) =>
-      tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus)) ? buildBlocks(tr.state, renderer) : value,
+      tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus)) ? buildBlocks(tr.state, renderer, opts) : value,
     provide: (f) => EditorView.decorations.from(f),
   })
 }
@@ -444,7 +499,7 @@ export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
   return [
     focusTracking,
     inlinePreview(opts),
-    blockPreview(opts.diagrams ?? defaultDiagramRenderer),
+    blockPreview(opts.diagrams ?? defaultDiagramRenderer, opts),
     events(opts),
     autocompletion({ override: [wikilinkCompletion(opts)], activateOnTyping: true }),
   ]
