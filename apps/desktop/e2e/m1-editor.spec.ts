@@ -94,6 +94,38 @@ test('貼上圖片：存成 blob，重開後還看得到', async () => {
   await expect.poll(() => s.page.locator('.cm-sd-image img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1)
 })
 
+test('貼上和拖曳圖片：混合、原始碼、分割模式都能用', async () => {
+  const { page } = s
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  for (const mode of ['live', 'source', 'split'] as const) {
+    await createNote(page, `圖片-${mode}`, '開頭')
+    if (mode !== 'live') await page.getByTestId(`mode-${mode}`).click()
+    const ed = mode === 'split' ? page.locator('[data-testid="split-editor"] .cm-content') : editor(page)
+    await ed.click()
+    await page.keyboard.press('ControlOrMeta+End')
+    for (const kind of ['paste', 'drop'] as const) {
+      await ed.evaluate(
+        (el, a) => {
+          const bytes = Uint8Array.from(atob(a.png), (c) => c.charCodeAt(0))
+          const dt = new DataTransfer()
+          dt.items.add(new File([bytes], `${a.kind}.png`, { type: 'image/png' }))
+          el.dispatchEvent(
+            a.kind === 'paste'
+              ? new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+              : new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
+          )
+        },
+        { png, kind },
+      )
+      await expect(ed, `${mode} 模式的 ${kind}`).toContainText(new RegExp(`!\\[${kind}\\.png\\]\\(blob:[0-9a-f]{64}\\)`))
+    }
+    // 分割模式右邊的預覽看得到圖片
+    if (mode === 'split') {
+      await expect.poll(() => page.getByTestId('markdown-preview').locator('img').first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1)
+    }
+  }
+})
+
 test('快速切換（Ctrl+P）', async () => {
   const { page } = s
   await createNote(page, '蘋果')

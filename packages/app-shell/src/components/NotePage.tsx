@@ -1,4 +1,4 @@
-import { livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId } from '@share-doc/editor'
+import { fileDrop, livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId, type UploadFile } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
@@ -95,26 +95,29 @@ export function useEditorOptions() {
           toast(tr('note.linkNotFound', { title: target }))
         }
     }
+    const uploadFile: UploadFile = async (file) => {
+      try {
+        const ref = await host.putBlob(new Uint8Array(await file.arrayBuffer()), file.type || 'application/octet-stream')
+        const name = file.name.replace(/[[\]]/g, '')
+        return file.type.startsWith('image/') ? `![${name}](blob:${ref.id})` : `[${name}](blob:${ref.id})`
+      } catch (e) {
+        toast.error(tr('note.uploadFailed', { message: String(e) }))
+        return null
+      }
+    }
     const extension = livePreview({
       resolveImage: async (url) => (await resolveBlob(url))?.url ?? null,
       mountMedia,
       onOpenLink,
-      uploadFile: async (file) => {
-        try {
-          const ref = await host.putBlob(new Uint8Array(await file.arrayBuffer()), file.type || 'application/octet-stream')
-          const name = file.name.replace(/[[\]]/g, '')
-          return file.type.startsWith('image/') ? `![${name}](blob:${ref.id})` : `[${name}](blob:${ref.id})`
-        } catch (e) {
-          toast.error(tr('note.uploadFailed', { message: String(e) }))
-          return null
-        }
-      },
+      uploadFile,
       linkCandidates: () =>
         [...latest.current.tree.values()]
           .filter((n) => n.kind !== 'folder' && n.title && !isInTrash(latest.current.tree, n.id))
           .map((n) => n.title),
     })
-    return { extension, mountMedia, onOpenLink }
+    // 原始碼、分割模式沒有 livePreview，貼上和拖曳檔案另外掛（混合模式的已經在 livePreview 裡）
+    const files = fileDrop(uploadFile)
+    return { extension, files, mountMedia, onOpenLink }
   }, [host, open])
 }
 

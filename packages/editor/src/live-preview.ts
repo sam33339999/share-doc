@@ -4,6 +4,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
+import { fileDrop } from './file-drop'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { scanLayout } from './layout'
@@ -444,24 +445,9 @@ function blockPreview(renderer: DiagramRenderer, opts: LivePreviewOptions) {
   })
 }
 
-// ── 事件：點連結、貼上和拖曳檔案 ──
+// ── 事件：點連結（貼上和拖曳檔案在 file-drop.ts） ──
 
 function events(opts: LivePreviewOptions) {
-  const insertFiles = (view: EditorView, files: File[], pos: number) => {
-    if (!opts.uploadFile || files.length === 0) return false
-    void (async () => {
-      const parts: string[] = []
-      for (const f of files) {
-        const md = await opts.uploadFile!(f)
-        if (md) parts.push(md)
-      }
-      if (parts.length) {
-        const insert = parts.join('\n')
-        view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } })
-      }
-    })()
-    return true
-  }
   return EditorView.domEventHandlers({
     mousedown(e, view) {
       const el = (e.target as HTMLElement).closest<HTMLElement>('.cm-sd-link, .cm-sd-wikilink')
@@ -473,19 +459,6 @@ function events(opts: LivePreviewOptions) {
       if (el.dataset.wikilink) opts.onOpenLink(el.dataset.wikilink, 'wikilink')
       else if (el.dataset.href) opts.onOpenLink(el.dataset.href, 'url')
       return true
-    },
-    paste(e, view) {
-      const files = [...(e.clipboardData?.files ?? [])]
-      if (!files.length) return false
-      e.preventDefault()
-      return insertFiles(view, files, view.state.selection.main.head)
-    },
-    drop(e, view) {
-      const files = [...(e.dataTransfer?.files ?? [])]
-      if (!files.length) return false
-      e.preventDefault()
-      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head
-      return insertFiles(view, files, pos)
     },
   })
 }
@@ -513,6 +486,7 @@ export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
     inlinePreview(opts),
     blockPreview(opts.diagrams ?? defaultDiagramRenderer, opts),
     events(opts),
+    opts.uploadFile ? fileDrop(opts.uploadFile) : [],
     // 用 language data 掛上去（而不是 override），才能和 slash 選單等其他來源並存。
     autocompletion(),
     EditorState.languageData.of(() => wikilinks),
