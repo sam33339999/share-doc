@@ -1,0 +1,22 @@
+[package]
+name = "sd-relay"
+description = "share-doc Relay：多個客戶端透過 WebSocket 即時同步（最小版本：沒有帳號、權限、E2EE）"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "sd-relay"
+path = "src/main.rs"
+
+[dependencies]
+sd-core = { path = "../core" }
+sd-storage = { path = "../storage" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.28"
+tempfile = "3"
+yrs.workspace = true

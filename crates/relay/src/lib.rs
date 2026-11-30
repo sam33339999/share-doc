@@ -1,0 +1,203 @@
+//! share-doc Relay（最小版本）。
+//!
+//! - 每個 room（= 一個 workspace）在伺服器上有一份 `Workspace`，存在 `<data>/<room>.db`（SQLite，跟桌面版同一種格式）
+//! - 客戶端用 WebSocket 連到 `/sync`，第一則訊息是 Hello（指定 room 和協定版本）
+//! - 收到的 update 先寫進伺服器的正本，再轉播給同一個 room 的其他連線
+//!
+//! **還沒有帳號、權限和 E2EE**：知道 room ID 就能讀寫。預設只聽 127.0.0.1，只適合本機或信任的區網測試。
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::Router;
+use futures_util::{SinkExt, StreamExt};
+use sd_core::sync::{negotiate, Message};
+use sd_core::workspace::is_valid_doc_id;
+use sd_core::Workspace;
+use sd_storage::SqliteStore;
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+
+/// 單則訊息的上限（大張圖片不走這裡，blob 之後另外用 HTTP）。
+const MAX_MESSAGE: usize = 32 * 1024 * 1024;
+/// 每個 room 轉播佇列的長度；跟不上的連線會被斷開，重新連線後用 Manifest 補齊。
+const BROADCAST_CAPACITY: usize = 1024;
+/// 等 Hello 的時間。
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 轉播給同一個 room 的訊息：(來源連線, 編碼後的訊息)。
+type Broadcast = (u64, Arc<Vec<u8>>);
+
+struct Room {
+    ws: Mutex<Workspace>,
+    tx: broadcast::Sender<Broadcast>,
+}
+
+pub struct Relay {
+    data: PathBuf,
+    rooms: Mutex<HashMap<String, Arc<Room>>>,
+    next_conn: AtomicU64,
+}
+
+impl Relay {
+    pub fn new(data: PathBuf) -> Arc<Self> {
+        Arc::new(Self { data, rooms: Mutex::new(HashMap::new()), next_conn: AtomicU64::new(1) })
+    }
+
+    fn room(&self, id: &str) -> Result<Arc<Room>, String> {
+        let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(r) = rooms.get(id) {
+            return Ok(r.clone());
+        }
+        std::fs::create_dir_all(&self.data).map_err(|e| format!("無法建立資料夾：{e}"))?;
+        let store = SqliteStore::open(self.data.join(format!("{id}.db"))).map_err(|e| e.to_string())?;
+        let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let room = Arc::new(Room { ws: Mutex::new(Workspace::open(Box::new(store))), tx });
+        rooms.insert(id.to_owned(), room.clone());
+        Ok(room)
+    }
+
+    /// 最後一條連線離開時，把 room 從記憶體卸下（資料已經在 SQLite 裡）。
+    fn release(&self, id: &str, room: &Arc<Room>) {
+        let mut rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        if room.tx.receiver_count() == 0 && rooms.get(id).is_some_and(|r| Arc::ptr_eq(r, room)) {
+            rooms.remove(id);
+        }
+    }
+
+    /// 目前載入記憶體的 room 數量（測試用）。
+    pub fn loaded_rooms(&self) -> usize {
+        self.rooms.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+}
+
+pub fn router(relay: Arc<Relay>) -> Router {
+    Router::new()
+        .route("/", get(|| async { "share-doc relay\n" }))
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/sync", get(upgrade))
+        .with_state(relay)
+}
+
+/// 在 listener 上提供服務，直到 shutdown 完成。
+pub async fn serve(listener: TcpListener, relay: Arc<Relay>, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> std::io::Result<()> {
+    axum::serve(listener, router(relay).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown).await
+}
+
+async fn upgrade(ws: WebSocketUpgrade, State(relay): State<Arc<Relay>>) -> impl IntoResponse {
+    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| async move {
+        if let Err(e) = connection(socket, relay).await {
+            eprintln!("[relay] 連線結束：{e}");
+        }
+    })
+}
+
+fn error(code: &str, message: impl Into<String>) -> WsMessage {
+    WsMessage::Binary(Message::Error { code: code.into(), message: message.into() }.encode().into())
+}
+
+async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> {
+    let (mut sink, mut stream) = socket.split();
+
+    // ── 第一則訊息必須是 Hello ──
+    let first = match tokio::time::timeout(HELLO_TIMEOUT, stream.next()).await {
+        Ok(Some(Ok(WsMessage::Binary(b)))) => b,
+        Ok(_) => return Err("沒有收到 Hello".into()),
+        Err(_) => return Err("等 Hello 逾時".into()),
+    };
+    let (room_id, version) = match Message::decode(&first) {
+        Ok(Message::Hello { min, max, room, .. }) => {
+            let Some(v) = negotiate(min, max) else {
+                let _ = sink.send(error("version", format!("伺服器支援協定 {}–{}", sd_core::sync::MIN_PROTOCOL_VERSION, sd_core::sync::PROTOCOL_VERSION))).await;
+                return Err("協定版本不相容".into());
+            };
+            if !is_valid_doc_id(&room) {
+                let _ = sink.send(error("room", "room ID 只能有英數字、-、_、:")).await;
+                return Err(format!("不合法的 room：{room}"));
+            }
+            (room, v)
+        }
+        _ => {
+            let _ = sink.send(error("hello", "第一則訊息必須是 Hello")).await;
+            return Err("第一則訊息不是 Hello".into());
+        }
+    };
+    let room = relay.room(&room_id)?;
+    let me = relay.next_conn.fetch_add(1, Ordering::Relaxed);
+    let mut rx = room.tx.subscribe();
+    sink.send(WsMessage::Binary(Message::Welcome { version, room: room_id.clone() }.encode().into())).await.map_err(|e| e.to_string())?;
+
+    let result = loop {
+        tokio::select! {
+            incoming = stream.next() => {
+                let data = match incoming {
+                    Some(Ok(WsMessage::Binary(b))) => b,
+                    Some(Ok(WsMessage::Close(_))) | None => break Ok(()),
+                    Some(Ok(_)) => continue, // ping / pong / text：忽略
+                    Some(Err(e)) => break Err(e.to_string()),
+                };
+                let msg = match Message::decode(&data) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        let _ = sink.send(error("bad-message", e.to_string())).await;
+                        continue;
+                    }
+                };
+                if let Message::Awareness { .. } = msg {
+                    let _ = room.tx.send((me, Arc::new(data.to_vec())));
+                    continue;
+                }
+                // 正本的修改在鎖裡同步完成（SQLite 寫入很短），不跨 await
+                let outcome = {
+                    let mut ws = room.ws.lock().unwrap_or_else(|p| p.into_inner());
+                    ws.sync_handle(msg)
+                };
+                match outcome {
+                    Ok(o) => {
+                        for (doc, update) in o.applied {
+                            let _ = room.tx.send((me, Arc::new(Message::Update { doc, update }.encode())));
+                        }
+                        let mut failed = None;
+                        for r in o.replies {
+                            if let Err(e) = sink.send(WsMessage::Binary(r.encode().into())).await {
+                                failed = Some(e.to_string());
+                                break;
+                            }
+                        }
+                        if let Some(e) = failed {
+                            break Err(e);
+                        }
+                    }
+                    Err(e) => {
+                        let _ = sink.send(error("rejected", e.to_string())).await;
+                    }
+                }
+            }
+            out = rx.recv() => match out {
+                Ok((from, data)) if from != me => {
+                    if let Err(e) = sink.send(WsMessage::Binary(data.to_vec().into())).await {
+                        break Err(e.to_string());
+                    }
+                }
+                Ok(_) => {}
+                // 跟不上：斷線讓客戶端重新連線，用 Manifest 補齊漏掉的
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    let _ = sink.send(error("lagged", format!("漏掉 {n} 則訊息，請重新連線"))).await;
+                    break Err("轉播佇列滿了".into());
+                }
+                Err(broadcast::error::RecvError::Closed) => break Ok(()),
+            }
+        }
+    };
+    drop(rx);
+    relay.release(&room_id, &room);
+    result
+}

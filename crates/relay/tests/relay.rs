@@ -1,0 +1,196 @@
+//! Relay 的整合測試：真的開一個 WebSocket 伺服器，客戶端用 sd-core 的 Workspace（記憶體）模擬。
+
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use sd_core::schema::{new_doc, note_body, NOTE_BODY};
+use sd_core::sync::{hello, Message};
+use sd_core::{MemoryStore, Workspace};
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message as Ws;
+use yrs::updates::decoder::Decode;
+use yrs::{ReadTxn, Text, Transact};
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn start(data: &std::path::Path) -> (String, tokio::sync::oneshot::Sender<()>, std::sync::Arc<sd_relay::Relay>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/sync", listener.local_addr().unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let relay = sd_relay::Relay::new(data.to_path_buf());
+    let r = relay.clone();
+    tokio::spawn(async move {
+        sd_relay::serve(listener, r, async {
+            let _ = stopped.await;
+        })
+        .await
+        .unwrap();
+    });
+    (url, stop, relay)
+}
+
+/// 一個測試用的客戶端：本地 Workspace + WebSocket。
+struct Client {
+    ws: Workspace,
+    socket: Socket,
+}
+
+impl Client {
+    async fn connect(url: &str, room: &str, ws: Workspace) -> Client {
+        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        socket.send(Ws::binary(hello(room, "test").encode())).await.unwrap();
+        let mut c = Client { ws, socket };
+        match c.recv().await {
+            Message::Welcome { version, room: r } => {
+                assert_eq!(version, sd_core::sync::PROTOCOL_VERSION);
+                assert_eq!(r, room);
+            }
+            other => panic!("預期 Welcome，收到 {other:?}"),
+        }
+        let manifest = c.ws.sync_manifest().unwrap();
+        c.send(manifest).await;
+        c
+    }
+
+    async fn send(&mut self, m: Message) {
+        self.socket.send(Ws::binary(m.encode())).await.unwrap();
+    }
+
+    async fn recv(&mut self) -> Message {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), self.socket.next()).await.expect("逾時").unwrap().unwrap() {
+                Ws::Binary(b) => return Message::decode(&b).unwrap(),
+                _ => continue,
+            }
+        }
+    }
+
+    /// 處理收到的訊息（回覆要送的），直到一段時間沒有新訊息。
+    async fn pump(&mut self) {
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout(Duration::from_millis(300), self.socket.next()).await {
+            let Ws::Binary(b) = frame else { continue };
+            let o = self.ws.sync_handle(Message::decode(&b).unwrap()).unwrap();
+            for r in o.replies {
+                self.send(r).await;
+            }
+        }
+    }
+
+    /// 模擬 UI 打字：套用到本地正本，並送出 Update。
+    async fn type_text(&mut self, doc: &str, text: &str) {
+        let d = new_doc();
+        let state = self.ws.load_doc(doc).unwrap();
+        d.transact_mut().apply_update(yrs::Update::decode_v1(&state).unwrap()).unwrap();
+        let sv = d.transact().state_vector();
+        let t = d.get_or_insert_text(NOTE_BODY);
+        {
+            let mut txn = d.transact_mut();
+            let len = t.len(&txn);
+            t.insert(&mut txn, len, text);
+        }
+        let u = d.transact().encode_state_as_update_v1(&sv);
+        self.ws.apply_update(doc, &u).unwrap();
+        self.send(Message::Update { doc: doc.into(), update: u }).await;
+    }
+
+    fn body(&mut self, doc: &str) -> String {
+        note_body(self.ws.doc(doc).unwrap())
+    }
+}
+
+fn mem() -> Workspace {
+    Workspace::open(Box::new(MemoryStore::new()))
+}
+
+#[tokio::test]
+async fn two_clients_sync_live_and_data_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, stop, relay) = start(dir.path()).await;
+
+    // a 先有離線寫好的內容，連上後推給伺服器
+    let mut a_ws = mem();
+    {
+        let d = new_doc();
+        d.get_or_insert_text(NOTE_BODY).insert(&mut d.transact_mut(), 0, "a 離線寫的。");
+        a_ws.apply_update("n1", &d.transact().encode_state_as_update_v1(&Default::default())).unwrap();
+    }
+    let mut a = Client::connect(&url, "ws-1", a_ws).await;
+    a.pump().await;
+
+    // b 連上後拿到 a 的內容
+    let mut b = Client::connect(&url, "ws-1", mem()).await;
+    b.pump().await;
+    assert_eq!(b.body("n1"), "a 離線寫的。");
+
+    // 即時：a 打字 → b 收到
+    a.type_text("n1", "即時修改").await;
+    b.pump().await;
+    assert_eq!(b.body("n1"), "a 離線寫的。即時修改");
+    // b 打字 → a 收到（a 自己送出去的不會被送回來）
+    b.type_text("n2", "b 的新筆記").await;
+    a.pump().await;
+    assert_eq!(a.body("n2"), "b 的新筆記");
+    assert_eq!(a.body("n1"), "a 離線寫的。即時修改");
+
+    // 不同 room 互相隔離
+    let mut other = Client::connect(&url, "ws-2", mem()).await;
+    other.pump().await;
+    assert!(other.ws.list_docs().unwrap().is_empty());
+
+    // 所有人離開後 room 從記憶體卸下；重啟伺服器後資料還在
+    drop(a);
+    drop(b);
+    drop(other);
+    for _ in 0..50 {
+        if relay.loaded_rooms() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(relay.loaded_rooms(), 0);
+    stop.send(()).unwrap();
+
+    let (url, _stop, _relay) = start(dir.path()).await;
+    let mut c = Client::connect(&url, "ws-1", mem()).await;
+    c.pump().await;
+    assert_eq!(c.body("n1"), "a 離線寫的。即時修改");
+    assert_eq!(c.body("n2"), "b 的新筆記");
+}
+
+#[tokio::test]
+async fn rejects_bad_hello_and_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop, _relay) = start(dir.path()).await;
+
+    // 協定版本太新
+    let (mut s, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    s.send(Ws::binary(Message::Hello { min: 99, max: 100, room: "r".into(), client: "x".into() }.encode())).await.unwrap();
+    let Some(Ok(Ws::Binary(b))) = s.next().await else { panic!() };
+    assert!(matches!(Message::decode(&b).unwrap(), Message::Error { code, .. } if code == "version"));
+
+    // 不合法的 room
+    let (mut s, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    s.send(Ws::binary(hello("../../etc", "x").encode())).await.unwrap();
+    let Some(Ok(Ws::Binary(b))) = s.next().await else { panic!() };
+    assert!(matches!(Message::decode(&b).unwrap(), Message::Error { code, .. } if code == "room"));
+
+    // 第一則不是 Hello
+    let (mut s, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    s.send(Ws::binary(Message::Manifest { docs: vec![] }.encode())).await.unwrap();
+    let Some(Ok(Ws::Binary(b))) = s.next().await else { panic!() };
+    assert!(matches!(Message::decode(&b).unwrap(), Message::Error { code, .. } if code == "hello"));
+
+    // 連上之後送壞掉的訊息：回 Error，連線不斷
+    let mut c = Client::connect(&url, "r", mem()).await;
+    c.socket.send(Ws::binary(vec![1, 2, 3])).await.unwrap();
+    assert!(matches!(c.recv().await, Message::Error { code, .. } if code == "bad-message"));
+    c.send(Message::Update { doc: "../x".into(), update: vec![1, 0, 0] }).await;
+    // 先收到 Manifest 的回應以外，應該收到 rejected
+    loop {
+        if let Message::Error { code, .. } = c.recv().await {
+            assert_eq!(code, "rejected");
+            break;
+        }
+    }
+    c.type_text("ok", "連線還活著").await;
+}

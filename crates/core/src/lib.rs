@@ -11,6 +11,7 @@ pub mod schema;
 pub mod search;
 pub mod transfer;
 pub mod store;
+pub mod sync;
 pub mod workspace;
 
 pub use error::{Error, Result};
