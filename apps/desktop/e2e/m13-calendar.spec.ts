@@ -19,6 +19,8 @@ const cell = (page: Page, d: string) => page.locator(`[data-testid="calendar-day
 
 /** dnd-kit 要先移動超過 5px 才會開始拖曳。 */
 async function drag(page: Page, from: Locator, to: Locator) {
+  // Radix 的對話框關閉後，body 的 pointer-events: none 要等動畫結束才拿掉；在那之前按下滑鼠不會開始拖曳
+  await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
   await to.scrollIntoViewIfNeeded()
   await from.scrollIntoViewIfNeeded()
   const a = (await from.boundingBox())!
@@ -80,6 +82,7 @@ test('日曆檢視：依日期欄位排列，點格子新增、拖曳改日期�
   await page.getByTestId('new-row').click()
   await row.getByTestId('row-title').fill('還沒排')
   await page.keyboard.press('Escape')
+  await expect(row).toBeHidden()
   const undated = page.getByTestId('calendar-undated')
   await expect(undated).toContainText('還沒排')
   await drag(page, undated.getByTestId('calendar-event'), cell(page, day(20)))

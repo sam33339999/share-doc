@@ -56,6 +56,8 @@ async function fillCell(page: Page, title: string, colIndex: number, value: stri
  * 所以先把卡片和目標欄捲進畫面再算座標。
  */
 async function dragCard(page: Page, card: Locator, target: Locator) {
+  // Radix 的對話框關閉後，body 的 pointer-events: none 要等動畫結束才拿掉；在那之前按下滑鼠不會開始拖曳
+  await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
   await target.scrollIntoViewIfNeeded()
   await card.scrollIntoViewIfNeeded()
   const from = (await card.boundingBox())!
