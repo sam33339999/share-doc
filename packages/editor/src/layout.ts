@@ -12,11 +12,12 @@ export type Align = 'left' | 'center' | 'right'
 
 export type ContainerKind = Align | 'row' | 'block'
 
+/** `line`：這個節點在原文的起始行（從 0 開始），給分割模式的捲動同步用。 */
 export type LayoutNode =
-  | { type: 'md'; text: string }
-  | { type: 'align'; align: Align; children: LayoutNode[] }
-  | { type: 'block'; children: LayoutNode[] }
-  | { type: 'row'; ratios: number[]; columns: LayoutNode[][] }
+  | { type: 'md'; text: string; line?: number }
+  | { type: 'align'; align: Align; children: LayoutNode[]; line?: number }
+  | { type: 'block'; children: LayoutNode[]; line?: number }
+  | { type: 'row'; ratios: number[]; columns: LayoutNode[][]; line?: number }
 
 const OPEN = /^:::[ \t]*(center|left|right|row|block)((?:[ \t]+\d+(?:\.\d+)?)*)[ \t]*$/
 const CLOSE = /^:::[ \t]*$/
@@ -84,43 +85,51 @@ export function scanLayout(text: string): LayoutRange[] {
 
 /** 把文字解析成版面樹（給預覽模式和混合模式的容器 widget 用）。 */
 export function parseLayoutTree(text: string): LayoutNode[] {
+  type Base = { nodes: LayoutNode[]; buf: string[]; bufLine: number; line: number }
   type Frame =
-    | { type: 'root'; nodes: LayoutNode[]; buf: string[] }
-    | { type: 'align'; align: Align; nodes: LayoutNode[]; buf: string[]; opener: string }
-    | { type: 'block'; nodes: LayoutNode[]; buf: string[]; opener: string }
-    | { type: 'row'; ratios: number[]; columns: LayoutNode[][]; nodes: LayoutNode[]; buf: string[]; opener: string }
+    | ({ type: 'root' } & Base)
+    | ({ type: 'align'; align: Align; opener: string } & Base)
+    | ({ type: 'block'; opener: string } & Base)
+    | ({ type: 'row'; ratios: number[]; columns: LayoutNode[][]; opener: string } & Base)
+  let lineNo = -1
+  const push = (f: Frame, l: string) => {
+    if (!f.buf.length) f.bufLine = lineNo
+    f.buf.push(l)
+  }
   const flush = (f: Frame) => {
     if (f.buf.length) {
-      f.nodes.push({ type: 'md', text: f.buf.join('\n') })
+      f.nodes.push({ type: 'md', text: f.buf.join('\n'), line: f.bufLine })
       f.buf = []
     }
   }
-  const root: Frame = { type: 'root', nodes: [], buf: [] }
+  const root: Frame = { type: 'root', nodes: [], buf: [], bufLine: 0, line: 0 }
   const stack: Frame[] = [root]
   let fence: string | null = null
   const top = () => stack[stack.length - 1]!
 
   for (const line of text.split('\n')) {
+    lineNo++
     const f = FENCE.exec(line)
     if (fence) {
-      top().buf.push(line)
+      push(top(), line)
       if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length && line.trim() === f[1]) fence = null
       continue
     }
     if (f) {
       fence = f[1]!
-      top().buf.push(line)
+      push(top(), line)
       continue
     }
     const open = parseOpener(line)
     if (open) {
       flush(top())
+      const base = { nodes: [], buf: [], bufLine: lineNo, line: lineNo, opener: line }
       stack.push(
         open.kind === 'row'
-          ? { type: 'row', ratios: open.ratios, columns: [], nodes: [], buf: [], opener: line }
+          ? { type: 'row', ratios: open.ratios, columns: [], ...base }
           : open.kind === 'block'
-            ? { type: 'block', nodes: [], buf: [], opener: line }
-            : { type: 'align', align: open.kind, nodes: [], buf: [], opener: line },
+            ? { type: 'block', ...base }
+            : { type: 'align', align: open.kind, ...base },
       )
       continue
     }
@@ -136,15 +145,15 @@ export function parseLayoutTree(text: string): LayoutNode[] {
       stack.pop()
       const node: LayoutNode =
         cur.type === 'align'
-          ? { type: 'align', align: cur.align, children: cur.nodes }
+          ? { type: 'align', align: cur.align, children: cur.nodes, line: cur.line }
           : cur.type === 'block'
-            ? { type: 'block', children: cur.nodes }
-            : { type: 'row', ratios: cur.ratios, columns: [...cur.columns, cur.nodes] }
+            ? { type: 'block', children: cur.nodes, line: cur.line }
+            : { type: 'row', ratios: cur.ratios, columns: [...cur.columns, cur.nodes], line: cur.line }
       flush(top())
       top().nodes.push(node)
       continue
     }
-    cur.buf.push(line)
+    push(cur, line)
   }
   // 沒有結尾的容器：退回成一般文字
   while (stack.length > 1) {
@@ -154,6 +163,7 @@ export function parseLayoutTree(text: string): LayoutNode[] {
     flush(parent)
     const raw = (f.type === 'row' ? [...f.columns.map((c) => serialize(c)), serialize(f.nodes)].join('\n|||\n') : serialize(f.nodes))
     const opener = f.type === 'root' ? '' : f.opener
+    if (!parent.buf.length) parent.bufLine = f.line
     parent.buf.push(raw ? `${opener}\n${raw}` : opener)
   }
   flush(root)

@@ -16,9 +16,11 @@ function createMd(diagrams: DiagramRenderer) {
     const t = tokens[idx]!
     if (t.info.trim().toLowerCase() === 'mermaid') {
       const r = diagrams.render(t.content.replace(/\n$/, ''))
+      const line = t.attrGet('data-line')
+      const attr = line !== null ? ` data-line="${line}"` : ''
       return r.ok
-        ? `<div class="sd-mermaid" data-testid="preview-mermaid">${r.svg}</div>\n`
-        : `<div class="sd-mermaid sd-mermaid-error"><pre>${escapeHtml(r.message)}</pre></div>\n`
+        ? `<div class="sd-mermaid" data-testid="preview-mermaid"${attr}>${r.svg}</div>\n`
+        : `<div class="sd-mermaid sd-mermaid-error"${attr}><pre>${escapeHtml(r.message)}</pre></div>\n`
     }
     return fence(tokens, idx, opts, env, self)
   }
@@ -53,6 +55,14 @@ function createMd(diagrams: DiagramRenderer) {
     return true
   })
 
+  // 每個區塊標上它在原文的行號（data-line），給分割模式的捲動同步用
+  md.core.ruler.push('source_lines', (state) => {
+    const offset = (state.env as { lineOffset?: number }).lineOffset ?? 0
+    for (const t of state.tokens) {
+      if (t.map && t.level === 0 && (t.nesting === 1 || (t.nesting === 0 && t.block))) t.attrSet('data-line', String(t.map[0] + offset))
+    }
+  })
+
   // 待辦清單：「- [ ] 文字」「- [x] 文字」
   md.core.ruler.after('inline', 'tasks', (state) => {
     const tokens = state.tokens
@@ -79,13 +89,14 @@ const cache = new WeakMap<DiagramRenderer, Md>()
 function renderNodes(nodes: LayoutNode[], md: Md): string {
   return nodes
     .map((n) => {
-      if (n.type === 'md') return md.render(n.text)
-      if (n.type === 'align') return `<div class="sd-align sd-align-${n.align}" data-align="${n.align}">${renderNodes(n.children, md)}</div>`
-      if (n.type === 'block') return `<div class="sd-block">${renderNodes(n.children, md)}</div>`
+      const line = n.line !== undefined ? ` data-line="${n.line}"` : ''
+      if (n.type === 'md') return md.render(n.text, { lineOffset: n.line ?? 0 })
+      if (n.type === 'align') return `<div class="sd-align sd-align-${n.align}" data-align="${n.align}"${line}>${renderNodes(n.children, md)}</div>`
+      if (n.type === 'block') return `<div class="sd-block"${line}>${renderNodes(n.children, md)}</div>`
       const cols = n.columns
         .map((c, i) => `<div class="sd-col" style="flex: ${n.ratios[i] ?? 1} 1 0">${renderNodes(c, md)}</div>`)
         .join('')
-      return `<div class="sd-row" data-columns="${n.columns.length}">${cols}</div>`
+      return `<div class="sd-row" data-columns="${n.columns.length}"${line}>${cols}</div>`
     })
     .join('')
 }

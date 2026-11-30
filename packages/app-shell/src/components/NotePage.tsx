@@ -3,7 +3,7 @@ import { t as tr, useT } from '@share-doc/i18n'
 import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useMemo, useRef } from 'react'
-import { ModalEditor, ModeSwitch, useEditorMode } from './EditorModes'
+import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
 import { toast } from 'sonner'
 import { createBlobResolver } from '../blob-urls'
 import { createMediaMounter } from './MediaEmbed'
@@ -109,6 +109,25 @@ export function NotePage({ node }: { node: TreeNode }) {
   const doc = useYDoc(node.id)
   const editorRef = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useEditorMode(node.id)
+  if (mode === 'split') {
+    // 分割模式：標題列固定，下面左右兩欄各自捲動
+    return (
+      <div className="flex h-full flex-col" data-region="note" data-testid="note-page">
+        <TrashBanner node={node} />
+        <div className="flex items-center gap-4 px-6 pt-3 pb-2">
+          <div className="min-w-0 flex-1">
+            <TitleInput node={node} onEnter={() => document.querySelector<HTMLElement>('[data-testid="split-editor"] .cm-content')?.focus()} />
+          </div>
+          <ModeSwitch mode={mode} onChange={setMode} />
+        </div>
+        {doc ? (
+          <SplitEditor docId={node.id} text={doc.getText('body')} placeholder={t('note.bodyPlaceholder')} />
+        ) : (
+          <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="flex h-full flex-col" data-region="note" data-testid="note-page">
       <TrashBanner node={node} />

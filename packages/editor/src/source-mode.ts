@@ -16,6 +16,7 @@ const style = HighlightStyle.define([
 
 export const sourceMode = [
   syntaxHighlighting(style),
-  EditorView.theme({ '.cm-scroller': { fontFamily: 'var(--font-mono)', fontSize: '14px' } }),
+  // 關閉連字：避免 --> 被顯示成箭頭符號，看起來像打錯
+  EditorView.theme({ '.cm-scroller': { fontFamily: 'var(--font-mono)', fontSize: '14px', fontVariantLigatures: 'none' } }),
   EditorView.editorAttributes.of({ class: 'cm-sd-source' }),
 ]

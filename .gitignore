@@ -14,3 +14,4 @@ crates/bindings-napi/index.js
 crates/bindings-napi/index.d.ts
 packages/host-wasm/pkg/
 apps/*/test-results/
+.vitest/

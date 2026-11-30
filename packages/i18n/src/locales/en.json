@@ -215,7 +215,9 @@
     "source": "Source",
     "hybrid": "Live preview",
     "preview": "Reading",
-    "toggleHint": "Ctrl+E toggles editing / reading"
+    "toggleHint": "Ctrl+E toggles editing / reading",
+    "split": "Split",
+    "splitHint": "Edit on the left, preview on the right with synced scrolling"
   },
   "layout": {
     "title": "Layout",

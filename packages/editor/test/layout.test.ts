@@ -29,9 +29,10 @@ describe('版面容器解析', () => {
 
   it('程式碼區塊裡的標記不算；沒有結尾的容器當成一般文字', () => {
     expect(scanLayout('```\n:::center\n:::\n```')).toEqual([])
-    expect(parseLayoutTree('```md\n:::row\n|||\n:::\n```')).toEqual([{ type: 'md', text: '```md\n:::row\n|||\n:::\n```' }])
+    expect(parseLayoutTree('```md\n:::row\n|||\n:::\n```')).toMatchObject([{ type: 'md', text: '```md\n:::row\n|||\n:::\n```' }])
     const t = parseLayoutTree(':::center\n還沒打完')
-    expect(t).toEqual([{ type: 'md', text: ':::center\n還沒打完' }])
+    expect(t).toMatchObject([{ type: 'md', text: ':::center\n還沒打完' }])
+    expect(t).toHaveLength(1)
   })
 
   it('scanLayout 回傳最上層容器的位置', () => {

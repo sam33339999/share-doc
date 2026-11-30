@@ -9,12 +9,13 @@ import {
 } from '@share-doc/ui-kit/components/context-menu'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import type { EditorView } from '@codemirror/view'
-import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PenLine, Rows2, SquareDashed, X } from 'lucide-react'
+import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PanelsLeftRight, PenLine, Rows2, SquareDashed, X } from 'lucide-react'
+import { lineToOffset, offsetToLine, previewAnchors } from '../scroll-sync'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as Y from 'yjs'
 import { useEditorOptions } from './NotePage'
 
-export type EditorMode = 'source' | 'hybrid' | 'preview'
+export type EditorMode = 'source' | 'hybrid' | 'split' | 'preview'
 const modeKey = (id: string) => `sd:mode:${id}`
 
 /** 每篇筆記記住自己的顯示模式，預設是混合模式。 */
@@ -45,6 +46,7 @@ export function ModeSwitch({ mode, onChange }: { mode: EditorMode; onChange: (m:
   const items: { m: EditorMode; icon: typeof Code }[] = [
     { m: 'source', icon: Code },
     { m: 'hybrid', icon: PenLine },
+    { m: 'split', icon: PanelsLeftRight },
     { m: 'preview', icon: Eye },
   ]
   return (
@@ -162,17 +164,9 @@ function LayoutMenu({ view, pos, children }: { view: EditorView | null; pos: num
   )
 }
 
-/** 依模式顯示原始碼編輯器、混合模式編輯器或預覽。 */
-export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
-  docId: string
-  text: Y.Text
-  mode: EditorMode
-  placeholder: string
-  editorRef?: React.Ref<HTMLDivElement>
-}) {
-  const live = useEditorOptions()
+function useToolbar() {
   const t = useT()
-  const toolbar = useMemo(
+  return useMemo(
     () =>
       layoutToolbar({
         selected: (count) => t('layout.selected', { count }),
@@ -185,6 +179,118 @@ export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
       }),
     [t],
   )
+}
+
+const SPLIT_KEY = 'sd:split-ratio'
+
+/** 分割模式（像 HackMD）：左邊原始碼、右邊即時預覽，捲動同步，中間可以拖曳調整寬度。 */
+export function SplitEditor({ docId, text, placeholder }: { docId: string; text: Y.Text; placeholder: string }) {
+  const live = useEditorOptions()
+  const toolbar = useToolbar()
+  const value = useText(text)
+  const [view, setView] = useState<EditorView | null>(null)
+  const [menuPos, setMenuPos] = useState<number | null>(null)
+  const preview = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [ratio, setRatio] = useState(() => Number(localStorage.getItem(SPLIT_KEY)) || 0.5)
+
+  // 捲動同步（雙向；正在被另一邊帶著捲動時不回推，避免互相拉扯）
+  useEffect(() => {
+    const pv = preview.current
+    if (!view || !pv) return
+    const sc = view.scrollDOM
+    let driver: 'editor' | 'preview' | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const hold = (who: 'editor' | 'preview') => {
+      driver = who
+      clearTimeout(timer)
+      timer = setTimeout(() => (driver = null), 120)
+    }
+    const atBottom = (el: HTMLElement) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+    const onEditor = () => {
+      if (driver === 'preview') return
+      hold('editor')
+      const max = pv.scrollHeight - pv.clientHeight
+      if (atBottom(sc)) return void (pv.scrollTop = max)
+      const top = Math.max(0, sc.scrollTop - view.documentPadding.top)
+      const block = view.lineBlockAtHeight(top)
+      const line = view.state.doc.lineAt(block.from).number - 1 + (block.height ? (top - block.top) / block.height : 0)
+      pv.scrollTop = lineToOffset(previewAnchors(pv), line, max)
+    }
+    const onPreview = () => {
+      if (driver === 'editor') return
+      hold('preview')
+      if (atBottom(pv)) return void (sc.scrollTop = sc.scrollHeight)
+      const line = offsetToLine(previewAnchors(pv), pv.scrollTop)
+      const n = Math.min(Math.floor(line) + 1, view.state.doc.lines)
+      const block = view.lineBlockAt(view.state.doc.line(n).from)
+      sc.scrollTop = block.top + (line - Math.floor(line)) * block.height + view.documentPadding.top
+    }
+    sc.addEventListener('scroll', onEditor, { passive: true })
+    pv.addEventListener('scroll', onPreview, { passive: true })
+    return () => {
+      clearTimeout(timer)
+      sc.removeEventListener('scroll', onEditor)
+      pv.removeEventListener('scroll', onPreview)
+    }
+  }, [view])
+
+  const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    const move = (ev: PointerEvent) => {
+      const r = box.current!.getBoundingClientRect()
+      setRatio(Math.min(0.8, Math.max(0.2, (ev.clientX - r.left) / r.width)))
+    }
+    const up = () => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      setRatio((r) => {
+        localStorage.setItem(SPLIT_KEY, String(r))
+        return r
+      })
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+  }
+
+  return (
+    <div ref={box} className="flex min-h-0 flex-1 border-t" data-region="split" data-testid="split-view">
+      <LayoutMenu view={view} pos={menuPos}>
+        <div
+          className="min-w-0 overflow-hidden"
+          style={{ width: `${ratio * 100}%` }}
+          data-testid="split-editor"
+          onContextMenu={(e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
+        >
+          <MarkdownEditor key={`${docId}:split`} text={text} extensions={[sourceMode, toolbar]} placeholder={placeholder} onView={setView} className="h-full" />
+        </div>
+      </LayoutMenu>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        className="w-1.5 shrink-0 cursor-col-resize bg-border/60 hover:bg-primary/40"
+        onPointerDown={startDrag}
+        data-testid="split-divider"
+      />
+      <div ref={preview} className="min-w-0 flex-1 overflow-auto" data-testid="split-preview">
+        <MarkdownPreview text={value} mountMedia={live.mountMedia} onOpenLink={live.onOpenLink} />
+      </div>
+    </div>
+  )
+}
+
+/** 依模式顯示原始碼編輯器、混合模式編輯器或預覽（分割模式見 SplitEditor）。 */
+export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
+  docId: string
+  text: Y.Text
+  mode: EditorMode
+  placeholder: string
+  editorRef?: React.Ref<HTMLDivElement>
+}) {
+  const live = useEditorOptions()
+  const toolbar = useToolbar()
   const value = useText(text)
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)

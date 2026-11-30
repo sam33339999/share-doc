@@ -215,7 +215,9 @@
     "source": "原始碼",
     "hybrid": "混合",
     "preview": "預覽",
-    "toggleHint": "Ctrl+E 切換編輯／預覽"
+    "toggleHint": "Ctrl+E 切換編輯／預覽",
+    "split": "分割",
+    "splitHint": "左邊編輯、右邊預覽，捲動會同步"
   },
   "layout": {
     "title": "版面",
