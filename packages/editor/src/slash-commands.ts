@@ -64,6 +64,31 @@ export const SLASH_COMMANDS = [
 
 export type SlashCommandId = (typeof SLASH_COMMANDS)[number]['id']
 
+/** 每個指令的圖示（lucide 的 SVG 路徑；editor 套件不依賴 React，所以直接放路徑）。 */
+const ICONS: Record<SlashCommandId, string> = {
+  h1: '<path d="M4 12h8"/><path d="M4 18V6"/><path d="M12 18V6"/><path d="m17 12 3-2v8"/>',
+  h2: '<path d="M4 12h8"/><path d="M4 18V6"/><path d="M12 18V6"/><path d="M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1"/>',
+  h3: '<path d="M4 12h8"/><path d="M4 18V6"/><path d="M12 18V6"/><path d="M17.5 10.5c1.7-1 3.5 0 3.5 1.5a2 2 0 0 1-2 2"/><path d="M17 17.5c2 1.5 4 .3 4-1.5a2 2 0 0 0-2-2"/>',
+  bullet: '<path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/>',
+  numbered: '<path d="M11 5h10"/><path d="M11 12h10"/><path d="M11 19h10"/><path d="M4 4h1v5"/><path d="M4 9h2"/><path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"/>',
+  todo: '<path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344"/><path d="m9 11 3 3L22 4"/>',
+  quote: '<path d="M17 5H3"/><path d="M21 12H8"/><path d="M21 19H8"/><path d="M3 12v7"/>',
+  code: '<path d="m10 9-3 3 3 3"/><path d="m14 15 3-3-3-3"/><rect x="3" y="3" width="18" height="18" rx="2"/>',
+  mermaid: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
+  table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+  divider: '<path d="M5 12h14"/>',
+  center: '<path d="M21 5H3"/><path d="M17 12H7"/><path d="M19 19H5"/>',
+  right: '<path d="M21 5H3"/><path d="M21 12H9"/><path d="M21 19H7"/>',
+  row: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>',
+  group: '<path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/><path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/>',
+  wikilink: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  bold: '<path d="M6 12h9a4 4 0 010 8H7a1 1 0 01-1-1V5a1 1 0 011-1h7a4 4 0 010 8"/>',
+  italic: '<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>',
+  strike: '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/>',
+  inlineCode: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+}
+
 export interface SlashCommandLabels {
   commands: Record<SlashCommandId, string>
   sections: Record<SlashSection, string>
@@ -100,6 +125,18 @@ function apply(cmd: SlashCommand) {
   }
 }
 
+/** 選單項目 → 指令 id（畫圖示用）。 */
+const commandOf = new WeakMap<Completion, SlashCommandId>()
+
+function renderIcon(completion: Completion): Node | null {
+  const id = commandOf.get(completion)
+  if (!id) return null
+  const box = document.createElement('div')
+  box.className = 'cm-sd-slash-icon'
+  box.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[id]}</svg>`
+  return box
+}
+
 export function slashCompletion(labels: SlashCommandLabels) {
   const sections: Record<SlashSection, CompletionSection> = {
     basic: { name: labels.sections.basic, rank: 0 },
@@ -108,7 +145,7 @@ export function slashCompletion(labels: SlashCommandLabels) {
   }
   const options: Completion[] = SLASH_COMMANDS.map((cmd, i) => {
     const title = labels.commands[cmd.id]
-    return {
+    const option: Completion = {
       // 比對用：中文名稱和英文關鍵字都能找到；畫面上只顯示 displayLabel。
       label: `${title} ${cmd.keywords}`,
       displayLabel: title,
@@ -118,6 +155,8 @@ export function slashCompletion(labels: SlashCommandLabels) {
       sortText: String(i).padStart(2, '0'),
       apply: apply(cmd),
     }
+    commandOf.set(option, cmd.id)
+    return option
   })
   return (ctx: CompletionContext): CompletionResult | null => {
     const m = ctx.matchBefore(/(?:^|\s)\/[\p{L}\p{N}_-]*$/u)
@@ -132,5 +171,9 @@ export function slashCompletion(labels: SlashCommandLabels) {
 export function slashCommands(labels: SlashCommandLabels): Extension {
   // 只建一次：autocomplete 用函式的 identity 辨認來源
   const data = [{ autocomplete: slashCompletion(labels) }]
-  return [autocompletion(), EditorState.languageData.of(() => data)]
+  return [
+    // 不用 CodeMirror 預設的小圖示，改成每個指令自己的圖示（樣式在 theme.ts）
+    autocompletion({ icons: false, addToOptions: [{ render: renderIcon, position: 20 }] }),
+    EditorState.languageData.of(() => data),
+  ]
 }
