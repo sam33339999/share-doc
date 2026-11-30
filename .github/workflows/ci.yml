@@ -22,7 +22,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest,wasm-bindgen@0.2.130
 
       - uses: pnpm/action-setup@v4
 
@@ -36,17 +36,20 @@ jobs:
       - name: Rust 測試
         run: cargo nextest run --workspace
 
-      - name: 建置（napi、wasm、Electron）
+      - name: 建置（napi、wasm、Electron、Web）
         run: pnpm build
 
       - name: 型別檢查
         run: pnpm typecheck
 
       - name: 安裝 Playwright 瀏覽器
-        run: pnpm --filter @share-doc/desktop exec playwright install --with-deps chromium
+        run: pnpm --filter @share-doc/web exec playwright install --with-deps chromium firefox webkit
 
       - name: 單元、元件與契約測試（元件測試在 Chromium 裡跑）
         run: pnpm test
 
       - name: Electron E2E
         run: pnpm --filter @share-doc/desktop test:e2e
+
+      - name: Web E2E（Chromium、Firefox、WebKit）
+        run: pnpm --filter @share-doc/web test:e2e

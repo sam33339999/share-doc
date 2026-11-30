@@ -1,5 +1,8 @@
 {
-  "app": { "name": "share-doc", "loading": "載入中…" },
+  "app": {
+    "name": "share-doc",
+    "loading": "載入中…"
+  },
   "workspace": {
     "default": "我的工作區",
     "switch": "切換工作區",
@@ -39,14 +42,35 @@
     "nothingOpen": "從左邊選一篇筆記，或按 Ctrl+P 快速切換。",
     "uploadFailed": "上傳檔案失敗：{{message}}"
   },
-  "database": { "comingSoon": "資料庫檢視" },
+  "database": {
+    "comingSoon": "資料庫檢視"
+  },
   "switcher": {
     "title": "快速切換",
     "placeholder": "輸入標題…",
     "empty": "找不到符合的項目",
     "create": "建立筆記「{{title}}」"
   },
-  "theme": { "label": "主題", "light": "淺色", "dark": "深色", "system": "跟隨系統" },
-  "common": { "ok": "確定", "cancel": "取消", "save": "儲存", "delete": "刪除", "rename": "重新命名", "close": "關閉", "create": "建立" },
-  "error": { "generic": "發生錯誤：{{message}}" }
+  "theme": {
+    "label": "主題",
+    "light": "淺色",
+    "dark": "深色",
+    "system": "跟隨系統"
+  },
+  "common": {
+    "ok": "確定",
+    "cancel": "取消",
+    "save": "儲存",
+    "delete": "刪除",
+    "rename": "重新命名",
+    "close": "關閉",
+    "create": "建立"
+  },
+  "error": {
+    "generic": "發生錯誤：{{message}}"
+  },
+  "web": {
+    "notPersisted": "資料可能被瀏覽器清除",
+    "notPersistedHint": "瀏覽器沒有答應永久保存這個網站的資料。空間不足時資料可能被清除，請定期匯出備份。"
+  }
 }

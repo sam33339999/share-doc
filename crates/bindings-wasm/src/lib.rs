@@ -1,0 +1,56 @@
+//! Web 版用的 wasm 綁定。持久化由 JS（IndexedDB）負責：
+//! JS 開啟 workspace 時用 `hydrate` 載入資料；`applyUpdate` 成功後，JS 再把 update 寫進 IndexedDB。
+
+use js_sys::{Array, Uint8Array};
+use sd_core::{NullStore, Workspace};
+use wasm_bindgen::prelude::*;
+
+fn js_err(e: sd_core::Error) -> JsError {
+    JsError::new(&e.to_string())
+}
+
+#[wasm_bindgen]
+pub struct WasmWorkspace {
+    inner: Workspace,
+}
+
+#[wasm_bindgen]
+impl WasmWorkspace {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> WasmWorkspace {
+        WasmWorkspace { inner: Workspace::open(Box::new(NullStore)) }
+    }
+
+    /// 載入 IndexedDB 裡的快照和 update（Uint8Array 陣列），不會觸發持久化。
+    pub fn hydrate(&mut self, id: &str, chunks: Array) -> Result<(), JsError> {
+        let chunks: Vec<Vec<u8>> = chunks.iter().map(|c| Uint8Array::new(&c).to_vec()).collect();
+        self.inner.hydrate(id, &chunks).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = loadDoc)]
+    pub fn load_doc(&mut self, id: &str) -> Result<Vec<u8>, JsError> {
+        self.inner.load_doc(id).map_err(js_err)
+    }
+
+    /// 驗證並套用 update；失敗時丟出錯誤，JS 端就不要寫進 IndexedDB。
+    #[wasm_bindgen(js_name = applyUpdate)]
+    pub fn apply_update(&mut self, id: &str, update: &[u8]) -> Result<(), JsError> {
+        self.inner.apply_update(id, update).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = listDocs)]
+    pub fn list_docs(&self) -> Result<Vec<String>, JsError> {
+        self.inner.list_docs().map_err(js_err)
+    }
+}
+
+impl Default for WasmWorkspace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[wasm_bindgen(js_name = isValidDocId)]
+pub fn is_valid_doc_id(id: &str) -> bool {
+    sd_core::workspace::is_valid_doc_id(id)
+}

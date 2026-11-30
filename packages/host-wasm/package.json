@@ -1,0 +1,23 @@
+{
+  "name": "@share-doc/host-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "build": "cargo build -p sd-bindings-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir pkg ../../target/wasm32-unknown-unknown/release/sd_bindings_wasm.wasm",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@share-doc/host-api": "workspace:*"
+  },
+  "devDependencies": {
+    "@vitest/browser-playwright": "5.1.2",
+    "playwright": "1.65.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "yjs": "13.6.33"
+  }
+}

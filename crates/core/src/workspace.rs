@@ -77,8 +77,25 @@ impl Workspace {
         self.store.write_snapshot(id, &state)
     }
 
+    /// 所有文件 ID：儲存層裡的，加上已經載入記憶體的（排序、去重）。
     pub fn list_docs(&self) -> Result<Vec<String>> {
-        self.store.list_docs()
+        let mut ids = self.store.list_docs()?;
+        ids.extend(self.docs.keys().cloned());
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    /// 把外部保存的資料（快照 + update）載入記憶體，**不寫回儲存層**。
+    /// Web 版開啟 workspace 時，用 IndexedDB 裡的資料呼叫這個函式。CRDT 是冪等的，重複載入沒有副作用。
+    pub fn hydrate(&mut self, id: &str, chunks: &[Vec<u8>]) -> Result<()> {
+        let parsed = chunks.iter().map(|c| decode(c)).collect::<Result<Vec<_>>>()?;
+        let doc = self.doc(id)?;
+        let mut txn = doc.transact_mut();
+        for u in parsed {
+            txn.apply_update(u).map_err(|e| Error::InvalidUpdate(e.to_string()))?;
+        }
+        Ok(())
     }
 
     pub fn put_blob(&mut self, data: &[u8], mime: &str) -> Result<BlobRef> {
@@ -167,6 +184,16 @@ mod tests {
             fresh.apply_update("n1", c).unwrap();
         }
         assert_eq!(note_body(fresh.doc("n1").unwrap()).len(), (COMPACT_THRESHOLD + 5) as usize);
+    }
+
+    #[test]
+    fn hydrate_does_not_persist() {
+        let mut ws = Workspace::open(Box::new(MemoryStore::new()));
+        ws.hydrate("n1", &[edit("外部資料")]).unwrap();
+        assert_eq!(note_body(ws.doc("n1").unwrap()), "外部資料");
+        assert!(ws.store().load_doc("n1").unwrap().is_empty());
+        assert_eq!(ws.list_docs().unwrap(), vec!["n1".to_string()]);
+        assert!(ws.hydrate("n2", &[vec![0xff]]).is_err());
     }
 
     #[test]

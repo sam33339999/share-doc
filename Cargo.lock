@@ -460,6 +460,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
+ "futures-util",
  "wasm-bindgen",
 ]
 
@@ -802,6 +803,16 @@ dependencies = [
  "napi-derive",
  "sd-core",
  "sd-storage",
+]
+
+[[package]]
+name = "sd-bindings-wasm"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "js-sys",
+ "sd-core",
+ "wasm-bindgen",
 ]
 
 [[package]]

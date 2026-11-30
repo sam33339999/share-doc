@@ -9,5 +9,5 @@ pub mod store;
 pub mod workspace;
 
 pub use error::{Error, Result};
-pub use store::{MemoryStore, Store};
+pub use store::{MemoryStore, NullStore, Store};
 pub use workspace::Workspace;

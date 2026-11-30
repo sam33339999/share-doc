@@ -74,3 +74,32 @@ impl Store for MemoryStore {
         Ok(self.blobs.contains_key(id))
     }
 }
+
+/// 不保存任何東西的 Store：給 wasm 使用。
+/// Web 版的持久化由 JS 端（IndexedDB）負責，Rust 端只保留記憶體裡的文件正本（透過 [`crate::Workspace::hydrate`] 載入）。
+#[derive(Default)]
+pub struct NullStore;
+
+impl Store for NullStore {
+    fn load_doc(&self, _doc_id: &str) -> Result<Vec<Vec<u8>>> {
+        Ok(vec![])
+    }
+    fn append_update(&mut self, _doc_id: &str, _update: &[u8]) -> Result<u64> {
+        Ok(0)
+    }
+    fn write_snapshot(&mut self, _doc_id: &str, _state: &[u8]) -> Result<()> {
+        Ok(())
+    }
+    fn list_docs(&self) -> Result<Vec<String>> {
+        Ok(vec![])
+    }
+    fn put_blob(&mut self, _id: &str, _mime: &str, _data: &[u8]) -> Result<()> {
+        Err(crate::Error::Store("NullStore 不保存 blob".into()))
+    }
+    fn get_blob(&self, _id: &str) -> Result<Option<(String, Vec<u8>)>> {
+        Ok(None)
+    }
+    fn has_blob(&self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
+}

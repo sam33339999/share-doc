@@ -1,0 +1,14 @@
+[package]
+name = "sd-bindings-wasm"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sd-core = { path = "../core" }
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"
+fastrand = { version = "2", features = ["js"] }

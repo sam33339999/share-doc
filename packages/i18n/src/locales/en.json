@@ -1,5 +1,8 @@
 {
-  "app": { "name": "share-doc", "loading": "Loading…" },
+  "app": {
+    "name": "share-doc",
+    "loading": "Loading…"
+  },
   "workspace": {
     "default": "My workspace",
     "switch": "Switch workspace",
@@ -39,14 +42,35 @@
     "nothingOpen": "Pick a note on the left, or press Ctrl+P to switch quickly.",
     "uploadFailed": "Upload failed: {{message}}"
   },
-  "database": { "comingSoon": "Database view" },
+  "database": {
+    "comingSoon": "Database view"
+  },
   "switcher": {
     "title": "Quick switcher",
     "placeholder": "Type a title…",
     "empty": "No matches",
     "create": "Create note “{{title}}”"
   },
-  "theme": { "label": "Theme", "light": "Light", "dark": "Dark", "system": "System" },
-  "common": { "ok": "OK", "cancel": "Cancel", "save": "Save", "delete": "Delete", "rename": "Rename", "close": "Close", "create": "Create" },
-  "error": { "generic": "Something went wrong: {{message}}" }
+  "theme": {
+    "label": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
+  },
+  "common": {
+    "ok": "OK",
+    "cancel": "Cancel",
+    "save": "Save",
+    "delete": "Delete",
+    "rename": "Rename",
+    "close": "Close",
+    "create": "Create"
+  },
+  "error": {
+    "generic": "Something went wrong: {{message}}"
+  },
+  "web": {
+    "notPersisted": "Browser may clear data",
+    "notPersistedHint": "The browser did not grant persistent storage. Data may be cleared when space runs low; export backups regularly."
+  }
 }
