@@ -171,6 +171,28 @@ fn roundtrip_is_lossless() {
 }
 
 #[test]
+fn import_dedupes_multi_select() {
+    // 手改的檔案把同一個選項寫了兩次：匯入後只留一個
+    let mut ws = build();
+    let mut files = export(&mut ws);
+    let path = "專案/任務/設計.md".to_string();
+    let row = s(&files, &path);
+    let (fm, _) = parse_frontmatter(&row);
+    let tags = fm.iter().find(|(k, _)| k == "標籤").map(|(_, v)| v.to_string()).unwrap();
+    let edited = row.replacen(&tags, r#"["前端", "後端", "前端"]"#, 1);
+    assert_ne!(edited, row, "測試前提：frontmatter 裡要找得到標籤欄位");
+    files.insert(path.clone(), edited.into_bytes());
+
+    let input: Vec<(String, Vec<u8>)> = files.into_iter().collect();
+    let mut fresh = Workspace::open(Box::new(MemoryStore::new()));
+    apply_import(&mut fresh, &plan_import(&input).unwrap()).unwrap();
+    let again = export(&mut fresh);
+    let (fm, _) = parse_frontmatter(&s(&again, &path));
+    let fm: BTreeMap<String, serde_json::Value> = fm.into_iter().collect();
+    assert_eq!(fm["標籤"], json!(["前端", "後端"]));
+}
+
+#[test]
 fn import_plain_markdown_folder() {
     let files = vec![
         ("筆記/日記.md".to_string(), "---\ntags: daily\n---\n\n今天 ![圖](../img/a.png) 與 [連結](https://x.y)".as_bytes().to_vec()),

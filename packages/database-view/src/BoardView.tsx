@@ -6,7 +6,8 @@ import { CSS } from '@dnd-kit/utilities'
 import type { ViewResult } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import {
-  addRow, BOARD_GROUP_TYPES, boardColumnValue, boardMoveValue, moveRow, readRow, setCell, TITLE_PROP, updateView, type ViewDef,
+  addRow, BOARD_GROUP_TYPES, boardColumnValue, boardMoveValue, moveRow, readRow, selectedOptionIds, setCell, TITLE_PROP, updateView,
+  type ViewDef,
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Plus } from 'lucide-react'
@@ -44,11 +45,10 @@ function Card({ rowId, column, view, multi }: { rowId: string; column: string; v
         {shown.map((p) => {
           const v = values[p.id]
           if (p.type === 'select' || p.type === 'multi_select') {
-            const ids = Array.isArray(v) ? (v as string[]) : typeof v === 'string' ? [v] : []
-            return ids.map((id) => {
+            return selectedOptionIds(p, v).map((id) => {
               if (p.id === view.groupBy && id === column) return null
-              const o = p.options.find((x) => x.id === id)
-              return o ? <OptionBadge key={`${p.id}:${id}`} name={o.name} color={o.color} /> : null
+              const o = p.options.find((x) => x.id === id)!
+              return <OptionBadge key={`${p.id}:${id}`} name={o.name} color={o.color} />
             })
           }
           const c = computed(rowId, p.id)
@@ -143,7 +143,7 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
       }
     }
     doc.transact(() => {
-      if (src !== dest) setCell(doc, rowId, groupProp.id, boardMoveValue(groupProp.type, readRow(doc, rowId)?.[groupProp.id], src, dest))
+      if (src !== dest) setCell(doc, rowId, groupProp.id, boardMoveValue(groupProp, readRow(doc, rowId)?.[groupProp.id], src, dest))
       if (view.sorts.length === 0) moveRow(doc, rowId, list[index - 1] ?? null, list[index] ?? null)
     })
   }

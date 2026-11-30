@@ -292,11 +292,14 @@ pub fn stored_value(prop: &PropDef, raw: Option<&serde_json::Value>) -> Value {
             _ => Value::Empty,
         },
         PropKind::MultiSelect => {
-            let ids: Vec<&str> = match raw {
+            let mut ids: Vec<&str> = match raw {
                 J::Array(a) => a.iter().filter_map(|v| v.as_str()).collect(),
                 J::String(s) => vec![s.as_str()],
                 _ => vec![],
             };
+            // multi_select 是集合：重複的選項只算一次
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| seen.insert(*id));
             let names: Vec<Value> =
                 ids.iter().filter_map(|id| prop.option(id)).map(|o| Value::Text(o.name.clone())).collect();
             if names.is_empty() { Value::Empty } else { Value::List(names) }

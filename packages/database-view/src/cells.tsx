@@ -1,5 +1,5 @@
 import { useT } from '@share-doc/i18n'
-import { addOption, readRow, rowIds, setCell, TITLE_PROP, type PropDef } from '@share-doc/model'
+import { addOption, readRow, rowIds, selectedOptionIds, setCell, TITLE_PROP, type PropDef } from '@share-doc/model'
 import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
@@ -61,8 +61,7 @@ function SelectEditor({ prop, rowId, value, multi }: { prop: PropDef; rowId: str
   const { doc } = useDb()
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
-  const selected: string[] = Array.isArray(value) ? (value as string[]) : typeof value === 'string' ? [value] : []
-  const valid = selected.filter((id) => prop.options.some((o) => o.id === id))
+  const valid = selectedOptionIds(prop, value)
   const toggle = (id: string) => {
     if (multi) setCell(doc, rowId, prop.id, valid.includes(id) ? valid.filter((x) => x !== id) : [...valid, id])
     else {

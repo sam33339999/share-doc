@@ -201,6 +201,16 @@ fn groups() {
     assert_eq!(g[1].rows, vec!["p2"]);
     assert_eq!(g.last().unwrap().key, "", "沒有任何選項的列放在「無值」");
     assert_eq!(g.last().unwrap().rows, vec!["p3"]);
+
+    // 同一個選項存了兩次（例如手改的匯入檔）：分組和公式都只算一次
+    edit(&mut ws, "projects", |d| {
+        d.row("p4", "a4", json!({ "title": "重複", "tags": ["y", "y", "gone"] }));
+        d.prop("n_tags", "標籤數", "formula", json!({ "formula": "length(prop(\"標籤\"))" }));
+    });
+    let r = with_view(&mut ws, json!({ "groupBy": "tags" }));
+    let g = r.groups.unwrap();
+    assert_eq!(g[1].rows, vec!["p2", "p4"], "重複的選項不會讓同一列在同一欄出現兩次");
+    assert_eq!(r.computed["p4"]["n_tags"].display, "1");
 }
 
 #[test]

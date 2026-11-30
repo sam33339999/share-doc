@@ -455,8 +455,13 @@ pub fn query_view(ws: &mut Workspace, db_id: &str, view_id: &str, clock: Clock) 
                         Some(serde_json::Value::String(s)) => vec![s.clone()],
                         other => relation_ids(other),
                     };
-                    let ids: Vec<(String, String)> =
-                        ids.into_iter().filter(|id| gp.option(id).is_some()).map(|id| (id, String::new())).collect();
+                    // 重複的選項只算一次，不然同一列會在同一欄出現兩次
+                    let mut seen = HashSet::new();
+                    let ids: Vec<(String, String)> = ids
+                        .into_iter()
+                        .filter(|id| gp.option(id).is_some() && seen.insert(id.clone()))
+                        .map(|id| (id, String::new()))
+                        .collect();
                     if ids.is_empty() { vec![(String::new(), String::new())] } else { ids }
                 }
                 PropKind::Checkbox => {

@@ -321,8 +321,15 @@ export function filterOps(type: PropType): string[] {
 /** 看板可以用來分組的欄位型別。 */
 export const BOARD_GROUP_TYPES: readonly PropType[] = ['select', 'multi_select', 'checkbox']
 
-const optionIds = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' && v ? [v] : []
+/**
+ * select / multi_select 儲存格裡目前有效的選項 id：去掉重複、去掉已刪除的選項。
+ * 舊資料裡 multi_select 可能是單一字串，也當成一個選項。
+ */
+export function selectedOptionIds(prop: Pick<PropDef, 'options'>, value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : typeof value === 'string' ? [value] : []
+  const ids = raw.filter((x): x is string => typeof x === 'string' && prop.options.some((o) => o.id === x))
+  return [...new Set(ids)]
+}
 
 /** 在某一欄按「新增」時，新列的分組欄位值。 */
 export function boardColumnValue(type: PropType, key: string): unknown {
@@ -334,10 +341,11 @@ export function boardColumnValue(type: PropType, key: string): unknown {
 /**
  * 卡片從 from 欄拖到 to 欄之後，分組欄位的新值。
  * multi_select：把 from 換成 to，其他選項不動；本來就有 to 就只移除 from；拖到「無值」只移除 from。
+ * 寫回時順便清掉重複和已刪除的選項，跟表格裡的選項編輯器一致。
  */
-export function boardMoveValue(type: PropType, current: unknown, from: string, to: string): unknown {
-  if (type !== 'multi_select') return boardColumnValue(type, to) ?? null
-  const ids = optionIds(current).filter((id) => id !== from)
+export function boardMoveValue(prop: Pick<PropDef, 'type' | 'options'>, current: unknown, from: string, to: string): unknown {
+  if (prop.type !== 'multi_select') return boardColumnValue(prop.type, to) ?? null
+  const ids = selectedOptionIds(prop, current).filter((id) => id !== from)
   if (to && !ids.includes(to)) ids.push(to)
   return ids
 }

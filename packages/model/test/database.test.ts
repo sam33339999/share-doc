@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import {
   addOption, addProp, addRow, addView, boardColumnValue, boardMoveValue, deleteProp, deleteRow, deleteView, initDatabase, moveProp, moveRow,
-  readProps, readRow, readViews, rowOrder, setCell, updateProp, updateView,
+  readProps, readRow, readViews, rowOrder, selectedOptionIds, setCell, updateProp, updateView,
 } from '../src/database'
 
 const names = { title: '名稱', view: '表格' }
@@ -101,24 +101,40 @@ describe('Database（Yjs 寫入端）', () => {
   })
 
   it('看板拖曳：單選和核取方塊直接換成目標欄的值', () => {
-    expect(boardMoveValue('select', 'a', 'a', 'b')).toBe('b')
-    expect(boardMoveValue('select', 'a', 'a', '')).toBeNull()
-    expect(boardMoveValue('checkbox', false, 'false', 'true')).toBe(true)
-    expect(boardMoveValue('checkbox', true, 'true', 'false')).toBeNull()
+    const select = { type: 'select' as const, options: opts('a', 'b') }
+    const checkbox = { type: 'checkbox' as const, options: [] }
+    expect(boardMoveValue(select, 'a', 'a', 'b')).toBe('b')
+    expect(boardMoveValue(select, 'a', 'a', '')).toBeNull()
+    expect(boardMoveValue(checkbox, false, 'false', 'true')).toBe(true)
+    expect(boardMoveValue(checkbox, true, 'true', 'false')).toBeNull()
   })
 
   it('看板拖曳：多選只換掉來源欄的選項，其他選項保留', () => {
-    expect(boardMoveValue('multi_select', ['a', 'c'], 'a', 'b')).toEqual(['c', 'b'])
-    expect(boardMoveValue('multi_select', ['a', 'b'], 'a', 'b'), '本來就有 b：只移除 a').toEqual(['b'])
-    expect(boardMoveValue('multi_select', ['a', 'c'], 'a', ''), '拖到無值：只移除 a').toEqual(['c'])
-    expect(boardMoveValue('multi_select', undefined, '', 'b'), '從無值拖出來：加上 b').toEqual(['b'])
-    expect(boardMoveValue('multi_select', 'a', 'a', 'b'), '舊資料是字串也能處理').toEqual(['b'])
+    const multi = { type: 'multi_select' as const, options: opts('a', 'b', 'c') }
+    expect(boardMoveValue(multi, ['a', 'c'], 'a', 'b')).toEqual(['c', 'b'])
+    expect(boardMoveValue(multi, ['a', 'b'], 'a', 'b'), '本來就有 b：只移除 a').toEqual(['b'])
+    expect(boardMoveValue(multi, ['a', 'c'], 'a', ''), '拖到無值：只移除 a').toEqual(['c'])
+    expect(boardMoveValue(multi, undefined, '', 'b'), '從無值拖出來：加上 b').toEqual(['b'])
+    expect(boardMoveValue(multi, 'a', 'a', 'b'), '舊資料是字串也能處理').toEqual(['b'])
+    expect(boardMoveValue(multi, ['c', 'c', 'a'], 'a', 'b'), '重複的選項只留一個').toEqual(['c', 'b'])
+    expect(boardMoveValue(multi, ['gone', 'c', 'a'], 'a', 'b'), '已刪除的選項順便清掉').toEqual(['c', 'b'])
 
     // 寫回 Yjs：移除最後一個選項時欄位被清空，回到「無值」
     const doc = new Y.Doc()
     initDatabase(doc, names)
     const r = addRow(doc, { tags: ['a'] })
-    setCell(doc, r, 'tags', boardMoveValue('multi_select', readRow(doc, r)?.tags, 'a', ''))
+    setCell(doc, r, 'tags', boardMoveValue(multi, readRow(doc, r)?.tags, 'a', ''))
     expect(readRow(doc, r)).not.toHaveProperty('tags')
   })
+
+  it('選項 id：去掉重複和已刪除的選項，單一字串也接受', () => {
+    const prop = { options: opts('a', 'b') }
+    expect(selectedOptionIds(prop, ['b', 'a', 'b', 'gone'])).toEqual(['b', 'a'])
+    expect(selectedOptionIds(prop, 'a')).toEqual(['a'])
+    expect(selectedOptionIds(prop, 'gone')).toEqual([])
+    expect(selectedOptionIds(prop, [1, null, 'a'])).toEqual(['a'])
+    expect(selectedOptionIds(prop, undefined)).toEqual([])
+  })
 })
+
+const opts = (...ids: string[]) => ids.map((id) => ({ id, name: id.toUpperCase(), color: 'gray' }))

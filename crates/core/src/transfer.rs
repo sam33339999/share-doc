@@ -701,9 +701,22 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                         };
                         let val: J = match p["type"].as_str().unwrap_or("") {
                             "select" => v.as_str().and_then(opt_id).map(J::String).unwrap_or(J::Null),
-                            "multi_select" => J::Array(
-                                v.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).filter_map(opt_id).map(J::String).collect()).unwrap_or_default(),
-                            ),
+                            "multi_select" => {
+                                // 手改的檔案可能把同一個選項寫兩次，匯入時只留一個
+                                let mut seen = HashSet::new();
+                                J::Array(
+                                    v.as_array()
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(|x| x.as_str())
+                                                .filter_map(opt_id)
+                                                .filter(|id| seen.insert(id.clone()))
+                                                .map(J::String)
+                                                .collect()
+                                        })
+                                        .unwrap_or_default(),
+                                )
+                            }
                             "relation" => {
                                 let target = p["target"].as_str().unwrap_or("");
                                 let idx = row_title_index.get(target);
