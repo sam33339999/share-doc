@@ -1,0 +1,67 @@
+import type { WorkspaceInfo } from '@share-doc/host-api'
+import { useT } from '@share-doc/i18n'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@share-doc/ui-kit/components/dropdown-menu'
+import { ChevronsUpDown } from 'lucide-react'
+import { useState } from 'react'
+import { PromptDialog } from './PromptDialog'
+
+export function WorkspaceSwitcher(props: {
+  current: WorkspaceInfo
+  list: WorkspaceInfo[]
+  onSwitch: (id: string) => void
+  onCreate: (name: string) => void
+  onRename: (name: string) => void
+}) {
+  const t = useT()
+  const [dialog, setDialog] = useState<'create' | 'rename' | null>(null)
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium hover:bg-sidebar-accent"
+          data-testid="workspace-switcher"
+        >
+          <span className="flex size-6 items-center justify-center rounded bg-primary text-xs text-primary-foreground">
+            {props.current.name.slice(0, 1)}
+          </span>
+          <span className="flex-1 truncate" data-testid="workspace-name">
+            {props.current.name}
+          </span>
+          <ChevronsUpDown className="size-4 text-muted-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-60">
+          <DropdownMenuLabel>{t('workspace.switch')}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={props.current.id} onValueChange={props.onSwitch}>
+            {props.list.map((w) => (
+              <DropdownMenuRadioItem key={w.id} value={w.id}>
+                {w.name}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setDialog('create')}>{t('workspace.create')}…</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setDialog('rename')}>{t('workspace.rename')}…</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <PromptDialog
+        open={dialog === 'create'}
+        title={t('workspace.createTitle')}
+        placeholder={t('workspace.namePlaceholder')}
+        confirmLabel={t('common.create')}
+        onClose={() => setDialog(null)}
+        onSubmit={props.onCreate}
+      />
+      <PromptDialog
+        open={dialog === 'rename'}
+        title={t('workspace.renameTitle')}
+        initial={props.current.name}
+        placeholder={t('workspace.namePlaceholder')}
+        onClose={() => setDialog(null)}
+        onSubmit={props.onRename}
+      />
+    </>
+  )
+}

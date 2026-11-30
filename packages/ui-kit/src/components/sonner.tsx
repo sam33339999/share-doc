@@ -1,9 +1,8 @@
-import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
-const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+// 修改：不使用 next-themes，主題由呼叫端（app-shell 的 theme store）傳入。
+const Toaster = ({ theme = "system", ...props }: ToasterProps) => {
 
   return (
     <Sonner

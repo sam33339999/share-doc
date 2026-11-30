@@ -1,0 +1,124 @@
+import { livePreview, MarkdownEditor } from '@share-doc/editor'
+import { t as tr, useT } from '@share-doc/i18n'
+import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
+import { Button } from '@share-doc/ui-kit/components/button'
+import { useMemo, useRef } from 'react'
+import { toast } from 'sonner'
+import { createBlobUrlResolver } from '../blob-urls'
+import { useHost, useYDoc } from '../host-context'
+import { useNav } from '../stores'
+import { useWorkspace } from '../workspace-context'
+
+export function TrashBanner({ node }: { node: TreeNode }) {
+  const t = useT()
+  const { doc, tree } = useWorkspace()
+  if (!isInTrash(tree, node.id)) return null
+  return (
+    <div className="flex items-center gap-3 bg-destructive/10 px-4 py-2 text-sm text-destructive" data-testid="trash-banner">
+      {t('trash.banner')}
+      <Button size="xs" variant="outline" onClick={() => restoreNode(doc, node.id)}>
+        {t('trash.restore')}
+      </Button>
+    </div>
+  )
+}
+
+export function Breadcrumbs({ node }: { node: TreeNode }) {
+  const { tree } = useWorkspace()
+  const path = ancestors(tree, node.id)
+  if (!path.length) return null
+  return (
+    <div className="mx-auto max-w-[820px] px-8 pt-6 text-xs text-muted-foreground" data-region="breadcrumbs">
+      {path.map((p) => p.title).join(' / ')}
+    </div>
+  )
+}
+
+export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => void }) {
+  const t = useT()
+  const { doc } = useWorkspace()
+  return (
+    <input
+      data-testid="note-title"
+      autoFocus={!node.title}
+      className="sd-note-title w-full bg-transparent text-3xl font-bold outline-none placeholder:text-muted-foreground/60"
+      placeholder={t('note.titlePlaceholder')}
+      value={node.title}
+      onChange={(e) => renameNode(doc, node.id, e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          e.preventDefault()
+          onEnter?.()
+        }
+      }}
+    />
+  )
+}
+
+/** 給 live preview 用的選項：圖片、連結、上傳、[[ 自動完成。 */
+export function useEditorOptions() {
+  const { host } = useHost()
+  const ws = useWorkspace()
+  const open = useNav((s) => s.open)
+  const latest = useRef(ws)
+  latest.current = ws
+  return useMemo(() => {
+    const resolveImage = createBlobUrlResolver(host)
+    return livePreview({
+      resolveImage,
+      onOpenLink: (target, kind) => {
+        if (kind === 'url') {
+          if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
+          return
+        }
+        const { doc, tree } = latest.current
+        const found = findByTitle(tree, target)
+        if (found) open(found.id)
+        else {
+          const id = createNode(doc, { kind: 'note', title: target })
+          open(id)
+          toast(tr('note.linkNotFound', { title: target }))
+        }
+      },
+      uploadFile: async (file) => {
+        try {
+          const ref = await host.putBlob(new Uint8Array(await file.arrayBuffer()), file.type || 'application/octet-stream')
+          const name = file.name.replace(/[[\]]/g, '')
+          return file.type.startsWith('image/') ? `![${name}](blob:${ref.id})` : `[${name}](blob:${ref.id})`
+        } catch (e) {
+          toast.error(tr('note.uploadFailed', { message: String(e) }))
+          return null
+        }
+      },
+      linkCandidates: () =>
+        [...latest.current.tree.values()]
+          .filter((n) => n.kind !== 'folder' && n.title && !isInTrash(latest.current.tree, n.id))
+          .map((n) => n.title),
+    })
+  }, [host, open])
+}
+
+export function NotePage({ node }: { node: TreeNode }) {
+  const t = useT()
+  const doc = useYDoc(node.id)
+  const extensions = useEditorOptions()
+  const editorRef = useRef<HTMLDivElement>(null)
+  return (
+    <div className="flex h-full flex-col" data-region="note" data-testid="note-page">
+      <TrashBanner node={node} />
+      <div className="min-h-0 flex-1 overflow-auto">
+        <Breadcrumbs node={node} />
+        <div className="mx-auto max-w-[820px] px-8 pt-6">
+          <TitleInput node={node} onEnter={() => editorRef.current?.querySelector<HTMLElement>('.cm-content')?.focus()} />
+        </div>
+        <div ref={editorRef}>
+          {doc ? (
+            <MarkdownEditor key={node.id} text={doc.getText('body')} extensions={[extensions]} placeholder={t('note.bodyPlaceholder')} />
+          ) : (
+            <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

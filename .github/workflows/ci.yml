@@ -42,11 +42,11 @@ jobs:
       - name: 型別檢查
         run: pnpm typecheck
 
-      - name: 單元與契約測試
-        run: pnpm test
-
       - name: 安裝 Playwright 瀏覽器
         run: pnpm --filter @share-doc/desktop exec playwright install --with-deps chromium
+
+      - name: 單元、元件與契約測試（元件測試在 Chromium 裡跑）
+        run: pnpm test
 
       - name: Electron E2E
         run: pnpm --filter @share-doc/desktop test:e2e

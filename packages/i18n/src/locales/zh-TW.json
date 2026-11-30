@@ -5,8 +5,48 @@
     "switch": "切換工作區",
     "create": "建立工作區",
     "rename": "重新命名工作區",
-    "namePlaceholder": "工作區名稱"
+    "namePlaceholder": "工作區名稱",
+    "createTitle": "建立新的工作區",
+    "renameTitle": "重新命名工作區"
   },
-  "common": { "ok": "確定", "cancel": "取消", "save": "儲存", "delete": "刪除", "rename": "重新命名", "close": "關閉" },
+  "tree": {
+    "newNote": "新增筆記",
+    "newFolder": "新增資料夾",
+    "newDatabase": "新增資料庫",
+    "untitledNote": "未命名筆記",
+    "untitledFolder": "新資料夾",
+    "untitledDatabase": "未命名資料庫",
+    "empty": "還沒有任何筆記，從上面的按鈕開始建立吧。",
+    "rename": "重新命名",
+    "moveToTrash": "移到垃圾桶",
+    "moveToRoot": "移到最上層",
+    "label": "檔案樹"
+  },
+  "trash": {
+    "title": "垃圾桶",
+    "empty": "垃圾桶是空的",
+    "restore": "還原",
+    "deleteForever": "永久刪除",
+    "emptyTrash": "清空垃圾桶",
+    "confirmEmpty": "確定要清空垃圾桶嗎？裡面的項目會被永久刪除，無法復原。",
+    "confirmDelete": "確定要永久刪除「{{title}}」嗎？這個動作無法復原。",
+    "banner": "這個項目在垃圾桶裡。"
+  },
+  "note": {
+    "titlePlaceholder": "未命名",
+    "bodyPlaceholder": "開始寫點什麼…（支援 Markdown、[[連結]]、```mermaid 圖表，可以直接貼上圖片）",
+    "linkNotFound": "找不到「{{title}}」，已經幫你建立一篇新筆記。",
+    "nothingOpen": "從左邊選一篇筆記，或按 Ctrl+P 快速切換。",
+    "uploadFailed": "上傳檔案失敗：{{message}}"
+  },
+  "database": { "comingSoon": "資料庫檢視" },
+  "switcher": {
+    "title": "快速切換",
+    "placeholder": "輸入標題…",
+    "empty": "找不到符合的項目",
+    "create": "建立筆記「{{title}}」"
+  },
+  "theme": { "label": "主題", "light": "淺色", "dark": "深色", "system": "跟隨系統" },
+  "common": { "ok": "確定", "cancel": "取消", "save": "儲存", "delete": "刪除", "rename": "重新命名", "close": "關閉", "create": "建立" },
   "error": { "generic": "發生錯誤：{{message}}" }
 }

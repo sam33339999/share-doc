@@ -1,3 +1,6 @@
-export { App } from './App'
+export { App, type AppExtensions } from './App'
 export { HostProvider, useHost, useYDoc } from './host-context'
+export { useWorkspace } from './workspace-context'
+export { useNav } from './stores'
+export { Breadcrumbs, TitleInput, TrashBanner } from './components/NotePage'
 export { initTheme, useTheme, type ThemeMode } from './theme'

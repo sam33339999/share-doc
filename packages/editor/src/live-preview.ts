@@ -1,0 +1,426 @@
+// Live preview：游標不在的那幾行隱藏 Markdown 標記、顯示渲染後的樣子；游標移進來就顯示原始碼。
+import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import type { SyntaxNode } from '@lezer/common'
+import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
+
+export interface LivePreviewOptions {
+  diagrams?: DiagramRenderer
+  /** 把圖片網址（例如 `blob:<id>`）轉成可以顯示的 URL。 */
+  resolveImage?: (url: string) => Promise<string | null>
+  /** 點擊連結；`wikilink` 是 `[[標題]]`。 */
+  onOpenLink?: (target: string, kind: 'url' | 'wikilink') => void
+  /** 貼上或拖曳檔案時呼叫，回傳要插入的 Markdown（null 代表不處理）。 */
+  uploadFile?: (file: File) => Promise<string | null>
+  /** `[[` 自動完成的候選標題。 */
+  linkCandidates?: () => string[]
+}
+
+// ── 小工具 ──
+
+/** 編輯器是否有焦點。沒有焦點時所有行都顯示渲染後的樣子（跟 Obsidian 一樣）。 */
+export const setPreviewFocus = StateEffect.define<boolean>()
+const setFocus = setPreviewFocus
+const focusField = StateField.define<boolean>({
+  create: () => false,
+  update: (v, tr) => tr.effects.reduce((acc, e) => (e.is(setFocus) ? e.value : acc), v),
+})
+const focusTracking = [focusField, EditorView.focusChangeEffect.of((_state, focusing) => setFocus.of(focusing))]
+
+function activeLines(state: EditorState): Set<number> {
+  const lines = new Set<number>()
+  if (!state.field(focusField, false)) return lines
+  for (const r of state.selection.ranges) {
+    const a = state.doc.lineAt(r.from).number
+    const b = state.doc.lineAt(r.to).number
+    for (let i = a; i <= b; i++) lines.add(i)
+  }
+  return lines
+}
+
+const hidden = Decoration.replace({})
+
+function isInCode(node: SyntaxNode | null): boolean {
+  for (let n = node; n; n = n.parent) {
+    if (n.name === 'InlineCode' || n.name === 'FencedCode' || n.name === 'CodeBlock') return true
+  }
+  return false
+}
+
+// ── Widgets ──
+
+class CheckboxWidget extends WidgetType {
+  constructor(readonly checked: boolean, readonly pos: number) {
+    super()
+  }
+  eq(o: CheckboxWidget) {
+    return o.checked === this.checked && o.pos === this.pos
+  }
+  toDOM(view: EditorView) {
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.checked = this.checked
+    box.className = 'cm-sd-checkbox'
+    box.setAttribute('aria-label', this.checked ? '已完成' : '未完成')
+    box.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      view.dispatch({ changes: { from: this.pos + 1, to: this.pos + 2, insert: this.checked ? ' ' : 'x' } })
+    })
+    return box
+  }
+  ignoreEvent() {
+    return true
+  }
+}
+
+class BulletWidget extends WidgetType {
+  eq() {
+    return true
+  }
+  toDOM() {
+    const s = document.createElement('span')
+    s.className = 'cm-sd-bullet'
+    s.textContent = '•'
+    return s
+  }
+}
+
+class ImageWidget extends WidgetType {
+  constructor(readonly url: string, readonly alt: string, readonly resolve?: LivePreviewOptions['resolveImage']) {
+    super()
+  }
+  eq(o: ImageWidget) {
+    return o.url === this.url && o.alt === this.alt
+  }
+  toDOM() {
+    const wrap = document.createElement('span')
+    wrap.className = 'cm-sd-image'
+    const img = document.createElement('img')
+    img.alt = this.alt
+    img.dataset.src = this.url
+    wrap.appendChild(img)
+    const fail = () => {
+      wrap.classList.add('cm-sd-image-missing')
+      wrap.textContent = `🖼 ${this.alt || this.url}`
+    }
+    if (this.resolve) {
+      this.resolve(this.url).then((u) => (u ? (img.src = u) : fail()), fail)
+    } else if (/^(https?:|data:image\/)/.test(this.url)) {
+      img.src = this.url
+    } else {
+      fail()
+    }
+    return wrap
+  }
+}
+
+class MermaidWidget extends WidgetType {
+  constructor(readonly source: string, readonly renderer: DiagramRenderer) {
+    super()
+  }
+  eq(o: MermaidWidget) {
+    return o.source === this.source
+  }
+  toDOM(view: EditorView) {
+    const box = document.createElement('div')
+    box.className = 'cm-sd-mermaid'
+    box.dataset.testid = 'mermaid-preview'
+    const r = this.renderer.render(this.source)
+    if (r.ok) {
+      // pele 會跳脫文字、過濾連結和樣式；CSP 也禁止 inline script，雙重保護。
+      box.innerHTML = r.svg
+    } else {
+      box.classList.add('cm-sd-mermaid-error')
+      const msg = document.createElement('pre')
+      msg.textContent = r.message
+      box.appendChild(msg)
+    }
+    // 點一下就進入編輯（游標移進程式碼區塊）
+    box.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      const pos = view.posAtDOM(box)
+      const line = view.state.doc.lineAt(pos)
+      view.dispatch({ selection: { anchor: Math.min(line.to, view.state.doc.length) } })
+      view.focus()
+    })
+    return box
+  }
+  ignoreEvent() {
+    return false
+  }
+}
+
+// ── 行內的 live preview（ViewPlugin，只處理可視範圍） ──
+
+const WIKILINK = /\[\[([^[\]\n|]+)(?:\|([^[\]\n]+))?\]\]/g
+
+function buildInline(view: EditorView, opts: LivePreviewOptions): DecorationSet {
+  const { state } = view
+  const active = activeLines(state)
+  const decos: Range<Decoration>[] = []
+  const lineOf = (pos: number) => state.doc.lineAt(pos).number
+  const inactive = (pos: number) => !active.has(lineOf(pos))
+
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(state).iterate({
+      from,
+      to,
+      enter: (ref) => {
+        const n = ref.node
+        const name = n.name
+        const heading = /^ATXHeading(\d)$/.exec(name)
+        if (heading) {
+          decos.push(Decoration.line({ class: `cm-sd-h cm-sd-h${heading[1]}` }).range(state.doc.lineAt(n.from).from))
+          return
+        }
+        switch (name) {
+          case 'HeaderMark': {
+            if (n.parent?.name.startsWith('ATXHeading') && inactive(n.from)) {
+              const end = state.doc.sliceString(n.to, n.to + 1) === ' ' ? n.to + 1 : n.to
+              decos.push(hidden.range(n.from, end))
+            }
+            return
+          }
+          case 'StrongEmphasis':
+            decos.push(Decoration.mark({ class: 'cm-sd-strong' }).range(n.from, n.to))
+            return
+          case 'Emphasis':
+            decos.push(Decoration.mark({ class: 'cm-sd-em' }).range(n.from, n.to))
+            return
+          case 'Strikethrough':
+            decos.push(Decoration.mark({ class: 'cm-sd-strike' }).range(n.from, n.to))
+            return
+          case 'InlineCode':
+            decos.push(Decoration.mark({ class: 'cm-sd-code' }).range(n.from, n.to))
+            return
+          case 'EmphasisMark':
+          case 'StrikethroughMark':
+          case 'CodeMark':
+            if (n.parent?.name !== 'FencedCode' && inactive(n.from)) decos.push(hidden.range(n.from, n.to))
+            return
+          case 'QuoteMark':
+            decos.push(Decoration.line({ class: 'cm-sd-quote' }).range(state.doc.lineAt(n.from).from))
+            if (inactive(n.from)) {
+              const end = state.doc.sliceString(n.to, n.to + 1) === ' ' ? n.to + 1 : n.to
+              decos.push(hidden.range(n.from, end))
+            }
+            return
+          case 'HorizontalRule':
+            decos.push(Decoration.line({ class: 'cm-sd-hr' }).range(state.doc.lineAt(n.from).from))
+            if (inactive(n.from)) decos.push(hidden.range(n.from, n.to))
+            return
+          case 'ListMark': {
+            const text = state.doc.sliceString(n.from, n.to)
+            const isTask = n.nextSibling?.name === 'Task'
+            if (/^[-*+]$/.test(text) && inactive(n.from) && !isTask) {
+              decos.push(Decoration.replace({ widget: new BulletWidget() }).range(n.from, n.to))
+            } else if (isTask && inactive(n.from)) {
+              const end = state.doc.sliceString(n.to, n.to + 1) === ' ' ? n.to + 1 : n.to
+              decos.push(hidden.range(n.from, end))
+            }
+            return
+          }
+          case 'TaskMarker': {
+            const checked = /x/i.test(state.doc.sliceString(n.from, n.to))
+            decos.push(Decoration.replace({ widget: new CheckboxWidget(checked, n.from) }).range(n.from, n.to))
+            if (checked) {
+              const line = state.doc.lineAt(n.from)
+              if (n.to < line.to) decos.push(Decoration.mark({ class: 'cm-sd-done' }).range(n.to, line.to))
+            }
+            return
+          }
+          case 'Link': {
+            const marks = n.getChildren('LinkMark')
+            const url = n.getChild('URL')
+            if (marks.length >= 2 && url) {
+              const href = state.doc.sliceString(url.from, url.to)
+              const textFrom = marks[0]!.to
+              const textTo = marks[1]!.from
+              if (textTo > textFrom) {
+                decos.push(
+                  Decoration.mark({ class: 'cm-sd-link', attributes: { 'data-href': href } }).range(textFrom, textTo),
+                )
+              }
+              if (inactive(n.from)) {
+                decos.push(hidden.range(n.from, textFrom))
+                decos.push(hidden.range(textTo, n.to))
+              }
+            }
+            return false
+          }
+          case 'Image': {
+            const url = n.getChild('URL')
+            const marks = n.getChildren('LinkMark')
+            if (url && inactive(n.from)) {
+              const href = state.doc.sliceString(url.from, url.to)
+              const alt = marks.length >= 2 ? state.doc.sliceString(marks[0]!.to, marks[1]!.from) : ''
+              decos.push(
+                Decoration.replace({ widget: new ImageWidget(href, alt, opts.resolveImage) }).range(n.from, n.to),
+              )
+            }
+            return false
+          }
+          case 'FencedCode': {
+            const first = state.doc.lineAt(n.from).number
+            const last = state.doc.lineAt(n.to).number
+            for (let i = first; i <= last; i++) {
+              decos.push(Decoration.line({ class: 'cm-sd-codeblock' }).range(state.doc.line(i).from))
+            }
+            return false
+          }
+        }
+        return undefined
+      },
+    })
+
+    // [[wikilink]]：Lezer 的 Markdown 文法沒有這個語法，用正規表達式找。
+    const text = state.doc.sliceString(from, to)
+    for (const m of text.matchAll(WIKILINK)) {
+      const start = from + m.index!
+      const end = start + m[0].length
+      if (isInCode(syntaxTree(state).resolveInner(start, 1))) continue
+      const target = m[1]!.trim()
+      const labelFrom = m[2] ? start + 2 + m[1]!.length + 1 : start + 2
+      decos.push(
+        Decoration.mark({ class: 'cm-sd-wikilink', attributes: { 'data-wikilink': target } }).range(labelFrom, end - 2),
+      )
+      if (inactive(start)) {
+        decos.push(hidden.range(start, labelFrom))
+        decos.push(hidden.range(end - 2, end))
+      }
+    }
+  }
+  return Decoration.set(decos, true)
+}
+
+function inlinePreview(opts: LivePreviewOptions) {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+      constructor(view: EditorView) {
+        this.decorations = buildInline(view, opts)
+      }
+      update(u: ViewUpdate) {
+        if (
+          u.docChanged ||
+          u.viewportChanged ||
+          u.selectionSet ||
+          u.focusChanged ||
+          u.startState.field(focusField, false) !== u.state.field(focusField, false) ||
+          syntaxTree(u.startState) !== syntaxTree(u.state)
+        ) {
+          this.decorations = buildInline(u.view, opts)
+        }
+      }
+    },
+    { decorations: (v) => v.decorations },
+  )
+}
+
+// ── 區塊（Mermaid）的 live preview：block 裝飾只能來自 StateField ──
+
+function buildBlocks(state: EditorState, renderer: DiagramRenderer): DecorationSet {
+  const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)
+  const decos: Range<Decoration>[] = []
+  const active = activeLines(state)
+  tree.iterate({
+    enter: (ref) => {
+      if (ref.name !== 'FencedCode') return
+      const n = ref.node
+      const info = n.getChild('CodeInfo')
+      const lang = info ? state.doc.sliceString(info.from, info.to).trim().toLowerCase() : ''
+      if (lang !== 'mermaid') return false
+      const firstLine = state.doc.lineAt(n.from)
+      const lastLine = state.doc.lineAt(n.to)
+      for (let i = firstLine.number; i <= lastLine.number; i++) if (active.has(i)) return false
+      const text = n.getChild('CodeText')
+      const source = text ? state.doc.sliceString(text.from, text.to) : ''
+      decos.push(
+        Decoration.replace({ widget: new MermaidWidget(source, renderer), block: true }).range(firstLine.from, lastLine.to),
+      )
+      return false
+    },
+  })
+  return Decoration.set(decos, true)
+}
+
+function blockPreview(renderer: DiagramRenderer) {
+  return StateField.define<DecorationSet>({
+    create: (state) => buildBlocks(state, renderer),
+    update: (value, tr) =>
+      tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus)) ? buildBlocks(tr.state, renderer) : value,
+    provide: (f) => EditorView.decorations.from(f),
+  })
+}
+
+// ── 事件：點連結、貼上和拖曳檔案 ──
+
+function events(opts: LivePreviewOptions) {
+  const insertFiles = (view: EditorView, files: File[], pos: number) => {
+    if (!opts.uploadFile || files.length === 0) return false
+    void (async () => {
+      const parts: string[] = []
+      for (const f of files) {
+        const md = await opts.uploadFile!(f)
+        if (md) parts.push(md)
+      }
+      if (parts.length) {
+        const insert = parts.join('\n')
+        view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } })
+      }
+    })()
+    return true
+  }
+  return EditorView.domEventHandlers({
+    mousedown(e, view) {
+      const el = (e.target as HTMLElement).closest<HTMLElement>('.cm-sd-link, .cm-sd-wikilink')
+      if (!el || e.button !== 0 || !opts.onOpenLink) return false
+      // 渲染後的連結（游標不在那一行）直接點就打開；正在編輯的那一行要按住 Ctrl / ⌘。
+      const line = view.state.doc.lineAt(view.posAtDOM(el)).number
+      if (activeLines(view.state).has(line) && !(e.ctrlKey || e.metaKey)) return false
+      e.preventDefault()
+      if (el.dataset.wikilink) opts.onOpenLink(el.dataset.wikilink, 'wikilink')
+      else if (el.dataset.href) opts.onOpenLink(el.dataset.href, 'url')
+      return true
+    },
+    paste(e, view) {
+      const files = [...(e.clipboardData?.files ?? [])]
+      if (!files.length) return false
+      e.preventDefault()
+      return insertFiles(view, files, view.state.selection.main.head)
+    },
+    drop(e, view) {
+      const files = [...(e.dataTransfer?.files ?? [])]
+      if (!files.length) return false
+      e.preventDefault()
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head
+      return insertFiles(view, files, pos)
+    },
+  })
+}
+
+function wikilinkCompletion(opts: LivePreviewOptions) {
+  return (ctx: CompletionContext): CompletionResult | null => {
+    const m = ctx.matchBefore(/\[\[[^[\]\n]*$/)
+    if (!m || !opts.linkCandidates) return null
+    const closing = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2) === ']]'
+    return {
+      from: m.from + 2,
+      options: opts.linkCandidates().map((title) => ({ label: title, apply: closing ? title : `${title}]]` })),
+      validFor: /^[^[\]\n]*$/,
+      filter: true,
+    }
+  }
+}
+
+export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
+  return [
+    focusTracking,
+    inlinePreview(opts),
+    blockPreview(opts.diagrams ?? defaultDiagramRenderer),
+    events(opts),
+    autocompletion({ override: [wikilinkCompletion(opts)], activateOnTyping: true }),
+  ]
+}

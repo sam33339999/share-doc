@@ -1,23 +1,22 @@
 import { expect, test } from '@playwright/test'
 import { cleanup, launch } from './fixtures'
+import { createNote, editor, settle } from './helpers'
 
-test('打開筆記、編輯、關閉後重開，內容還在', async () => {
+test('建立筆記、編輯、關閉後重開，內容還在', async () => {
   const first = await launch()
   try {
     await expect(first.page.getByTestId('workspace-name')).toHaveText('我的工作區')
-    const editor = first.page.locator('[data-testid="markdown-editor"] .cm-content')
-    await editor.click()
-    await first.page.keyboard.type('# 第一篇筆記\n\n中文內容與 English 👋')
-    await expect(editor).toContainText('中文內容與 English')
+    await createNote(first.page, '第一篇筆記', '中文內容與 English 👋')
+    await expect(editor(first.page)).toContainText('中文內容與 English')
+    await settle(first.page)
   } finally {
     await first.app.close()
   }
 
   const second = await launch(first.userData)
   try {
-    const editor = second.page.locator('[data-testid="markdown-editor"] .cm-content')
-    await expect(editor).toContainText('# 第一篇筆記')
-    await expect(editor).toContainText('中文內容與 English 👋')
+    await expect(second.page.getByTestId('note-title')).toHaveValue('第一篇筆記')
+    await expect(editor(second.page)).toContainText('中文內容與 English 👋')
   } finally {
     await second.app.close()
     cleanup(first.userData)
@@ -35,7 +34,6 @@ test('renderer 拿不到 Node 和 Electron 的 API，只有 sdBridge', async () 
     }))
     expect(globals).toEqual({ require: 'undefined', process: 'undefined', bridge: 'object', bridgeKeys: ['call', 'onUpdate'] })
 
-    // 白名單以外的方法會被 main 拒絕
     const err = await page.evaluate(async () => {
       try {
         await (globalThis as unknown as { sdBridge: { call: (m: string) => Promise<unknown> } }).sdBridge.call('rm -rf')

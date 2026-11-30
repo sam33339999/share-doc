@@ -5,8 +5,48 @@
     "switch": "Switch workspace",
     "create": "Create workspace",
     "rename": "Rename workspace",
-    "namePlaceholder": "Workspace name"
+    "namePlaceholder": "Workspace name",
+    "createTitle": "Create a new workspace",
+    "renameTitle": "Rename workspace"
   },
-  "common": { "ok": "OK", "cancel": "Cancel", "save": "Save", "delete": "Delete", "rename": "Rename", "close": "Close" },
+  "tree": {
+    "newNote": "New note",
+    "newFolder": "New folder",
+    "newDatabase": "New database",
+    "untitledNote": "Untitled note",
+    "untitledFolder": "New folder",
+    "untitledDatabase": "Untitled database",
+    "empty": "Nothing here yet. Create something with the buttons above.",
+    "rename": "Rename",
+    "moveToTrash": "Move to trash",
+    "moveToRoot": "Move to top level",
+    "label": "File tree"
+  },
+  "trash": {
+    "title": "Trash",
+    "empty": "Trash is empty",
+    "restore": "Restore",
+    "deleteForever": "Delete forever",
+    "emptyTrash": "Empty trash",
+    "confirmEmpty": "Empty the trash? Items will be deleted permanently.",
+    "confirmDelete": "Delete “{{title}}” forever? This cannot be undone.",
+    "banner": "This item is in the trash."
+  },
+  "note": {
+    "titlePlaceholder": "Untitled",
+    "bodyPlaceholder": "Start writing… (Markdown, [[links]], ```mermaid diagrams, paste images)",
+    "linkNotFound": "“{{title}}” didn't exist, so a new note was created.",
+    "nothingOpen": "Pick a note on the left, or press Ctrl+P to switch quickly.",
+    "uploadFailed": "Upload failed: {{message}}"
+  },
+  "database": { "comingSoon": "Database view" },
+  "switcher": {
+    "title": "Quick switcher",
+    "placeholder": "Type a title…",
+    "empty": "No matches",
+    "create": "Create note “{{title}}”"
+  },
+  "theme": { "label": "Theme", "light": "Light", "dark": "Dark", "system": "System" },
+  "common": { "ok": "OK", "cancel": "Cancel", "save": "Save", "delete": "Delete", "rename": "Rename", "close": "Close", "create": "Create" },
   "error": { "generic": "Something went wrong: {{message}}" }
 }

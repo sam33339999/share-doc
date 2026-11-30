@@ -4,8 +4,13 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run --passWithNoTests" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
   "dependencies": {
     "@share-doc/editor": "workspace:*",
     "@share-doc/host-api": "workspace:*",
@@ -13,9 +18,14 @@
     "@share-doc/ui-kit": "workspace:*",
     "lucide-react": "^1.83.0",
     "yjs": "13.6.33",
-    "zustand": "5.1.0"
+    "zustand": "5.1.0",
+    "@share-doc/model": "workspace:*",
+    "sonner": "^2.0.8"
   },
-  "peerDependencies": { "react": "^19.3.1", "react-dom": "^19.3.1" },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
   "devDependencies": {
     "@types/react": "^19",
     "@types/react-dom": "^19",
