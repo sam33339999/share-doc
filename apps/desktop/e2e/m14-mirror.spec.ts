@@ -38,7 +38,8 @@ test('鏡像資料夾：修改後自動寫出 Markdown，改名跟著變，重�
   // 改名：舊檔刪掉
   await page.getByTestId('note-title').fill('新名字')
   await expect.poll(() => read('新名字.md')).toBe('第一行\n第二行')
-  expect(read('鏡像筆記.md')).toBeNull()
+  // 先寫新檔再刪舊檔，中間有一小段時間兩個都在
+  await expect.poll(() => read('鏡像筆記.md')).toBeNull()
 
   // 重開 App：鏡像設定還在，修改照樣寫出
   await s.app.close()
