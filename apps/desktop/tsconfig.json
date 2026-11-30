@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": { "@share-doc/ui-kit/*": ["../../packages/ui-kit/src/*"] }
+  },
+  "include": ["src", "e2e", "electron.vite.config.ts", "playwright.config.ts"]
+}

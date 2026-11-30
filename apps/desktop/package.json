@@ -1,0 +1,37 @@
+{
+  "name": "@share-doc/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "share-doc 桌面版",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@share-doc/native": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@share-doc/app-shell": "workspace:*",
+    "@share-doc/host-api": "workspace:*",
+    "@share-doc/host-electron": "workspace:*",
+    "@share-doc/i18n": "workspace:*",
+    "@share-doc/ui-kit": "workspace:*",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.5.0",
+    "electron-vite": "6.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

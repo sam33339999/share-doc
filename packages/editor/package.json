@@ -1,0 +1,27 @@
+{
+  "name": "@share-doc/editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run --passWithNoTests" },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
+    "y-codemirror.next": "0.3.6",
+    "yjs": "13.6.33"
+  },
+  "peerDependencies": { "react": "^19.3.1" },
+  "devDependencies": {
+    "@types/react": "^19",
+    "react": "19.3.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

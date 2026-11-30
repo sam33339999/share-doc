@@ -1,0 +1,22 @@
+{
+  "name": "@share-doc/host-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/contract.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

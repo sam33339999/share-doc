@@ -1,0 +1,21 @@
+[package]
+name = "sd-core"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+yrs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+hex.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[features]
+default = []
+ts = ["dep:ts-rs"]
+
+[dev-dependencies]
+proptest.workspace = true

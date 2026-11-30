@@ -1,0 +1,82 @@
+//! Electron（main process）用的 Node-API 綁定。
+//! 走 Node-API，ABI 穩定：同一個 .node 檔在 Node 26 和 Electron 內建的 Node 24 都能載入。
+
+use std::sync::Mutex;
+
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+use sd_core::Workspace;
+use sd_storage::SqliteStore;
+
+fn to_napi(e: sd_core::Error) -> napi::Error {
+    napi::Error::from_reason(e.to_string())
+}
+
+#[napi(object)]
+pub struct JsBlobRef {
+    pub id: String,
+    pub mime: String,
+    pub size: u32,
+}
+
+#[napi(object)]
+pub struct JsBlob {
+    pub mime: String,
+    pub data: Buffer,
+}
+
+#[napi]
+pub struct NativeWorkspace {
+    inner: Mutex<Workspace>,
+}
+
+#[napi]
+impl NativeWorkspace {
+    /// 打開（或建立）位於 `path` 的 SQLite workspace。
+    #[napi(factory)]
+    pub fn open(path: String) -> Result<Self> {
+        let store = SqliteStore::open(path).map_err(to_napi)?;
+        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))) })
+    }
+
+    /// 只存在記憶體裡的 workspace（測試用）。
+    #[napi(factory)]
+    pub fn open_in_memory() -> Result<Self> {
+        let store = SqliteStore::open_in_memory().map_err(to_napi)?;
+        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))) })
+    }
+
+    fn ws(&self) -> std::sync::MutexGuard<'_, Workspace> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    #[napi]
+    pub fn load_doc(&self, id: String) -> Result<Buffer> {
+        Ok(self.ws().load_doc(&id).map_err(to_napi)?.into())
+    }
+
+    #[napi]
+    pub fn apply_update(&self, id: String, update: Buffer) -> Result<()> {
+        self.ws().apply_update(&id, &update).map_err(to_napi)
+    }
+
+    #[napi]
+    pub fn list_docs(&self) -> Result<Vec<String>> {
+        self.ws().list_docs().map_err(to_napi)
+    }
+
+    #[napi]
+    pub fn put_blob(&self, data: Buffer, mime: String) -> Result<JsBlobRef> {
+        let r = self.ws().put_blob(&data, &mime).map_err(to_napi)?;
+        Ok(JsBlobRef { id: r.id, mime: r.mime, size: r.size })
+    }
+
+    #[napi]
+    pub fn get_blob(&self, id: String) -> Result<Option<JsBlob>> {
+        Ok(self
+            .ws()
+            .get_blob(&id)
+            .map_err(to_napi)?
+            .map(|(mime, data)| JsBlob { mime, data: data.into() }))
+    }
+}

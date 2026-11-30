@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 74b59078521ca9a2bfdb1cf6810737f43db8aec1e71347df3b88475d35df0dfd # shrinks to base = [], a = [Insert(0, "中"), Delete(0, 1), Insert(0, " ")], b = []
+cc c2363303325af6c173917e5a3ade58948ce0c43c21c1c7de8c0b43fb8236e1c7 # shrinks to a = [Insert(0, "a")], b = [Insert(0, "中中"), Insert(10129631, "文")]
+cc 4fcf0702fc503acd7df8e26887c514125acb0bd1b7232c7081154ea50018335d # shrinks to base = [], a = [SetProp("c", 80420768030291072)], b = []

@@ -1,0 +1,12 @@
+{
+  "app": { "name": "share-doc", "loading": "載入中…" },
+  "workspace": {
+    "default": "我的工作區",
+    "switch": "切換工作區",
+    "create": "建立工作區",
+    "rename": "重新命名工作區",
+    "namePlaceholder": "工作區名稱"
+  },
+  "common": { "ok": "確定", "cancel": "取消", "save": "儲存", "delete": "刪除", "rename": "重新命名", "close": "關閉" },
+  "error": { "generic": "發生錯誤：{{message}}" }
+}

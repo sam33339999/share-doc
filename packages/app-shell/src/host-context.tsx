@@ -1,0 +1,38 @@
+import { DocRegistry, type Host } from '@share-doc/host-api'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import type * as Y from 'yjs'
+
+interface HostContextValue {
+  host: Host
+  registry: DocRegistry
+}
+
+const HostContext = createContext<HostContextValue | null>(null)
+
+export function HostProvider({ host, children }: { host: Host; children: ReactNode }) {
+  const [value] = useState(() => ({ host, registry: new DocRegistry(host) }))
+  return <HostContext.Provider value={value}>{children}</HostContext.Provider>
+}
+
+export function useHost() {
+  const v = useContext(HostContext)
+  if (!v) throw new Error('useHost 必須放在 HostProvider 裡面')
+  return v
+}
+
+/** 取得某份文件的 Y.Doc；元件卸載時自動 release。 */
+export function useYDoc(docId: string | null): Y.Doc | null {
+  const { registry } = useHost()
+  const [doc, setDoc] = useState<Y.Doc | null>(null)
+  useEffect(() => {
+    if (!docId) return
+    let alive = true
+    setDoc(null)
+    void registry.acquire(docId).then((d) => alive && setDoc(d))
+    return () => {
+      alive = false
+      registry.release(docId)
+    }
+  }, [docId, registry])
+  return doc
+}

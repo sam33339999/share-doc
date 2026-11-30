@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": { "@share-doc/ui-kit/*": ["./src/*"] }
+  },
+  "include": ["src"]
+}

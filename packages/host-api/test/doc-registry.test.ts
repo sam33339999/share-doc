@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { DocRegistry, HOST_ORIGIN } from '../src/doc-registry'
+import type { Host } from '../src/host'
+
+function fakeHost() {
+  const pushed: Uint8Array[] = []
+  const listeners = new Map<string, (u: Uint8Array) => void>()
+  const host: Host = {
+    platform: 'web',
+    listWorkspaces: async () => [],
+    createWorkspace: async (name) => ({ id: 'w', name, createdAt: 0 }),
+    renameWorkspace: async () => {},
+    openWorkspace: async () => {},
+    openDoc: async () => Y.encodeStateAsUpdate(new Y.Doc()),
+    pushUpdate: async (_id, u) => void pushed.push(u),
+    onUpdate: (id, cb) => {
+      listeners.set(id, cb)
+      return () => listeners.delete(id)
+    },
+    putBlob: async () => ({ id: 'x', mime: 'x', size: 0 }),
+    getBlob: async () => null,
+  }
+  return { host, pushed, listeners }
+}
+
+describe('DocRegistry', () => {
+  it('同一份文件只有一個實例', async () => {
+    const { host } = fakeHost()
+    const reg = new DocRegistry(host)
+    const [a, b] = await Promise.all([reg.acquire('n'), reg.acquire('n')])
+    expect(a).toBe(b)
+  })
+
+  it('本地修改會送出，Host 來的修改不會被送回去', async () => {
+    const { host, pushed, listeners } = fakeHost()
+    const reg = new DocRegistry(host)
+    const doc = await reg.acquire('n')
+    doc.getText('body').insert(0, 'local')
+    await reg.flush()
+    expect(pushed).toHaveLength(1)
+
+    const remote = new Y.Doc()
+    remote.getText('body').insert(0, 'remote ')
+    listeners.get('n')!(Y.encodeStateAsUpdate(remote))
+    await reg.flush()
+    expect(pushed).toHaveLength(1)
+    expect(doc.getText('body').toString()).toContain('remote')
+    expect(HOST_ORIGIN).toBeTypeOf('symbol')
+  })
+
+  it('最後一個使用者 release 後才銷毀', async () => {
+    const { host, listeners } = fakeHost()
+    const reg = new DocRegistry(host)
+    await reg.acquire('n')
+    await reg.acquire('n')
+    reg.release('n')
+    expect(listeners.has('n')).toBe(true)
+    reg.release('n')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(listeners.has('n')).toBe(false)
+  })
+})

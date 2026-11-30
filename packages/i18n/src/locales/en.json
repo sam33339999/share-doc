@@ -1,0 +1,12 @@
+{
+  "app": { "name": "share-doc", "loading": "Loading…" },
+  "workspace": {
+    "default": "My workspace",
+    "switch": "Switch workspace",
+    "create": "Create workspace",
+    "rename": "Rename workspace",
+    "namePlaceholder": "Workspace name"
+  },
+  "common": { "ok": "OK", "cancel": "Cancel", "save": "Save", "delete": "Delete", "rename": "Rename", "close": "Close" },
+  "error": { "generic": "Something went wrong: {{message}}" }
+}

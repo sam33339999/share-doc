@@ -1,0 +1,53 @@
+import { defaultKeymap, indentWithTab } from '@codemirror/commands'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { EditorState, type Extension } from '@codemirror/state'
+import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view'
+import { useEffect, useRef } from 'react'
+import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
+import * as Y from 'yjs'
+import { editorTheme } from './theme'
+
+export interface MarkdownEditorProps {
+  /** 要綁定的 Y.Text（Note Doc 的 `body`）。 */
+  text: Y.Text
+  placeholder?: string
+  /** 額外的 CodeMirror extension（live preview 等）。 */
+  extensions?: Extension[]
+  autoFocus?: boolean
+  className?: string
+}
+
+export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFocus, className }: MarkdownEditorProps) {
+  const host = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!host.current) return
+    const undoManager = new Y.UndoManager(text)
+    const view = new EditorView({
+      parent: host.current,
+      state: EditorState.create({
+        doc: text.toString(),
+        extensions: [
+          // 復原和重做交給 Y.UndoManager（只復原自己的修改），不用 CodeMirror 的 history。
+          keymap.of([...yUndoManagerKeymap, ...defaultKeymap, indentWithTab]),
+          drawSelection(),
+          EditorView.lineWrapping,
+          markdown({ base: markdownLanguage }),
+          yCollab(text, null, { undoManager }),
+          editorTheme,
+          ph ? placeholder(ph) : [],
+          ...extensions,
+        ],
+      }),
+    })
+    if (autoFocus) view.focus()
+    return () => {
+      view.destroy()
+      undoManager.destroy()
+    }
+    // extensions 只在建立時讀取；要換 extension 請換 key 重建元件。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text])
+
+  return <div ref={host} className={className} data-region="editor" data-testid="markdown-editor" />
+}

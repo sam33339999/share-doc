@@ -1,0 +1,32 @@
+// renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
+import type { Blob, BlobRef, Host, WorkspaceInfo } from '@share-doc/host-api'
+
+interface SdBridge {
+  call(method: string, ...args: unknown[]): Promise<unknown>
+  onUpdate(cb: (docId: string, update: Uint8Array) => void): () => void
+}
+
+export function createElectronHost(bridge: SdBridge = (globalThis as unknown as { sdBridge: SdBridge }).sdBridge): Host {
+  if (!bridge) throw new Error('找不到 sdBridge：preload 沒有載入？')
+  const call = <T>(m: string, ...a: unknown[]) => bridge.call(m, ...a) as Promise<T>
+  const subs = new Map<string, Set<(u: Uint8Array) => void>>()
+  bridge.onUpdate((docId, update) => subs.get(docId)?.forEach((cb) => cb(update)))
+
+  return {
+    platform: 'desktop',
+    listWorkspaces: () => call<WorkspaceInfo[]>('listWorkspaces'),
+    createWorkspace: (name) => call<WorkspaceInfo>('createWorkspace', name),
+    renameWorkspace: (id, name) => call<void>('renameWorkspace', id, name),
+    openWorkspace: (id) => call<void>('openWorkspace', id),
+    openDoc: (docId) => call<Uint8Array>('openDoc', docId),
+    pushUpdate: (docId, update) => call<void>('pushUpdate', docId, update),
+    onUpdate: (docId, cb) => {
+      let set = subs.get(docId)
+      if (!set) subs.set(docId, (set = new Set()))
+      set.add(cb)
+      return () => set.delete(cb)
+    },
+    putBlob: (data, mime) => call<BlobRef>('putBlob', data, mime),
+    getBlob: (id) => call<Blob | null>('getBlob', id),
+  }
+}

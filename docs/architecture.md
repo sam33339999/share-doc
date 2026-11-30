@@ -1,0 +1,230 @@
+# share-doc 架構設計（機制層）
+
+> 狀態：機制層定案（2026-11-30）。功能範圍另見 MVP 規劃。
+
+## 1. 設計原則
+
+- **本地優先**：本地資料是主要來源，遠端只是可插拔的同步目標。離線是預設狀態。
+- **即時協作**：以 CRDT 為核心，多人、多裝置同時編輯會自動合併，不產生衝突檔。
+- **可選的 E2EE**：每個 workspace 可以選擇開啟端對端加密（預設開啟）。
+- **伺服器可以自架**：Relay 由任何人部署，協定公開並有版本號。
+- **一份核心，處處可用**：Rust core 同時跑在伺服器、桌面、手機、Web。
+
+## 2. 整體架構
+
+```
+┌──────────────── Client（桌面 / 手機 / Web）────────────────┐
+│ UI（TS）：CodeMirror 6 + y-codemirror、Database 檢視、        │
+│           GIF 播放器、pele（Mermaid）                        │
+│   └─ 只依賴 Host API（TS 介面）                              │
+│ ─────────────────────────────────────────────────────────── │
+│ Host 實作：host-electron（napi-rs）/ host-capacitor（uniffi）│
+│            / host-wasm                                     │
+│ ─────────────────────────────────────────────────────────── │
+│ Rust core：doc / crypto / sync / serialize / media / storage│
+└──────────┬──────────────────────────────────┬──────────────┘
+           │ WebSocket（同步 + awareness）       │ HTTPS（blob）
+┌──────────▼──────────────────────────────────▼──────────────┐
+│ Relay（Rust，可以自架）：Auth、權限、update log、blob、       │
+│   快照合併*、搜尋*、GitHub Bridge*   （* 只適用非 E2EE 的 workspace）│
+└────────────────────────────────────────────────────────────┘
+```
+
+## 3. 資料模型
+
+### 3.1 Workspace Doc
+- 檔案樹（資料夾、Note、Database）、metadata 索引、成員清單（在 E2EE 下是加密的）。
+
+### 3.2 Note Doc（每篇一份，需要時才載入）
+- `body: Y.Text`：Markdown 原始碼。
+- `props: Y.Map`：結構化屬性，匯出時轉成 frontmatter。
+- 附件只存參照：`blob:<id>`。
+
+### 3.3 Database Doc
+- `schema: Y.Map<propId, {name, type, options}>`
+  - type：text / number / select / multi_select / date / checkbox / person / url / file / relation / rollup / formula
+- `rows: Y.Map<rowId, Y.Map<propId, value>>`：所有列的屬性值都放在這份 doc。
+- 排序：每一列帶 fractional index。
+- `views: Y.Map<viewId, {type, filter, sort, group, visibleProps, widths}>`
+  - type：table / board / calendar / gallery / list
+  - 共用的檢視存在 Doc 裡；個人暫時調整的檢視只存在本地。
+- 每一列點開後的正文 = 一份獨立的 Row Page Doc（`body: Y.Text`），需要時才載入。
+
+規則：
+- 屬性值以 `propId` 當 key，改欄位名稱不影響資料。
+- 修改 schema 時不動舊資料，讀取時才轉型，失敗就標示為無效值。
+- formula 和 rollup 不存結果，由客戶端計算。
+- relation 存 rowId，可以跨 database；對方被刪除時顯示「已失效」。
+
+### 3.3.1 查詢與計算（Database 引擎）
+- 分層：**CRDT 負責合併和同步（正確性）→ Rust 求值器負責查詢和計算（只讀）→（之後）DuckDB 負責分析（只讀）**。
+- MVP：資料放在記憶體裡，用 Rust 計算（`crates/core/db`）。
+  - `query`：Query IR（filter / sort / group / aggregate 的 AST）+ 執行器。
+  - `relation`：雙向的 relation 索引。
+  - `rollup`：relation + 聚合函式。
+  - `formula`：自訂語言（parser → 型別檢查 → 求值器），有依賴關係圖、偵測循環引用、只重算有變動的部分。
+- 範圍：P0 做 relation、rollup、基本 formula（運算、`if`、字串、日期、`prop()`）；P1 做 list 函式（`map`、`filter`、`let`、`current`）。
+- DuckDB：MVP 不採用（少量寫入慢、wasm 很大、擴充套件預設從網路下載、手機支援不明）。等做 server sync 時再評估要不要用在分析和 Parquet 匯出，接法是把 Query IR 翻譯成 SQL。DuckDB 永遠不參與合併。
+
+### 3.4 Blob（圖片、GIF、檔案）
+- 不進 CRDT，以內容定址且不可修改。
+- ID：
+  - 非 E2EE：`sha256(內容)`
+  - E2EE：`HMAC(workspace key, 內容)`，避免外人用已知檔案確認 workspace 裡有它。
+- 離線時先放在本地的待上傳佇列，連上線後補傳。本地有快取。
+- 衍生資料（GIF 時間軸、縮圖）存成附屬 blob，跟原始 blob 綁在一起。
+
+## 4. 本地儲存
+
+| 平台 | 儲存 |
+|---|---|
+| 桌面（Electron） | SQLite（Rust 端） |
+| 手機（Capacitor） | SQLite（Rust 端，原生）。**不要用 IndexedDB**，iOS 可能會清掉 |
+| Web | IndexedDB / OPFS（由 wasm 端提供） |
+
+存放內容：update log 加定期合併的快照、blob 快取、搜尋索引、同步狀態。
+
+## 4.1 磁碟格式與 Markdown 鏡像（決定：方案 B）
+- SQLite 是正本（CRDT 的 update log + 快照）。
+- 桌面版另外**持續鏡像一份唯讀的 `.md` 資料夾**，格式跟匯出一樣，每次修改後過一小段時間就寫出。外部工具（其他編輯器、git、grep）讀得到。
+- 外部對鏡像資料夾的修改**不會被讀回來**。雙向同步跟 GitHub 雙向同步一起做（v2）。
+- 時程：P0 先做手動匯出和匯入；鏡像放 P1。
+
+## 4.2 全文搜尋（決定：在 Rust 裡自己做 n-gram 索引）
+- 放在 `crates/core/search`。桌面版和 Web 版用同一份程式碼，行為一致。
+- 分詞：CJK 字元切成 bigram（必要時加上單字）；拉丁文字依單字切開、轉小寫，並做 prefix 比對。
+- 索引存放：透過 storage 介面，桌面版存 SQLite 的資料表，Web 版存 IndexedDB。
+- 每份文件修改後只更新它自己的索引；查詢時再用原文確認，排除 n-gram 誤判的結果。
+- 之後 E2EE 版的搜尋也在客戶端，可以直接沿用。
+
+## 5. 同步
+
+- 協定：以 y-sync 為基礎（用 state vector 算出差異），走 WebSocket，另有 awareness（游標、在線狀態）。
+- 所有訊息都包在 **payload envelope** 裡（有版本號，加密與否都用同一種格式）。
+- 連線時協商協定版本，確保第三方伺服器能跟新版客戶端相容。
+- 離線期間的修改，連線後自動合併。
+
+### 5.1 UI 與 core 的雙文件模型
+- Rust 端（yrs）的文件是正本，負責持久化、加密、同步。
+- UI 端（Yjs）的文件只是給編輯器用的副本。兩邊透過 Host API 交換二進位 update。
+- 要標記每筆 update 的來源，避免同一筆在兩邊之間來回傳。
+
+## 6. E2EE
+
+### 6.1 金鑰
+- 帳號：Identity Key（X25519）。私鑰用恢復密語（Argon2id）加密後備份到 Relay。
+- 裝置：Device Key。新裝置由舊裝置授權，或輸入恢復密語。
+- Workspace：對稱金鑰（XChaCha20-Poly1305），有世代號；用每位成員的公鑰各包一份。
+- 私鑰存在系統鑰匙圈，**只放在 Rust 端，不交給 renderer 的 JS**。
+
+### 6.2 行為
+- Yjs update 和 awareness 都逐筆加密，Relay 只負責保存和轉送。
+- 快照合併由客戶端做（加密後上傳，並標記「取代到第 N 筆」）。
+- 搜尋、Database 查詢都在客戶端做。
+- GitHub Bridge 只能在客戶端跑。推上 GitHub 的是**明文**，開啟時要提醒使用者。
+- 踢出成員時換金鑰（產生新世代）。對方之前已經讀過的內容收不回來。
+- 分享連結：金鑰放在 URL 的 `#` 後面，不會送到伺服器。
+- 伺服器仍然看得到的 metadata：誰、什麼時間、資料大小、文件數量。
+- 參考：secsync。
+
+### 6.3 E2EE 與非 E2EE 的能力差異
+
+| 能力 | E2EE | 非 E2EE |
+|---|---|---|
+| 快照合併 | 客戶端 | 伺服器 |
+| 全文搜尋 | 客戶端 | 伺服器 + 客戶端 |
+| GitHub Bridge | 客戶端（Electron） | 伺服器 Worker |
+| 忘記金鑰時救回 | 不可能 | 可以 |
+
+## 7. Relay（可以自架）
+
+- Rust：axum + tokio、yrs、sqlx（SQLite / Postgres）、object_store（本機磁碟 / S3）、tantivy、gix。
+- 交付方式：單一執行檔 + Docker image；`config.yaml` + 環境變數；`docker compose up` 就能啟動。
+- 帳號：伺服器內建帳號（email + 密碼 / magic link），可選擇接 OIDC。
+- 客戶端可以同時登入多台伺服器；一個 workspace 屬於一台伺服器；v1 不做跨伺服器聯邦。
+- 權限：workspace 或 doc 層級分 owner / editor / viewer，另有分享連結；在 WebSocket 握手時檢查。
+- 營運：配額、限流、註冊模式（開放 / 只限邀請）、管理員介面。
+- 搬家與備份：匯出和匯入整個 workspace（快照 + blob 打包）。
+
+## 8. GitHub Bridge
+
+- v1：單向匯出（等使用者停止編輯一段時間後批次 commit）+ 手動匯入（對上次匯出的版本算 diff，再套回 Doc）。
+- v2：雙向同步。
+- 在哪裡跑：
+  - 伺服器 Worker：用 GitHub App，由每台伺服器的管理員自行註冊；只適用非 E2EE 的 workspace。
+  - 客戶端（Electron）：用 gix。給 E2EE workspace 或沒有 Relay 的使用者。
+
+匯出格式：
+```
+<note>.md                       frontmatter（props）+ body
+<database>/_database.yaml       schema + views（可參考 Obsidian Bases 的格式）
+<database>/<row-title>.md       每一列：frontmatter（屬性）+ 正文
+assets/<blob-id>.<ext>
+assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
+```
+
+## 9. 媒體：GIF 時間軸
+
+- 上傳時在客戶端解碼（Rust 的 `gif` crate），按每一格的停留時間累加出時間軸。
+  - 停留時間 ≤ 10ms 的格子當成 100ms，跟瀏覽器的播放行為一致。
+  - 要正確處理 disposal method，把局部變化疊回前一格。
+- 產生縮圖 sprite；每隔 N 格存一張完整畫面當作跳轉點，避免全部解碼吃光記憶體。
+- 自動切段落：比較相鄰兩格的差異，加上畫面停住的判斷；使用者可以修改段落名稱和位置（存在 Y.Map，可以協作）。
+- 播放器：canvas、時間軸拖曳、滑過預覽縮圖、逐格前進後退、調整速度。
+- 可以連到某個時間點：`blob:<id>#t=3.2`、`#frame=42`。
+- 之後的優化：另外轉一份 MP4 / WebM。
+
+## 10. 客戶端外殼
+
+| 平台 | 外殼 | 接 Rust core 的方式 |
+|---|---|---|
+| 桌面 | Electron | napi-rs（main process 或 utilityProcess） |
+| 手機 | Capacitor（備案：Tauri 2） | uniffi → Swift / Kotlin plugin |
+| Web | 瀏覽器 | wasm |
+
+選型理由：桌面版固定用 Chromium，避開 WebKit 碎片化（參考 OpenCode、Conductor 從 Tauri 換回 Electron 的案例）。iOS 一定是 WebKit，所以手機版 UI 做得精簡一點，CI 也要加 WebKit 的端對端測試。
+
+### Electron 要求
+- 安全：`nodeIntegration: false`、`contextIsolation: true`、`sandbox: true`；renderer 只能透過 preload 暴露的 Host API 做事。
+- 啟動速度：`ready-to-show` 或骨架畫面、需要時才載入頁面、V8 code cache、main process 保持精簡。
+- IPC：用 `MessagePort` 傳送 `Uint8Array`（直接轉移所有權）。
+
+### Host API（草案）
+```ts
+interface Host {
+  openDoc(id: string): Promise<Uint8Array>;            // 初始快照
+  pushUpdate(id: string, update: Uint8Array): void;
+  onUpdate(id: string, cb: (u: Uint8Array) => void): () => void;
+  putBlob(data: Uint8Array, mime: string): Promise<BlobRef>;
+  getBlob(ref: BlobRef): Promise<Uint8Array>;
+  search(query: string): Promise<Hit[]>;
+  // auth、workspace、成員、金鑰相關介面待定
+}
+```
+
+## 11. Repo 結構（預定）
+
+```
+crates/
+├─ core         doc、crypto、sync、serialize、media（純 Rust，不碰 IO）
+├─ storage      儲存介面 + SQLite 實作
+├─ server       Relay（axum）
+├─ bridge-git   GitHub Bridge（伺服器和客戶端共用）
+└─ bindings/
+   ├─ wasm
+   ├─ napi       → Electron
+   └─ uniffi     → Capacitor plugin
+packages/
+├─ ui             TS UI
+├─ host-electron
+├─ host-capacitor
+└─ host-wasm
+apps/
+├─ desktop        Electron
+├─ mobile         Capacitor
+└─ web
+```
+
+## 12. 授權（決定）
+- 整個專案採 **AGPL-3.0**。
+- 目前的依賴（pele、Yjs、yrs、rusqlite、napi-rs、shadcn、Tailwind、TanStack）都是 MIT 授權，可以併入 AGPL 的專案。新增依賴時要確認授權相容（避免 GPL 不相容或專有授權）。

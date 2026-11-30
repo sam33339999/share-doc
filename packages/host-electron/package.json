@@ -1,0 +1,28 @@
+{
+  "name": "@share-doc/host-electron",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {
+    "./backend": "./src/backend.ts",
+    "./bridge": "./src/bridge.ts",
+    "./preload": "./src/preload.ts",
+    "./renderer": "./src/renderer.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@share-doc/host-api": "workspace:*",
+    "@share-doc/native": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "electron": "45.5.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "yjs": "13.6.33"
+  }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "sd-bindings-napi"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sd-core = { path = "../core" }
+sd-storage = { path = "../storage" }
+napi = { version = "3", default-features = false, features = ["napi8"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"

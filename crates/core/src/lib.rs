@@ -1,0 +1,13 @@
+//! share-doc core：文件模型、儲存介面、工作區管理。
+//!
+//! 這個 crate 不直接碰 IO；持久化透過 [`store::Store`] 介面注入。
+
+pub mod blob;
+pub mod error;
+pub mod schema;
+pub mod store;
+pub mod workspace;
+
+pub use error::{Error, Result};
+pub use store::{MemoryStore, Store};
+pub use workspace::Workspace;

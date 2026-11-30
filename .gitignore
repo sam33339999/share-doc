@@ -1,0 +1,15 @@
+node_modules/
+dist/
+out/
+target/
+*.node
+.turbo/
+coverage/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+/release/
+crates/bindings-napi/index.js
+crates/bindings-napi/index.d.ts
+packages/host-wasm/pkg/

@@ -1,0 +1,9 @@
+[package]
+name = "sd-storage"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+sd-core = { path = "../core" }
+rusqlite.workspace = true

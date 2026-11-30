@@ -1,0 +1,23 @@
+// 在 Node 26 下跑契約測試：renderer Host → 假的 bridge（直接呼叫 dispatch）→ DesktopBackend → napi → Rust。
+// 真正經過 Electron IPC 的路徑由 apps/desktop 的 E2E 測試驗證。
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll } from 'vitest'
+import { runHostContract } from '@share-doc/host-api/contract'
+import { DesktopBackend } from '../src/backend'
+import { dispatch } from '../src/bridge'
+import { createElectronHost } from '../src/renderer'
+
+const dirs: string[] = []
+afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
+
+runHostContract('electron（napi）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sd-host-electron-'))
+  dirs.push(dir)
+  const backend = new DesktopBackend(dir)
+  return createElectronHost({
+    call: async (m, ...a) => structuredClone(dispatch(backend, m, structuredClone(a))),
+    onUpdate: (cb) => backend.onUpdate(cb),
+  })
+})

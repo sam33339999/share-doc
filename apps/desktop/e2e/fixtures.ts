@@ -1,0 +1,37 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+
+export const MAIN = join(__dirname, '..', 'out', 'main', 'index.js')
+
+/** Linux 上沒有顯示器時（CI、SSH）改用 headless 的 Ozone 後端。 */
+function extraArgs() {
+  if (process.platform !== 'linux') return []
+  const args = ['--no-sandbox']
+  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    // headless 預設螢幕只有 1×1，要指定大小，否則所有元素都在可視範圍外。
+    args.push('--ozone-platform=headless', '--ozone-override-screen-size=1280,820')
+  }
+  return args
+}
+
+export interface Launched {
+  app: ElectronApplication
+  page: Page
+  userData: string
+}
+
+export async function launch(userData?: string): Promise<Launched> {
+  const dir = userData ?? mkdtempSync(join(tmpdir(), 'sd-e2e-'))
+  const app = await electron.launch({
+    args: [MAIN, ...extraArgs()],
+    env: { ...process.env, SD_USER_DATA: dir, NODE_ENV: 'production' },
+  })
+  const page = await app.firstWindow()
+  return { app, page, userData: dir }
+}
+
+export function cleanup(dir: string) {
+  rmSync(dir, { recursive: true, force: true })
+}

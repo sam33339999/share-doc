@@ -1,0 +1,22 @@
+{
+  "name": "@share-doc/native",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "napi": {
+    "binaryName": "share-doc-native",
+    "targets": ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+  },
+  "scripts": {
+    "build": "napi build --platform --release --no-const-enum",
+    "build:debug": "napi build --platform",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.11.1",
+    "yjs": "13.6.33",
+    "vitest": "5.1.2"
+  }
+}

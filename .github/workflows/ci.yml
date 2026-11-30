@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust（版本由 rust-toolchain.toml 決定）
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Rust 測試
+        run: cargo nextest run --workspace
+
+      - name: 建置（napi、wasm、Electron）
+        run: pnpm build
+
+      - name: 型別檢查
+        run: pnpm typecheck
+
+      - name: 單元與契約測試
+        run: pnpm test
+
+      - name: 安裝 Playwright 瀏覽器
+        run: pnpm --filter @share-doc/desktop exec playwright install --with-deps chromium
+
+      - name: Electron E2E
+        run: pnpm --filter @share-doc/desktop test:e2e
