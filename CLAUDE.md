@@ -18,5 +18,6 @@
   分類用 新增 / 變更 / 修正 / 移除 / 安全性 / 開發。寫「使用者會注意到什麼」，不是實作細節。
 - 不要手動改各處的版本號；發布用 `pnpm release <patch|minor|major>`（更新所有 `package.json`、`Cargo.toml`、`Cargo.lock`），
   然後 commit「發布 vX.Y.Z」並打 tag `vX.Y.Z`。CI 會檢查各處版本號一致（`node scripts/version.mjs check`）。
+- 專案的 Stop hook（`.claude/settings.json` → `scripts/hooks/changelog-check.mjs`）會在結束回合時檢查：改了 `apps/*/src`、`packages/*/src`、`crates/*/src` 卻沒在「未發布」新增項目就擋下來；真的不需要寫時說明理由再結束一次即可。
 - 同步協定（`crates/core/src/sync.rs` 的 `PROTOCOL_VERSION`）、匯出格式這種跨版本互通的格式有自己的版本號，改了要在更新紀錄寫清楚。
 

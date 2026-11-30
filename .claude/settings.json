@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/hooks/changelog-check.mjs\"",
+            "timeout": 30,
+            "statusMessage": "檢查更新紀錄和版本號…"
+          }
+        ]
+      }
+    ]
+  }
+}
