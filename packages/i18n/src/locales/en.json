@@ -185,6 +185,18 @@
     "dark": "Dark",
     "system": "System"
   },
+  "settings": {
+    "title": "Settings",
+    "description": "Appearance and app information",
+    "appearance": "Appearance",
+    "about": "About",
+    "version": "Version",
+    "platform": "Platform",
+    "platforms": {
+      "desktop": "Desktop",
+      "web": "Web"
+    }
+  },
   "common": {
     "ok": "OK",
     "cancel": "Cancel",

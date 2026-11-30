@@ -6,6 +6,7 @@ import { Database, FilePlus, FolderPlus, Search, TextSearch } from 'lucide-react
 import type { ReactNode } from 'react'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
+import { SettingsButton } from './SettingsDialog'
 import { SyncIndicator } from './SyncPanel'
 import { ThemeToggle } from './ThemeToggle'
 import { TrashSection } from './TrashSection'
@@ -56,6 +57,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
       </ScrollArea>
       <TrashSection />
       <div className="flex items-center gap-1 border-t p-2">
+        <SettingsButton />
         <ThemeToggle />
         {footer}
         <div className="flex-1" />

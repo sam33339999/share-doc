@@ -6,7 +6,6 @@ import {
 } from '@share-doc/ui-kit/components/dropdown-menu'
 import { ChevronsUpDown } from 'lucide-react'
 import { useState } from 'react'
-import { APP_VERSION } from '../version'
 import { PromptDialog } from './PromptDialog'
 import { GitHubDialog, GitHubImportDialog } from './GitHubPanel'
 import { JoinDialog } from './SyncPanel'
@@ -75,10 +74,6 @@ export function WorkspaceSwitcher(props: {
               {props.current.mirror ? t('mirror.stop') : `${t('mirror.start')}…`}
             </DropdownMenuItem>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground" data-testid="app-version">
-            share-doc v{APP_VERSION}
-          </DropdownMenuLabel>
         </DropdownMenuContent>
       </DropdownMenu>
       <PromptDialog

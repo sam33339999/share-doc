@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 const editor = (page: Page) => page.locator('[data-testid="markdown-editor"] .cm-content')
@@ -24,6 +25,20 @@ test('建立筆記，重新整理後內容還在（IndexedDB）', async ({ page 
   await page.reload()
   await expect(page.getByTestId('note-title')).toHaveValue('網頁筆記')
   await expect(editor(page)).toContainText('存在瀏覽器裡的內容 ✅')
+})
+
+test('設定頁：版本號、平台、切換主題', async ({ page }) => {
+  await page.goto('/')
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+  await page.getByTestId('open-settings').click()
+  const dialog = page.getByTestId('settings-dialog')
+  await expect(dialog.getByTestId('app-version')).toHaveText(`v${version}`)
+  await expect(dialog.getByTestId('app-platform')).toHaveText('Web 版')
+  await dialog.getByTestId('settings-theme-dark').click()
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+  await expect(dialog.getByTestId('settings-theme-dark')).toHaveAttribute('aria-checked', 'true')
+  await dialog.getByTestId('settings-theme-light').click()
+  await expect(page.locator('html')).not.toHaveClass(/\bdark\b/)
 })
 
 test('Mermaid、[[連結]] 和圖片在瀏覽器裡也能用', async ({ page }) => {

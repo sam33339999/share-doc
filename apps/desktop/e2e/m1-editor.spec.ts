@@ -141,10 +141,14 @@ test('快速切換（Ctrl+P）', async () => {
 test('建立與切換工作區，資料互相隔離', async () => {
   const { page } = s
   await createNote(page, '工作區一的筆記')
-  await page.getByTestId('workspace-switcher').click()
-  // 選單最下面顯示 App 版本（建置時從 package.json 寫入）
+  // 設定頁顯示 App 版本（建置時從 package.json 寫入）和平台
   const { version } = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }
-  await expect(page.getByTestId('app-version')).toHaveText(`share-doc v${version}`)
+  await page.getByTestId('open-settings').click()
+  await expect(page.getByTestId('app-version')).toHaveText(`v${version}`)
+  await expect(page.getByTestId('app-platform')).toHaveText('桌面版')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('settings-dialog')).toBeHidden()
+  await page.getByTestId('workspace-switcher').click()
   await page.getByRole('menuitem', { name: /建立工作區/ }).click()
   await page.getByRole('dialog').getByRole('textbox').fill('第二個')
   await page.getByRole('dialog').getByRole('button', { name: '建立' }).click()
