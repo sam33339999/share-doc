@@ -1,3 +1,8 @@
 [env]
 # ts-rs：從 Rust 型別產生 TS 型別，放到 host-api（`pnpm gen:types`）
 TS_RS_EXPORT_DIR = { value = "packages/host-api/src/generated", relative = true }
+
+[build]
+# 固定在 repo 內的 target/：packages/host-wasm 的 build script 從 ../../target 讀 .wasm，
+# 這裡蓋掉使用者全域 ~/.cargo/config.toml 的 build.target-dir，見 docs/troubleshooting.md
+target-dir = "target"

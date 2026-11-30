@@ -16,6 +16,7 @@
 
 - 機制設計：[docs/architecture.md](docs/architecture.md)
 - MVP 範圍：[docs/mvp.md](docs/mvp.md)
+- 疑難排解：[docs/troubleshooting.md](docs/troubleshooting.md)
 - 授權：[AGPL-3.0](LICENSE)
 
 ## 開發環境
@@ -23,9 +24,12 @@
 - Node：用 [fnm](https://github.com/Schniz/fnm) 管理，版本寫在 `.node-version`（26）。`fnm use` 之後再執行 pnpm。
 - pnpm：版本鎖在 `package.json` 的 `packageManager`。
 - Rust：版本鎖在 `rust-toolchain.toml`；測試用 `cargo-nextest`（`cargo install cargo-nextest --locked`）。
+  新機器或升級 Rust 版本後，先跑 `rustup toolchain install` 再 build，原因見 [docs/troubleshooting.md](docs/troubleshooting.md)。
+- wasm-bindgen CLI：版本要和 `Cargo.lock` 的 `wasm-bindgen` 一致（`cargo install wasm-bindgen-cli --version 0.2.130 --locked`）。
 
 ```sh
 fnm use
+rustup toolchain install   # 依 rust-toolchain.toml 安裝 Rust（避免 build 時平行下載衝突）
 pnpm install
 pnpm build          # napi addon、各套件、Electron
 pnpm dev:desktop    # 開發模式啟動桌面版
