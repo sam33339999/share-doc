@@ -141,6 +141,22 @@ function Shell({ ext }: { ext: AppExtensions }) {
         await host.setSyncConfig(c)
         setList(await host.listWorkspaces())
       }}
+      onToggleMirror={
+        host.platform === 'desktop'
+          ? async () => {
+              try {
+                const dir = await host.setMirror(!ws.mirror)
+                const all = await host.listWorkspaces()
+                setList(all)
+                setWs(all.find((w) => w.id === ws.id) ?? ws)
+                if (dir) toast.success(t('mirror.started', { dir }))
+                else if (ws.mirror) toast.success(t('mirror.stopped'))
+              } catch (e) {
+                toast.error(t('mirror.failed', { message: e instanceof Error ? e.message : String(e) }))
+              }
+            }
+          : undefined
+      }
       onRename={async (name) => {
         await host.renameWorkspace(ws.id, name)
         const all = await host.listWorkspaces()

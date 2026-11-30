@@ -8,6 +8,8 @@ export interface WorkspaceInfo {
   createdAt: number
   /** 有設定同步時才有。 */
   sync?: SyncConfig
+  /** 桌面版：鏡像資料夾的位置（有開啟時才有）。 */
+  mirror?: string
 }
 
 export interface BlobRef {

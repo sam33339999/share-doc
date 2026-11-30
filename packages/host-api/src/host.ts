@@ -64,6 +64,16 @@ export interface Host {
   /** 訂閱同步狀態；訂閱時會先收到一次目前的狀態。 */
   onSyncStatus(cb: (status: SyncStatus) => void): () => void
 
+  // ── 鏡像資料夾（只有桌面版） ──
+  /** 目前工作區的鏡像資料夾；沒有開啟（或 Web 版）時是 null。 */
+  getMirror(): Promise<string | null>
+  /**
+   * 開啟或關閉鏡像資料夾：持續把工作區寫成唯讀的 Markdown 資料夾（格式跟匯出一樣）。
+   * 開啟時由 Host 讓使用者選資料夾（必須是空的，或之前用過的鏡像資料夾）；取消時回傳 null。
+   * 關閉時不會刪掉已經寫出的檔案。Web 版不支援（會丟出錯誤）。
+   */
+  setMirror(enable: boolean): Promise<string | null>
+
   // ── 匯出、匯入 ──
   /** 目前 workspace 的所有匯出檔案（含 assets）。 */
   exportFiles(): Promise<ExportedFile[]>

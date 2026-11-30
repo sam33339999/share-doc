@@ -7,6 +7,7 @@ import {
   type Backlink, type SearchHit, type SyncConfig, type SyncStatus, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import { SyncClient, type SyncEngine } from '@share-doc/sync-client'
+import { MirrorWriter } from './mirror'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
 import native from '@share-doc/native'
@@ -21,6 +22,7 @@ export class DesktopBackend {
   private current: { id: string; ws: NativeWorkspace } | null = null
   private listeners = new Set<(docId: string, update: Uint8Array) => void>()
   private sync: SyncClient | null = null
+  private mirror: MirrorWriter | null = null
   private syncState: SyncStatus = { state: 'off' }
   private statusListeners = new Set<(s: SyncStatus) => void>()
 
@@ -77,10 +79,12 @@ export class DesktopBackend {
     if (!this.listWorkspaces().some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
     if (this.current?.id === id) return
     this.stopSync()
+    this.stopMirror()
     const dir = this.workspaceDir(id)
     mkdirSync(dir, { recursive: true })
     this.current = { id, ws: native.NativeWorkspace.open(join(dir, 'workspace.sqlite')) }
     this.startSync()
+    this.startMirror()
   }
 
   private ws(): NativeWorkspace {
@@ -95,6 +99,55 @@ export class DesktopBackend {
   pushUpdate(docId: string, update: Uint8Array) {
     this.ws().applyUpdate(docId, Buffer.from(update.buffer, update.byteOffset, update.byteLength))
     this.sync?.pushLocal(docId, update)
+    this.mirror?.schedule()
+  }
+
+  // ── 鏡像資料夾 ──
+
+  getMirror(): string | null {
+    const id = this.current?.id
+    return (id && this.readRegistry().workspaces.find((w) => w.id === id)?.mirror) || null
+  }
+
+  /** 開啟（dir）或關閉（null）鏡像；開啟時立刻寫出一次。 */
+  setMirror(dir: string | null): string | null {
+    const id = this.current?.id
+    if (!id) throw new Error('尚未打開任何 workspace')
+    if (dir) MirrorWriter.check(dir)
+    const r = this.readRegistry()
+    const w = r.workspaces.find((x) => x.id === id)
+    if (!w) throw new Error(`找不到 workspace：${id}`)
+    if (dir) w.mirror = dir
+    else delete w.mirror
+    this.writeRegistry(r)
+    this.stopMirror()
+    this.startMirror()
+    return dir
+  }
+
+  /** 測試用：立刻寫出還沒寫的修改。 */
+  flushMirror() {
+    return this.mirror?.flush() ?? null
+  }
+
+  private startMirror() {
+    const dir = this.getMirror()
+    if (!dir || !this.current) return
+    const ws = this.current.ws
+    this.mirror = new MirrorWriter(dir, () => ({
+      exportWorkspace: () => ws.exportWorkspace(),
+      getBlob: (id) => ws.getBlob(id),
+    }))
+    try {
+      this.mirror.flush()
+    } catch (e) {
+      console.error('[mirror] 寫出失敗', e)
+    }
+  }
+
+  private stopMirror() {
+    this.mirror?.dispose()
+    this.mirror = null
   }
 
   // ── 同步（Relay） ──
@@ -163,7 +216,10 @@ export class DesktopBackend {
       config,
       engine,
       client: 'desktop',
-      onApplied: (docId, update) => this.emitUpdate(docId, update),
+      onApplied: (docId, update) => {
+        this.emitUpdate(docId, update)
+        this.mirror?.schedule()
+      },
       onStatus: (s) => this.setSyncState(s),
     })
     this.sync.start()
@@ -178,6 +234,7 @@ export class DesktopBackend {
   /** 關閉 App 前呼叫。 */
   dispose() {
     this.stopSync()
+    this.stopMirror()
   }
 
   putBlob(data: Uint8Array, mime: string): BlobRef {

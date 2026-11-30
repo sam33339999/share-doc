@@ -18,6 +18,8 @@ export function WorkspaceSwitcher(props: {
   onExport: () => void
   onImport: () => void
   onJoin: (name: string, config: SyncConfig) => Promise<void>
+  /** 只有桌面版有：開啟或關閉鏡像資料夾。 */
+  onToggleMirror?: () => void
 }) {
   const t = useT()
   const [dialog, setDialog] = useState<'create' | 'rename' | 'join' | null>(null)
@@ -58,6 +60,11 @@ export function WorkspaceSwitcher(props: {
           <DropdownMenuItem onSelect={props.onImport} data-testid="import-workspace">
             {t('transfer.import')}
           </DropdownMenuItem>
+          {props.onToggleMirror && (
+            <DropdownMenuItem onSelect={props.onToggleMirror} data-testid="toggle-mirror" title={props.current.mirror}>
+              {props.current.mirror ? t('mirror.stop') : `${t('mirror.start')}…`}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <PromptDialog

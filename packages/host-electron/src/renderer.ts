@@ -39,6 +39,8 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     gifThumbnails: (blobId, max, height) => call<{ meta: GifThumbsMeta; data: Uint8Array }>('gifThumbnails', blobId, max, height),
     search: (query, limit) => call<SearchHit[]>('search', query, limit),
     backlinks: (title) => call<Backlink[]>('backlinks', title),
+    getMirror: () => call<string | null>('getMirror'),
+    setMirror: (enable) => call<string | null>('setMirror', enable),
     getSyncConfig: () => call<SyncConfig | null>('getSyncConfig'),
     setSyncConfig: (config) => call<void>('setSyncConfig', config),
     onSyncStatus(cb) {

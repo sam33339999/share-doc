@@ -6,6 +6,7 @@ import { DesktopBackend } from './backend'
 export interface Dialogs {
   pickExportDir(): Promise<string | null>
   pickImportDir(): Promise<string | null>
+  pickMirrorDir(): Promise<string | null>
 }
 
 export const CALL_CHANNEL = 'sd:call'
@@ -41,6 +42,13 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
     case 'setSyncConfig': {
       const c = args[0] as { url?: unknown; room?: unknown } | null
       return backend.setSyncConfig(c === null ? null : { url: str(c?.url, 'url'), room: str(c?.room, 'room') })
+    }
+    case 'getMirror':
+      return backend.getMirror()
+    case 'setMirror': {
+      if (args[0] !== true) return backend.setMirror(null)
+      const dir = await dialogs?.pickMirrorDir()
+      return dir ? backend.setMirror(dir) : null
     }
     case 'getSyncStatus':
       return backend.syncStatus()

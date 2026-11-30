@@ -231,6 +231,13 @@
     "failed": "Failed: {{message}}",
     "warnings": "{{count}} warnings, see the developer console"
   },
+  "mirror": {
+    "start": "Mirror to a folder",
+    "stop": "Stop mirroring",
+    "started": "This workspace will be kept as Markdown in {{dir}} (read-only: changes there are not read back)",
+    "stopped": "Mirroring stopped. Files already written are kept.",
+    "failed": "Mirror failed: {{message}}"
+  },
   "sync": {
     "title": "Sync",
     "description": "Sync this workspace with other devices in real time through a relay.",

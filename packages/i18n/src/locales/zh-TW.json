@@ -231,6 +231,13 @@
     "failed": "失敗：{{message}}",
     "warnings": "有 {{count}} 個警告，詳情請看開發者工具"
   },
+  "mirror": {
+    "start": "鏡像到資料夾",
+    "stop": "停止鏡像資料夾",
+    "started": "會持續把這個工作區寫成 Markdown 到 {{dir}}（唯讀，在那裡的修改不會讀回來）",
+    "stopped": "已停止鏡像，已經寫出的檔案留著",
+    "failed": "鏡像失敗：{{message}}"
+  },
   "sync": {
     "title": "同步",
     "description": "透過 Relay 和其他裝置即時同步這個工作區。",

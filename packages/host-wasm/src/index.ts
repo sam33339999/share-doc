@@ -330,6 +330,10 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       set.add(cb)
       return () => set.delete(cb)
     },
+    getMirror: async () => null,
+    async setMirror() {
+      throw new Error('Web 版不支援鏡像資料夾')
+    },
     async getSyncConfig() {
       const w = await ws()
       return (await listWorkspaces()).find((x) => x.id === w.id)?.sync ?? null

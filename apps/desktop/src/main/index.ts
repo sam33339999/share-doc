@@ -47,6 +47,11 @@ const dialogs: Dialogs = {
     const r = await dialog.showOpenDialog(mainWindow!, { title: '匯出到哪個資料夾', properties: ['openDirectory', 'createDirectory'] })
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },
+  async pickMirrorDir() {
+    if (process.env.SD_TEST_MIRROR_DIR) return process.env.SD_TEST_MIRROR_DIR
+    const r = await dialog.showOpenDialog(mainWindow!, { title: '鏡像到哪個資料夾（要是空的）', properties: ['openDirectory', 'createDirectory'] })
+    return r.canceled ? null : (r.filePaths[0] ?? null)
+  },
   async pickImportDir() {
     if (process.env.SD_TEST_IMPORT_DIR) return process.env.SD_TEST_IMPORT_DIR
     const r = await dialog.showOpenDialog(mainWindow!, { title: '選擇要匯入的資料夾', properties: ['openDirectory'] })

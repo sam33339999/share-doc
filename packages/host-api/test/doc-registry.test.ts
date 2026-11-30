@@ -30,6 +30,8 @@ function fakeHost() {
     search: async () => [],
     backlinks: async () => [],
     getSyncConfig: async () => null,
+    getMirror: async () => null,
+    setMirror: async () => null,
     setSyncConfig: async () => {},
     onSyncStatus: () => () => {},
     exportFiles: async () => [],
