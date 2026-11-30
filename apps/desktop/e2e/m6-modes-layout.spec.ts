@@ -180,3 +180,18 @@ test('右鍵選單跟著選取範圍：選多個區塊時可以直接並排', as
   await page.keyboard.press('ControlOrMeta+End')
   expect(await docText(page)).toBe(':::row\n第一段\n|||\n第二段\n|||\n第三段\n:::')
 })
+
+test('程式碼上色：原始碼模式和預覽模式都有顏色', async () => {
+  const { page } = s
+  await createNote(page, '程式碼')
+  await setBody(page, '```ts\nconst answer: number = 42\n```\n\n最後一行')
+  await page.getByTestId('mode-source').click()
+  await expect(editor(page).locator('.sd-tok', { hasText: 'const' })).toBeVisible()
+  await page.getByTestId('mode-preview').click()
+  const tok = page.getByTestId('markdown-preview').locator('pre .sd-tok', { hasText: 'const' })
+  await expect(tok).toBeVisible()
+  // 亮色主題用 --shiki-light 的顏色，不是預設的文字色
+  const [color, light] = await tok.evaluate((el) => [getComputedStyle(el).color, el.style.getPropertyValue('--shiki-light')])
+  expect(light).toMatch(/^#/)
+  expect(color).not.toBe(await page.getByTestId('markdown-preview').evaluate((el) => getComputedStyle(el).color))
+})

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { highlighterVersion, onHighlighterUpdate } from './code-highlight'
 import type { DiagramRenderer } from './diagram'
 import { mountRendered, renderMarkdown, type MountOptions } from './render'
 
@@ -13,12 +14,14 @@ export function MarkdownPreview({ text, diagrams, className, mountMedia, onOpenL
   const ref = useRef<HTMLDivElement>(null)
   const opts = useRef<MountOptions>({})
   opts.current = { mountMedia, onOpenLink }
+  // 程式碼的語言載完後要重畫一次才會上色
+  const hl = useSyncExternalStore(onHighlighterUpdate, highlighterVersion)
   useEffect(() => {
     if (!ref.current) return
     return mountRendered(ref.current, renderMarkdown(text, diagrams), {
       mountMedia: opts.current.mountMedia,
       onOpenLink: (t, k) => opts.current.onOpenLink?.(t, k),
     })
-  }, [text, diagrams])
+  }, [text, diagrams, hl])
   return <div ref={ref} className={`sd-preview sd-reading ${className ?? ''}`} data-region="preview" data-testid="markdown-preview" />
 }

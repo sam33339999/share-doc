@@ -1,6 +1,7 @@
 // 預覽模式（以及混合模式裡的版面容器）用的 Markdown → HTML。
 // markdown-it 關閉原始 HTML（html: false），使用者寫的 HTML 一律跳脫；Mermaid 的 SVG 來自 pele（會過濾危險內容）。
 import MarkdownIt from 'markdown-it'
+import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { parseLayoutTree, type LayoutNode } from './layout'
 
@@ -8,7 +9,8 @@ const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
 function createMd(diagrams: DiagramRenderer) {
-  const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
+  // highlight 回傳空字串時 markdown-it 會自己跳脫原文（文法還沒載入、或不認得的語言）
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false, highlight: highlightHtml })
 
   // ```mermaid → SVG
   const fence = md.renderer.rules.fence!

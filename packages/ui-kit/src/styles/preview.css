@@ -35,6 +35,9 @@
 .sd-preview code { font-family: var(--font-mono); font-size: 0.9em; background: var(--muted); border-radius: 4px; padding: 0.1em 0.3em; }
 .sd-preview pre { background: var(--muted); border-radius: 8px; padding: 12px 16px; overflow-x: auto; }
 .sd-preview pre code { background: transparent; padding: 0; }
+/* 程式碼上色（Shiki）：每個 token 帶 --shiki-light / --shiki-dark，依主題取用；編輯器裡的 code block 也用這個 class */
+.sd-tok { color: var(--shiki-light); }
+.dark .sd-tok { color: var(--shiki-dark); }
 .sd-preview table { border-collapse: collapse; }
 .sd-preview th, .sd-preview td { border: 1px solid var(--border); padding: 4px 10px; }
 .sd-preview th { background: var(--muted); font-weight: 600; }

@@ -4,6 +4,8 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
+import { highlightRefresh } from './code-blocks'
+import { highlighterVersion } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { scanLayout } from './layout'
 import { mountRendered, renderMarkdown } from './render'
@@ -183,11 +185,13 @@ class MermaidWidget extends WidgetType {
 const layoutCleanups = new WeakMap<HTMLElement, () => void>()
 
 class LayoutWidget extends WidgetType {
+  /** 建立時的上色版本：裡面的程式碼語言載完後要重畫。 */
+  readonly highlight = highlighterVersion()
   constructor(readonly source: string, readonly opts: LivePreviewOptions, readonly renderer: DiagramRenderer) {
     super()
   }
   eq(o: LayoutWidget) {
-    return o.source === this.source
+    return o.source === this.source && o.highlight === this.highlight
   }
   toDOM(view: EditorView) {
     const box = document.createElement('div')
@@ -430,7 +434,9 @@ function blockPreview(renderer: DiagramRenderer, opts: LivePreviewOptions) {
   return StateField.define<DecorationSet>({
     create: (state) => buildBlocks(state, renderer, opts),
     update: (value, tr) =>
-      tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus)) ? buildBlocks(tr.state, renderer, opts) : value,
+      tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus) || e.is(highlightRefresh))
+        ? buildBlocks(tr.state, renderer, opts)
+        : value,
     provide: (f) => EditorView.decorations.from(f),
   })
 }

@@ -5,6 +5,7 @@ import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view
 import { useEffect, useRef } from 'react'
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next'
 import * as Y from 'yjs'
+import { codeBlockHighlighting } from './code-blocks'
 import { editorTheme } from './theme'
 
 export interface MarkdownEditorProps {
@@ -37,6 +38,7 @@ export function MarkdownEditor({ text, placeholder: ph, extensions = [], autoFoc
           // 不要內建的 HTML 標籤補完：自動完成只留我們自己的來源（[[、/）。
           markdown({ base: markdownLanguage, completeHTMLTags: false }),
           yCollab(text, null, { undoManager }),
+          codeBlockHighlighting(),
           editorTheme,
           ph ? placeholder(ph) : [],
           ...extensions,
