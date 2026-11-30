@@ -65,4 +65,33 @@ describe('GifPlayer', () => {
     expect(q('gif-frame-label').textContent).toBe(at)
     root.unmount()
   })
+
+  it('拿格子比播放慢時：等畫出來才換下一格，同一格不重複要（不會越堆越多）', async () => {
+    // 每格停留 20ms，但 Host 要 120ms 才給得出來（大張 GIF、main process 忙的時候）
+    const info: GifInfo = { width: 4, height: 2, frameCount: 50, delays: Array(50).fill(20), starts: Array.from({ length: 50 }, (_, i) => i * 20), duration: 1000 }
+    let inFlight = 0
+    let maxInFlight = 0
+    const requested: number[] = []
+    const src: GifSource = {
+      info: async () => info,
+      frame: async (i) => {
+        requested.push(i)
+        maxInFlight = Math.max(maxInFlight, ++inFlight)
+        await new Promise((r) => setTimeout(r, 120))
+        inFlight--
+        return new Uint8Array(4 * 2 * 4)
+      },
+      thumbnails: async () => ({ meta: { frames: [0], thumbWidth: 2, thumbHeight: 1 }, data: new Uint8Array(2 * 1 * 4) }),
+    }
+    const { q, root } = await mount(src, true)
+    await new Promise((r) => setTimeout(r, 1000))
+    const shown = Number(q('gif-canvas').dataset.frame)
+    root.unmount()
+    // 目前這格 + 預先載入的下一格，最多同時兩個
+    expect(maxInFlight).toBeLessThanOrEqual(2)
+    expect(new Set(requested).size, `重複要了同一格：${requested}`).toBe(requested.length)
+    // 播放變慢（約 120ms 一格），但要的格子不會超前畫出來的太多
+    expect(shown).toBeGreaterThan(2)
+    expect(Math.max(...requested)).toBeLessThanOrEqual(shown + 2)
+  })
 })

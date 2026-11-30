@@ -27,7 +27,10 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
   const thumbCanvas = useRef<HTMLCanvasElement | null>(null)
   const [thumbs, setThumbs] = useState<GifThumbsMeta | null>(null)
   const cache = useRef(new FrameCache<ImageData>(60))
-  const drawn = useRef(-1)
+  /** 還在跟 Host 要的格子：同一格不重複要。 */
+  const pending = useRef(new Map<number, Promise<ImageData>>())
+  /** 已經畫在 canvas 上的是第幾格。 */
+  const [shown, setShown] = useState(-1)
   const loops = useRef(0)
 
   useEffect(() => {
@@ -51,13 +54,22 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
   }, [source])
 
   const getFrame = useCallback(
-    async (i: number) => {
+    (i: number): Promise<ImageData> => {
       const hit = cache.current.get(i)
-      if (hit) return hit
-      const rgba = await source.frame(i)
-      const img = new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), info!.width, info!.height)
-      cache.current.set(i, img)
-      return img
+      if (hit) return Promise.resolve(hit)
+      let p = pending.current.get(i)
+      if (!p) {
+        p = source
+          .frame(i)
+          .then((rgba) => {
+            const img = new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), info!.width, info!.height)
+            cache.current.set(i, img)
+            return img
+          })
+          .finally(() => pending.current.delete(i))
+        pending.current.set(i, p)
+      }
+      return p
     },
     [source, info],
   )
@@ -69,8 +81,8 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
     void getFrame(index).then((img) => {
       if (!alive || !canvas.current) return
       canvas.current.getContext('2d')!.putImageData(img, 0, 0)
-      drawn.current = index
       canvas.current.dataset.frame = String(index)
+      setShown(index)
     })
     if (info.frameCount > 1) void getFrame((index + 1) % info.frameCount).catch(() => {})
     return () => {
@@ -78,9 +90,11 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
     }
   }, [index, info, getFrame])
 
-  // 播放：等這一格停留的時間到了，再換下一格
+  // 播放：這一格「真的畫出來之後」停留它的時間，再換下一格。
+  // 不等畫完就換的話，拿格子比播放慢時（大張 GIF、機器忙）要求會越堆越多，整個程式被拖垮；
+  // 等畫完則只是播得比較慢。
   useEffect(() => {
-    if (!info || !playing || info.frameCount < 2) return
+    if (!info || !playing || info.frameCount < 2 || shown !== index) return
     const timer = setTimeout(() => {
       setIndex((i) => {
         const next = (i + 1) % info.frameCount
@@ -95,7 +109,7 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
       })
     }, info.delays[index]! / speed)
     return () => clearTimeout(timer)
-  }, [info, playing, index, speed])
+  }, [info, playing, index, shown, speed])
 
   const track = useRef<HTMLDivElement>(null)
   const timeFromPointer = (clientX: number) => {

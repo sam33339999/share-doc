@@ -2,11 +2,14 @@
 //!
 //! 記憶體策略：每一格只存「調色盤索引」（1 byte / 像素），另外每隔 [`KEYFRAME_EVERY`] 格存一張
 //! 完整的 RGBA 畫布當跳轉點。跳到第 i 格時，從最近的跳轉點往後疊加，最多疊 KEYFRAME_EVERY - 1 格。
+//! 播放時是一格接一格要：記住上一次畫到哪裡（cursor），下一格只要再疊一格。
+//!
+//! [`Gif`] 和 [`GifSlot`] 都可以跨執行緒使用：桌面版在 libuv 的背景執行緒解碼、畫格，不卡住 main process。
 
 use std::collections::VecDeque;
 use std::io::Cursor;
 use std::num::NonZeroU64;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gif::{ColorOutput, DecodeOptions, DisposalMethod, MemoryLimit};
 use serde::Serialize;
@@ -66,6 +69,8 @@ pub struct Gif {
     /// keyframes[k] = 畫第 k * KEYFRAME_EVERY 格「之前」的畫布狀態（前一格已經處理完 disposal）。
     keyframes: Vec<Vec<u8>>,
     info: GifInfo,
+    /// 上一次 [`Gif::frame`] 停下來的位置：(下一格的 index, 畫那一格「之前」的畫布)。
+    cursor: Mutex<Option<(usize, Vec<u8>)>>,
 }
 
 fn effective_delay(centis: u16) -> u32 {
@@ -127,7 +132,7 @@ impl Gif {
             duration: t,
             loop_count,
         };
-        let mut gif = Gif { width, height, global_palette, frames, keyframes: vec![], info };
+        let mut gif = Gif { width, height, global_palette, frames, keyframes: vec![], info, cursor: Mutex::new(None) };
         gif.build_keyframes();
         Ok(gif)
     }
@@ -170,12 +175,13 @@ impl Gif {
         }
     }
 
-    /// 畫第 i 格，回傳畫完之後（disposal 之前）的畫面；canvas 會變成「畫第 i+1 格之前」的狀態。
-    fn step(&self, canvas: &mut Vec<u8>, i: usize) -> Vec<u8> {
+    /// 畫第 i 格；`want` 時回傳畫完之後（disposal 之前）的畫面。canvas 會變成「畫第 i+1 格之前」的狀態。
+    /// 只在需要時複製畫布（大張 GIF 一張畫布就有好幾 MB）。
+    fn step(&self, canvas: &mut Vec<u8>, i: usize, want: bool) -> Option<Vec<u8>> {
         let f = &self.frames[i];
         let saved = (f.dispose == DisposalMethod::Previous).then(|| canvas.clone());
         self.draw(canvas, f);
-        let out = canvas.clone();
+        let out = want.then(|| canvas.clone());
         match f.dispose {
             DisposalMethod::Background => self.clear_rect(canvas, f),
             DisposalMethod::Previous => *canvas = saved.unwrap(),
@@ -191,29 +197,35 @@ impl Gif {
             if i % KEYFRAME_EVERY == 0 {
                 keys.push(canvas.clone());
             }
-            let f = &self.frames[i];
-            let saved = (f.dispose == DisposalMethod::Previous).then(|| canvas.clone());
-            self.draw(&mut canvas, f);
-            match f.dispose {
-                DisposalMethod::Background => self.clear_rect(&mut canvas, f),
-                DisposalMethod::Previous => canvas = saved.unwrap(),
-                _ => {}
-            }
+            self.step(&mut canvas, i, false);
         }
         self.keyframes = keys;
     }
 
     /// 第 index 格的完整畫面（RGBA，width × height × 4）。
+    /// 從上一次停下的位置接著畫（播放時只要疊一格）；接不上就從最近的跳轉點開始。
     pub fn frame(&self, index: usize) -> Result<Vec<u8>> {
         if index >= self.frames.len() {
             return Err(Error::Invalid(format!("沒有第 {index} 格")));
         }
-        let k = index / KEYFRAME_EVERY;
-        let mut canvas = self.keyframes[k].clone();
-        let mut out = Vec::new();
-        for i in k * KEYFRAME_EVERY..=index {
-            out = self.step(&mut canvas, i);
+        let start = index / KEYFRAME_EVERY * KEYFRAME_EVERY;
+        let mut cursor = self.cursor.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut i, mut canvas) = match cursor.take() {
+            Some((next, canvas)) if (start..=index).contains(&next) => (next, canvas),
+            old => {
+                let key = &self.keyframes[index / KEYFRAME_EVERY];
+                let mut canvas = old.map(|(_, c)| c).unwrap_or_default();
+                canvas.clear();
+                canvas.extend_from_slice(key);
+                (start, canvas)
+            }
+        };
+        while i < index {
+            self.step(&mut canvas, i, false);
+            i += 1;
         }
+        let out = self.step(&mut canvas, index, true).unwrap();
+        *cursor = Some((index + 1, canvas));
         Ok(out)
     }
 
@@ -237,14 +249,12 @@ impl Gif {
         let mut canvas = vec![0u8; self.width * self.height * 4];
         let mut next = 0usize;
         for (slot, &fi) in picks.iter().enumerate() {
-            let mut out = Vec::new();
+            let mut out = None;
             while next <= fi {
-                out = self.step(&mut canvas, next);
+                out = self.step(&mut canvas, next, next == fi);
                 next += 1;
             }
-            if out.is_empty() {
-                out = self.frame(fi).unwrap_or_default();
-            }
+            let Some(out) = out.or_else(|| self.frame(fi).ok()) else { continue };
             for y in 0..th {
                 let sy = y * self.height / th;
                 for x in 0..tw {
@@ -259,9 +269,49 @@ impl Gif {
     }
 }
 
+/// 一個 GIF 的解碼結果。第一次用到時才解碼，而且可以在別的執行緒解碼（見 [`GifHandle`]）。
+#[derive(Default)]
+pub struct GifSlot {
+    gif: OnceLock<Arc<Gif>>,
+    /// 同一個 GIF 同時只解碼一次：後到的等前一個解完直接拿結果。
+    decoding: Mutex<()>,
+}
+
+impl GifSlot {
+    pub fn get(&self) -> Option<Arc<Gif>> {
+        self.gif.get().cloned()
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Result<Arc<Gif>> {
+        let _lock = self.decoding.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(g) = self.gif.get() {
+            return Ok(g.clone());
+        }
+        let g = Arc::new(Gif::decode(bytes)?);
+        Ok(self.gif.get_or_init(|| g).clone())
+    }
+}
+
+/// 拿到 GIF 需要的東西：已經解碼好的，或是「原始檔 + 解完要放哪裡」。
+/// 在持有 Workspace 的執行緒取得（只讀快取和儲存層，很快），[`GifHandle::resolve`] 可以搬到別的執行緒做。
+pub struct GifHandle {
+    slot: Arc<GifSlot>,
+    /// 還沒解碼時的原始檔。
+    bytes: Option<Vec<u8>>,
+}
+
+impl GifHandle {
+    pub fn resolve(&self) -> Result<Arc<Gif>> {
+        match self.slot.get() {
+            Some(g) => Ok(g),
+            None => self.slot.decode(self.bytes.as_deref().unwrap_or_default()),
+        }
+    }
+}
+
 /// 最近用過的幾個 GIF（解碼結果），避免每次跳轉都重新解碼。
 pub struct GifCache {
-    entries: VecDeque<(String, Arc<Gif>)>,
+    entries: VecDeque<(String, Arc<GifSlot>)>,
     capacity: usize,
 }
 
@@ -270,21 +320,30 @@ impl GifCache {
         Self { entries: VecDeque::new(), capacity }
     }
 
+    /// 已經解碼好了。
     pub fn contains(&self, id: &str) -> bool {
-        self.entries.iter().any(|(k, _)| k == id)
+        self.entries.iter().any(|(k, s)| k == id && s.get().is_some())
+    }
+
+    /// 取得 id 的 GIF；還沒解碼的話用 `load` 讀出原始檔，交給 [`GifHandle::resolve`] 解碼。
+    pub fn handle(&mut self, id: &str, load: impl FnOnce() -> Result<Vec<u8>>) -> Result<GifHandle> {
+        if let Some(pos) = self.entries.iter().position(|(k, _)| k == id) {
+            let e = self.entries.remove(pos).unwrap();
+            let slot = e.1.clone();
+            self.entries.push_front(e);
+            let bytes = if slot.get().is_some() { None } else { Some(load()?) };
+            return Ok(GifHandle { slot, bytes });
+        }
+        // 讀不到原始檔（例如還沒從 Relay 下載）就不佔快取的位置
+        let bytes = load()?;
+        let slot = Arc::new(GifSlot::default());
+        self.entries.push_front((id.to_string(), slot.clone()));
+        self.entries.truncate(self.capacity);
+        Ok(GifHandle { slot, bytes: Some(bytes) })
     }
 
     pub fn get_or_load(&mut self, id: &str, load: impl FnOnce() -> Result<Vec<u8>>) -> Result<Arc<Gif>> {
-        if let Some(pos) = self.entries.iter().position(|(k, _)| k == id) {
-            let e = self.entries.remove(pos).unwrap();
-            let g = e.1.clone();
-            self.entries.push_front(e);
-            return Ok(g);
-        }
-        let gif = Arc::new(Gif::decode(&load()?)?);
-        self.entries.push_front((id.to_string(), gif.clone()));
-        self.entries.truncate(self.capacity);
-        Ok(gif)
+        self.handle(id, load)?.resolve()
     }
 }
 
@@ -364,10 +423,50 @@ pub(crate) mod tests {
         let g = Gif::decode(&make_gif(8, 8, &frames)).unwrap();
         let mut canvas = vec![0u8; 8 * 8 * 4];
         for i in 0..50 {
-            let seq = g.step(&mut canvas, i);
+            let seq = g.step(&mut canvas, i, true).unwrap();
             assert_eq!(g.frame(i).unwrap(), seq, "第 {i} 格");
         }
         assert!(g.frame(50).is_err());
+    }
+
+    #[test]
+    fn frame_in_any_order_matches_sequential_playback() {
+        // 播放時會接著上一次的位置畫（cursor）；往回跳、跳過幾格、跨過跳轉點都要跟從頭播一樣
+        let frames: Vec<_> = (0..50u16)
+            .map(|i| ((i % 8), (i / 8) % 8, 2, 1, (i % 3 + 1) as u8, 4, match i % 5 {
+                0 => DisposalMethod::Previous,
+                3 => DisposalMethod::Background,
+                _ => DisposalMethod::Keep,
+            }))
+            .collect();
+        let g = Gif::decode(&make_gif(9, 8, &frames)).unwrap();
+        let mut canvas = vec![0u8; 9 * 8 * 4];
+        let seq: Vec<_> = (0..50).map(|i| g.step(&mut canvas, i, true).unwrap()).collect();
+        for i in [0, 1, 2, 7, 6, 6, 19, 20, 21, 25, 3, 49, 0, 40, 39, 41, 22, 23, 24] {
+            assert_eq!(g.frame(i).unwrap(), seq[i], "第 {i} 格");
+        }
+    }
+
+    #[test]
+    fn handle_decodes_on_another_thread_once() {
+        let data = make_gif(2, 2, &[(0, 0, 2, 2, 1, 10, DisposalMethod::Keep)]);
+        let mut cache = GifCache::new(2);
+        let a = cache.handle("a", || Ok(data.clone())).unwrap();
+        let b = cache.handle("a", || Ok(data.clone())).unwrap();
+        assert!(!cache.contains("a"), "還沒解碼");
+        let (ga, gb) = std::thread::scope(|s| {
+            let ta = s.spawn(|| a.resolve().unwrap());
+            let tb = s.spawn(|| b.resolve().unwrap());
+            (ta.join().unwrap(), tb.join().unwrap())
+        });
+        assert!(Arc::ptr_eq(&ga, &gb), "同一個 GIF 只解碼一次");
+        assert!(cache.contains("a"));
+        // 解碼好之後不用再讀原始檔
+        let c = cache.handle("a", || panic!("不該再讀一次")).unwrap();
+        assert!(Arc::ptr_eq(&c.resolve().unwrap(), &ga));
+        // 讀不到原始檔：回傳錯誤，也不佔快取
+        assert!(cache.handle("missing", || Err(Error::NotFound("x".into()))).is_err());
+        assert!(cache.entries.iter().all(|(k, _)| k != "missing"));
     }
 
     #[test]

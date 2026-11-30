@@ -368,7 +368,7 @@ export class DesktopBackend {
 
   /** GIF 的解碼在 Rust 端，直接讀本地的 blob：先確保已經下載。 */
   private async ensureBlob(id: string) {
-    if (this.blobs && !this.ws().getBlob(id)) await this.getBlob(id)
+    if (this.blobs && !this.ws().hasBlob(id)) await this.getBlob(id)
   }
 
   queryView(dbId: string, viewId: string): ViewResult {
@@ -382,17 +382,18 @@ export class DesktopBackend {
 
   async gifInfo(blobId: string): Promise<GifInfo> {
     await this.ensureBlob(blobId)
-    return JSON.parse(this.ws().gifInfo(blobId)) as GifInfo
+    return JSON.parse(await this.ws().gifInfo(blobId)) as GifInfo
   }
 
   async gifFrame(blobId: string, index: number): Promise<Uint8Array> {
     await this.ensureBlob(blobId)
-    return new Uint8Array(this.ws().gifFrame(blobId, index))
+    const f = await this.ws().gifFrame(blobId, index)
+    return new Uint8Array(f.buffer, f.byteOffset, f.byteLength)
   }
 
   async gifThumbnails(blobId: string, max: number, height: number): Promise<{ meta: GifThumbsMeta; data: Uint8Array }> {
     await this.ensureBlob(blobId)
-    const r = this.ws().gifThumbnails(blobId, max, height)
+    const r = await this.ws().gifThumbnails(blobId, max, height)
     return { meta: JSON.parse(r.meta) as GifThumbsMeta, data: new Uint8Array(r.data) }
   }
 

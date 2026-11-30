@@ -118,13 +118,25 @@ impl Workspace {
         self.store.get_blob(id)
     }
 
+    pub fn has_blob(&self, id: &str) -> Result<bool> {
+        if !is_valid_blob_id(id) {
+            return Err(Error::Invalid(format!("blob id: {id}")));
+        }
+        self.store.has_blob(id)
+    }
+
     /// 取得解碼後的 GIF（有快取）。`bytes` 是 Web 版由 JS 傳入的 blob 內容；桌面版傳 None，從儲存層讀。
     pub fn gif(&mut self, id: &str, bytes: Option<&[u8]>) -> Result<std::sync::Arc<crate::media::Gif>> {
+        self.gif_handle(id, bytes)?.resolve()
+    }
+
+    /// 跟 [`Workspace::gif`] 一樣，但解碼留給呼叫端在別的執行緒做（[`crate::media::GifHandle::resolve`]）。
+    pub fn gif_handle(&mut self, id: &str, bytes: Option<&[u8]>) -> Result<crate::media::GifHandle> {
         if !is_valid_blob_id(id) {
             return Err(Error::Invalid(format!("blob id: {id}")));
         }
         let store = &self.store;
-        self.gifs.get_or_load(id, || match bytes {
+        self.gifs.handle(id, || match bytes {
             Some(b) => Ok(b.to_vec()),
             None => store.get_blob(id)?.map(|(_, d)| d).ok_or_else(|| Error::NotFound(format!("blob {id}"))),
         })

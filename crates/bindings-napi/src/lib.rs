@@ -68,6 +68,50 @@ pub struct JsExport {
     pub assets: Vec<JsAsset>,
 }
 
+pub enum GifJob {
+    Info,
+    Frame(u32),
+    Thumbnails { max: u32, height: u32 },
+}
+
+pub enum GifOutput {
+    Info(String),
+    Frame(Vec<u8>),
+    Thumbnails(String, Vec<u8>),
+}
+
+/// 在 libuv 執行緒解碼 GIF 和畫格。
+pub struct GifTask {
+    gif: sd_core::media::GifHandle,
+    job: GifJob,
+}
+
+impl Task for GifTask {
+    type Output = GifOutput;
+    type JsValue = Either3<String, Buffer, JsGifThumbs>;
+
+    fn compute(&mut self) -> Result<GifOutput> {
+        let json = |e: serde_json::Error| napi::Error::from_reason(e.to_string());
+        let g = self.gif.resolve().map_err(to_napi)?;
+        Ok(match self.job {
+            GifJob::Info => GifOutput::Info(serde_json::to_string(g.info()).map_err(json)?),
+            GifJob::Frame(i) => GifOutput::Frame(g.frame(i as usize).map_err(to_napi)?),
+            GifJob::Thumbnails { max, height } => {
+                let (meta, data) = g.thumbnails(max as usize, height as usize);
+                GifOutput::Thumbnails(serde_json::to_string(&meta).map_err(json)?, data)
+            }
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, out: GifOutput) -> Result<Self::JsValue> {
+        Ok(match out {
+            GifOutput::Info(s) => Either3::A(s),
+            GifOutput::Frame(d) => Either3::B(d.into()),
+            GifOutput::Thumbnails(meta, data) => Either3::C(JsGifThumbs { meta, data: data.into() }),
+        })
+    }
+}
+
 #[napi]
 pub struct NativeWorkspace {
     inner: Mutex<Workspace>,
@@ -129,26 +173,31 @@ impl NativeWorkspace {
     }
 
     #[napi]
-    pub fn gif_info(&self, blob_id: String) -> Result<String> {
-        let g = self.ws().gif(&blob_id, None).map_err(to_napi)?;
-        serde_json::to_string(g.info()).map_err(|e| napi::Error::from_reason(e.to_string()))
+    pub fn has_blob(&self, id: String) -> Result<bool> {
+        self.ws().has_blob(&id).map_err(to_napi)
+    }
+
+    // GIF：main thread 只查快取、讀原始檔；解碼和畫格在 libuv 的背景執行緒做（播放時每秒要好幾十格，
+    // 放在 main thread 會讓整個視窗沒有回應）。
+
+    /// GifInfo 的 JSON。
+    #[napi(ts_return_type = "Promise<string>")]
+    pub fn gif_info(&self, blob_id: String) -> Result<AsyncTask<GifTask>> {
+        Ok(AsyncTask::new(GifTask { gif: self.ws().gif_handle(&blob_id, None).map_err(to_napi)?, job: GifJob::Info }))
     }
 
     /// 第 index 格的完整畫面（RGBA）。
-    #[napi]
-    pub fn gif_frame(&self, blob_id: String, index: u32) -> Result<Buffer> {
-        let g = self.ws().gif(&blob_id, None).map_err(to_napi)?;
-        Ok(g.frame(index as usize).map_err(to_napi)?.into())
+    #[napi(ts_return_type = "Promise<Buffer>")]
+    pub fn gif_frame(&self, blob_id: String, index: u32) -> Result<AsyncTask<GifTask>> {
+        Ok(AsyncTask::new(GifTask { gif: self.ws().gif_handle(&blob_id, None).map_err(to_napi)?, job: GifJob::Frame(index) }))
     }
 
-    #[napi]
-    pub fn gif_thumbnails(&self, blob_id: String, max: u32, height: u32) -> Result<JsGifThumbs> {
-        let g = self.ws().gif(&blob_id, None).map_err(to_napi)?;
-        let (meta, data) = g.thumbnails(max as usize, height as usize);
-        Ok(JsGifThumbs {
-            meta: serde_json::to_string(&meta).map_err(|e| napi::Error::from_reason(e.to_string()))?,
-            data: data.into(),
-        })
+    #[napi(ts_return_type = "Promise<JsGifThumbs>")]
+    pub fn gif_thumbnails(&self, blob_id: String, max: u32, height: u32) -> Result<AsyncTask<GifTask>> {
+        Ok(AsyncTask::new(GifTask {
+            gif: self.ws().gif_handle(&blob_id, None).map_err(to_napi)?,
+            job: GifJob::Thumbnails { max, height },
+        }))
     }
 
     /// 全文搜尋，回傳 SearchHit[] 的 JSON。
