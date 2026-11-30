@@ -14,9 +14,22 @@ function MediaEmbed({ host, url, alt, resolve }: { host: Host; url: string; alt:
   const [state, setState] = useState<{ url: string; mime: string } | null | 'missing'>(null)
   useEffect(() => {
     let alive = true
-    resolve(url).then((r) => alive && setState(r ?? 'missing'), () => alive && setState('missing'))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // 找不到時在背景重試：同步中別人剛貼的圖片可能還在上傳（1、2、4… 秒，最多約 1 分鐘）
+    const attempt = (n: number) =>
+      resolve(url).then(
+        (r) => {
+          if (!alive) return
+          if (r) return setState(r)
+          setState('missing')
+          if (n < 6) timer = setTimeout(() => attempt(n + 1), 1000 * 2 ** n)
+        },
+        () => alive && setState('missing'),
+      )
+    void attempt(0)
     return () => {
       alive = false
+      clearTimeout(timer)
     }
   }, [url, resolve])
   const id = blobIdOf(url)

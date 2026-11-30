@@ -272,7 +272,7 @@
     "room": "Room ID",
     "roomHint": "Workspaces in the same room sync with each other. Defaults to this workspace's ID.",
     "shareHint": "On another device, choose “Join a workspace from a relay” and enter the same relay URL and room ID.",
-    "warning": "Minimal version: no accounts or encryption — anyone who knows the room ID can read and write. Images are not synced yet.",
+    "warning": "Minimal version: no accounts or encryption — anyone who knows the room ID can read and write. Use it only on this computer or a trusted local network.",
     "start": "Start syncing",
     "stop": "Stop syncing",
     "copy": "Copy",

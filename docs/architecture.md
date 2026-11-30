@@ -162,7 +162,15 @@ client → SyncStep2（server 缺的）
 - 搜尋索引、反向連結都靠 `apply_update` 標記 dirty，遠端修改不用另外處理。
 - 同一個 `Workspace` 型別直接當伺服器的正本（SQLite store），伺服器端沒有另外的資料模型。
 
-還沒做：帳號、權限、E2EE、awareness（格式已保留，伺服器會轉播但客戶端還沒用）、blob 同步（圖片要另外走 HTTP）、
+Blob（圖片、GIF）同步（2026-11-30）：
+- 走 Relay 的 HTTP，跟 WebSocket 同一個埠：`GET /blob/{room}` 列出 ID、`PUT` / `GET /blob/{room}/{id}`。有 CORS（Web 版）。
+  ID 就是內容的 SHA-256，Relay 上傳時驗證、客戶端存進本地時再驗證一次；存在 room 的 SQLite（同一個 `Store`）。
+- 客戶端（`packages/sync-client/src/blobs.ts`）：連上 Relay 時雙向補齊（本地有的上傳、Relay 有的下載，下載到本地之後離線也看得到）；
+  貼上時同步上傳（最多等 10 秒，失敗就等下次補齊）；收到遠端修改後等 1.5 秒再補齊一次；本地沒有的 blob 按需下載。
+  UI 找不到 blob 時不快取結果，背景重試約 1 分鐘（對方可能還在上傳）。
+- Relay 用 Arc 的引用數決定能不能卸下 room：連線和 HTTP 請求各自拿著一份，避免同一個 room 出現兩份正本。
+
+還沒做：帳號、權限、E2EE（blob 也要加密）、awareness（格式已保留，伺服器會轉播但客戶端還沒用）、
 多個分頁同時開同一個 Web 工作區。
 
 ## 6. E2EE

@@ -15,6 +15,8 @@ pub trait Store: Send {
     fn put_blob(&mut self, id: &str, mime: &str, data: &[u8]) -> Result<()>;
     fn get_blob(&self, id: &str) -> Result<Option<(String, Vec<u8>)>>;
     fn has_blob(&self, id: &str) -> Result<bool>;
+    /// 所有 blob 的 ID（排序過；同步時比對雙方缺哪些）。
+    fn list_blobs(&self) -> Result<Vec<String>>;
 }
 
 #[derive(Default)]
@@ -73,6 +75,10 @@ impl Store for MemoryStore {
     fn has_blob(&self, id: &str) -> Result<bool> {
         Ok(self.blobs.contains_key(id))
     }
+
+    fn list_blobs(&self) -> Result<Vec<String>> {
+        Ok(self.blobs.keys().cloned().collect())
+    }
 }
 
 /// 不保存任何東西的 Store：給 wasm 使用。
@@ -101,5 +107,8 @@ impl Store for NullStore {
     }
     fn has_blob(&self, _id: &str) -> Result<bool> {
         Ok(false)
+    }
+    fn list_blobs(&self) -> Result<Vec<String>> {
+        Ok(vec![])
     }
 }

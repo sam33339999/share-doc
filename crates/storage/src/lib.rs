@@ -135,6 +135,12 @@ impl Store for SqliteStore {
             .map_err(err)?;
         Ok(n > 0)
     }
+
+    fn list_blobs(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM blobs ORDER BY id").map_err(err)?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(err)
+    }
 }
 
 #[cfg(test)]

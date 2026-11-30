@@ -130,6 +130,11 @@ impl Workspace {
         })
     }
 
+    /// 所有 blob 的 ID（同步時比對雙方缺哪些）。
+    pub fn list_blobs(&self) -> Result<Vec<String>> {
+        self.store.list_blobs()
+    }
+
     pub fn gif_cached(&self, id: &str) -> bool {
         self.gifs.contains(id)
     }

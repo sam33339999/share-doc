@@ -232,6 +232,12 @@ impl NativeWorkspace {
         Ok(serde_json::json!({ "notes": plan.notes, "databases": plan.databases, "rows": plan.rows, "blobs": plan.blobs.len(), "warnings": plan.warnings }).to_string())
     }
 
+    /// 所有 blob 的 ID（給 blob 同步用）。
+    #[napi]
+    pub fn list_blobs(&self) -> Result<Vec<String>> {
+        self.ws().list_blobs().map_err(to_napi)
+    }
+
     #[napi]
     pub fn get_blob(&self, id: String) -> Result<Option<JsBlob>> {
         Ok(self

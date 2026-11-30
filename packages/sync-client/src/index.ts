@@ -166,3 +166,4 @@ export class SyncClient {
     }
   }
 }
+export * from './blobs'

@@ -272,7 +272,7 @@
     "room": "Room ID",
     "roomHint": "同一個 Room 的工作區會互相同步。預設用這個工作區的 ID。",
     "shareHint": "在另一台裝置選「加入 Relay 上的工作區」，填入同一個 Relay 位址和 Room ID。",
-    "warning": "目前是最小版本：沒有帳號和加密，知道 Room ID 的人都能讀寫；圖片還不會同步。",
+    "warning": "目前是最小版本：沒有帳號和加密，知道 Room ID 的人都能讀寫，只在本機或信任的區網使用。",
     "start": "開始同步",
     "stop": "停止同步",
     "copy": "複製",

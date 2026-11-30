@@ -278,6 +278,36 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await b.host.setSyncConfig(null)
     })
 
+    it('圖片：連線中貼的立刻上傳；離線時貼的重新連線後補傳；別人的圖片會下載到本地（離線也看得到）', async () => {
+      const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, n, n, n])
+      const a = await device()
+      await a.connect()
+      await a.online()
+      const img1 = await a.host.putBlob(png(1), 'image/png') // 連線中：立刻上傳
+
+      const b = await device(a.ws.id)
+      // B 還沒連線時自己貼了一張
+      const img2 = await b.host.putBlob(png(2), 'image/png')
+      expect(await b.host.getBlob(img1.id)).toBeNull()
+      await b.connect()
+      await b.online()
+      // B 打開筆記時按需下載 A 的圖片
+      expect((await b.host.getBlob(img1.id))?.data).toEqual(png(1))
+      // B 離線時貼的，連上後補傳給 Relay，A 拿得到
+      await until(async () => (await a.host.getBlob(img2.id)) !== null, 'A 拿到 B 離線時貼的圖片')
+      expect((await a.host.getBlob(img2.id))?.mime).toBe('image/png')
+
+      // A 再貼一張：B 收到修改後會自動補齊，下載到本地；之後 B 離線也看得到
+      const img3 = await a.host.putBlob(png(3), 'image/png')
+      ;(await a.reg.acquire('n1')).getText('body').insert(0, `![](blob:${img3.id})`)
+      await a.reg.flush()
+      await until(async () => (await text(b.reg, 'n1')).includes(img3.id), 'B 收到含圖片的修改')
+      await new Promise((r) => setTimeout(r, 2500)) // scheduleReconcile 的延遲
+      await b.host.setSyncConfig(null)
+      expect((await b.host.getBlob(img3.id))?.data).toEqual(png(3))
+      await a.host.setSyncConfig(null)
+    })
+
     it('拒絕不合法的設定', async () => {
       const a = await device()
       await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join as pathJoin } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { removeRelayData, startRelay, type RunningRelay } from '../../../packages/sync-client/testing/relay'
 import { cleanup, launch, type Launched } from './fixtures'
@@ -23,6 +25,23 @@ test.afterEach(async () => {
 })
 
 const status = (page: Page) => page.getByTestId('sync-status')
+
+const GIF = readFileSync(pathJoin(__dirname, 'fixtures', 'moving.gif')).toString('base64')
+// 1×1 的 PNG
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+/** 在編輯器游標處貼上檔案（跟從剪貼簿貼上同一條路）。 */
+async function paste(page: Page, b64: string, name: string, type: string) {
+  await editor(page).evaluate(
+    (el, f) => {
+      const bytes = Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))
+      const dt = new DataTransfer()
+      dt.items.add(new File([bytes], f.name, { type: f.type }))
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    },
+    { b64, name, type },
+  )
+}
 
 /** 打開同步設定，開始同步；回傳 Room ID。 */
 async function startSync(page: Page, url: string): Promise<string> {
@@ -74,6 +93,19 @@ test('兩個 App 透過 Relay 即時同步：檔案樹、正文、Database；斷
   await a.page.keyboard.press('ControlOrMeta+End')
   await a.page.keyboard.type('\nA 回覆')
   await expect(editor(b.page)).toContainText('A 回覆')
+
+  // 圖片和 GIF：A 貼上，B 看得到（blob 走 Relay 的 HTTP）
+  await paste(a.page, PNG, 'pixel.png', 'image/png')
+  await expect(editor(a.page)).toContainText(/!\[pixel\.png\]\(blob:[0-9a-f]{64}\)/)
+  await a.page.keyboard.press('Enter')
+  await paste(a.page, GIF, 'demo.gif', 'image/gif')
+  await expect(editor(a.page)).toContainText(/!\[demo\.gif\]\(blob:[0-9a-f]{64}\)/)
+  await a.page.keyboard.press('Enter')
+  await a.page.keyboard.type('圖片之後')
+  await expect(editor(b.page)).toContainText('圖片之後')
+  const img = b.page.locator('.cm-sd-image img[alt="pixel.png"]')
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth), { timeout: 15_000 }).toBe(1)
+  await expect(b.page.getByTestId('gif-player').getByTestId('gif-frame-label')).toContainText('/ 120 格', { timeout: 15_000 })
 
   // 新增筆記、改名也會同步
   await createNote(b.page, 'B 的新筆記', '內容')

@@ -8,7 +8,7 @@ import {
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
-import { SyncClient, type SyncEngine } from '@share-doc/sync-client'
+import { BlobSync, SyncClient, withTimeout, type SyncEngine } from '@share-doc/sync-client'
 import { MirrorWriter } from './mirror'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
@@ -49,6 +49,7 @@ export class DesktopBackend {
   private current: { id: string; ws: NativeWorkspace } | null = null
   private listeners = new Set<(docId: string, update: Uint8Array) => void>()
   private sync: SyncClient | null = null
+  private blobs: BlobSync | null = null
   private mirror: MirrorWriter | null = null
   private github: GitHubExporter | null = null
   private syncState: SyncStatus = { state: 'off' }
@@ -309,8 +310,23 @@ export class DesktopBackend {
         this.emitUpdate(docId, update)
         this.mirror?.schedule()
         this.github?.schedule()
+        this.blobs?.scheduleReconcile() // 別人可能貼了新圖片
       },
-      onStatus: (s) => this.setSyncState(s),
+      onStatus: (s) => {
+        this.setSyncState(s)
+        // 連上 Relay：補齊雙方缺的圖片
+        if (s.state === 'online') this.blobs?.reconcile().catch((e) => console.warn('[blob] 補齊失敗', e))
+      },
+    })
+    this.blobs = new BlobSync(config, {
+      list: () => ws.listBlobs(),
+      get: (id) => {
+        const b = ws.getBlob(id)
+        return b ? { mime: b.mime, data: new Uint8Array(b.data) } : null
+      },
+      put: (id, mime, data) => {
+        if (ws.putBlob(buf(data), mime).id !== id) throw new Error(`blob 內容跟 ID 不符：${id}`)
+      },
     })
     this.sync.start()
   }
@@ -318,6 +334,8 @@ export class DesktopBackend {
   private stopSync() {
     this.sync?.stop()
     this.sync = null
+    this.blobs?.dispose()
+    this.blobs = null
     this.setSyncState({ state: 'off' })
   }
 
@@ -328,13 +346,29 @@ export class DesktopBackend {
     this.github?.dispose()
   }
 
-  putBlob(data: Uint8Array, mime: string): BlobRef {
-    return this.ws().putBlob(Buffer.from(data.buffer, data.byteOffset, data.byteLength), mime)
+  /** 存進本地；同步中的話順便上傳（最多等 10 秒，失敗的話下次補齊時再傳）。 */
+  async putBlob(data: Uint8Array, mime: string): Promise<BlobRef> {
+    const ref = this.ws().putBlob(Buffer.from(data.buffer, data.byteOffset, data.byteLength), mime)
+    if (this.blobs && this.syncState.state === 'online') {
+      await withTimeout(this.blobs.upload(ref.id, mime, data).catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
+    }
+    return ref
   }
 
-  getBlob(id: string): Blob | null {
+  /** 本地沒有的話，同步中就去 Relay 下載。 */
+  async getBlob(id: string): Promise<Blob | null> {
     const b = this.ws().getBlob(id)
-    return b ? { mime: b.mime, data: new Uint8Array(b.data) } : null
+    if (b) return { mime: b.mime, data: new Uint8Array(b.data) }
+    if (!this.blobs) return null
+    return this.blobs.download(id).catch((e) => {
+      console.warn('[blob] 下載失敗', e)
+      return null
+    })
+  }
+
+  /** GIF 的解碼在 Rust 端，直接讀本地的 blob：先確保已經下載。 */
+  private async ensureBlob(id: string) {
+    if (this.blobs && !this.ws().getBlob(id)) await this.getBlob(id)
   }
 
   queryView(dbId: string, viewId: string): ViewResult {
@@ -346,15 +380,18 @@ export class DesktopBackend {
     return JSON.parse(this.ws().checkFormula(dbId, expression)) as FormulaCheck
   }
 
-  gifInfo(blobId: string): GifInfo {
+  async gifInfo(blobId: string): Promise<GifInfo> {
+    await this.ensureBlob(blobId)
     return JSON.parse(this.ws().gifInfo(blobId)) as GifInfo
   }
 
-  gifFrame(blobId: string, index: number): Uint8Array {
+  async gifFrame(blobId: string, index: number): Promise<Uint8Array> {
+    await this.ensureBlob(blobId)
     return new Uint8Array(this.ws().gifFrame(blobId, index))
   }
 
-  gifThumbnails(blobId: string, max: number, height: number): { meta: GifThumbsMeta; data: Uint8Array } {
+  async gifThumbnails(blobId: string, max: number, height: number): Promise<{ meta: GifThumbsMeta; data: Uint8Array }> {
+    await this.ensureBlob(blobId)
     const r = this.ws().gifThumbnails(blobId, max, height)
     return { meta: JSON.parse(r.meta) as GifThumbsMeta, data: new Uint8Array(r.data) }
   }

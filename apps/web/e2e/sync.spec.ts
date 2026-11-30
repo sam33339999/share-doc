@@ -54,6 +54,27 @@ test('兩個瀏覽器透過 Relay 即時同步，重新整理後還在', async (
   await b.keyboard.type(' + B')
   await expect(editor(a)).toContainText('A 的內容 + B')
 
+  // 圖片：A 放進一張，B 透過 Relay 的 HTTP 下載（正式建置的 CSP 要允許）
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  const violations: string[] = []
+  b.on('console', (m) => /Content Security Policy|Content-Security-Policy/i.test(m.text()) && violations.push(m.text()))
+  await editor(a).click()
+  await a.keyboard.press('ControlOrMeta+End')
+  await a.keyboard.press('Enter')
+  await editor(a).evaluate((el, b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], 'p.png', { type: 'image/png' }))
+    // Firefox 不接受用程式建立帶 clipboardData 的 paste 事件，改用拖放（同一條上傳路徑）
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+  }, png)
+  await expect(editor(a)).toContainText(/blob:[0-9a-f]{64}/)
+  await a.keyboard.press('Enter')
+  await a.keyboard.type('圖後')
+  await expect(editor(b)).toContainText('圖後')
+  await expect.poll(() => b.locator('.cm-sd-image img').evaluate((i: HTMLImageElement) => i.naturalWidth), { timeout: 15_000 }).toBe(1)
+  expect(violations).toEqual([])
+
   // B 重新整理：遠端收到的內容已經存進 IndexedDB，而且會自動重新連線
   await b.waitForTimeout(300)
   await b.reload()

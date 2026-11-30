@@ -1,6 +1,6 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
-import { SyncClient, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
+import { BlobSync, SyncClient, withTimeout, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
 import {
   clockNow, validateSyncConfig, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
@@ -98,11 +98,35 @@ class OpenWorkspace {
     return { id, mime, size: data.byteLength }
   }
 
-  async getBlob(id: string): Promise<Blob | null> {
+  /** 本地沒有的 blob 從哪裡下載（同步中時由 Host 設定）。 */
+  fetchMissing: ((id: string) => Promise<Blob | null>) | null = null
+
+  async getLocalBlob(id: string): Promise<Blob | null> {
     if (!/^[0-9a-f]{64}$/.test(id)) throw new Error(`無效的參數：blob id: ${id}`)
     const tx = this.db.transaction('blobs', 'readonly')
     const row = (await req(tx.objectStore('blobs').get(id))) as { mime: string; data: Uint8Array } | undefined
     return row ? { mime: row.mime, data: row.data } : null
+  }
+
+  /** 本地沒有的話，同步中就去 Relay 下載。 */
+  async getBlob(id: string): Promise<Blob | null> {
+    return (await this.getLocalBlob(id)) ?? (this.fetchMissing ? this.fetchMissing(id).catch(() => null) : null)
+  }
+
+  async listBlobs(): Promise<string[]> {
+    const tx = this.db.transaction('blobs', 'readonly')
+    return (await req(tx.objectStore('blobs').getAllKeys())) as string[]
+  }
+
+  /** 給 BlobSync 用：存進 IndexedDB，內容雜湊要等於 id。 */
+  blobStore() {
+    return {
+      list: () => this.listBlobs(),
+      get: (id: string) => this.getLocalBlob(id),
+      put: async (id: string, mime: string, data: Uint8Array) => {
+        if ((await this.putBlob(data, mime)).id !== id) throw new Error(`blob 內容跟 ID 不符：${id}`)
+      },
+    }
   }
 
   queryView(dbId: string, viewId: string): ViewResult {
@@ -248,6 +272,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   let opening: Promise<OpenWorkspace> | null = null
   // 同步
   let sync: SyncClient | null = null
+  let blobs: BlobSync | null = null
   let syncState: SyncStatus = { state: 'off' }
   const statusListeners = new Set<(s: SyncStatus) => void>()
   const docSubs = new Map<string, Set<(u: Uint8Array) => void>>()
@@ -290,6 +315,9 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   const stopSync = () => {
     sync?.stop()
     sync = null
+    blobs?.dispose()
+    blobs = null
+    if (current) current.fetchMissing = null
     setSyncState({ state: 'off' })
   }
   const startSync = (w: OpenWorkspace, config: SyncConfig | undefined) => {
@@ -302,9 +330,16 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         void w.persist(docId, update).catch((e) => console.error('[sync] 寫入 IndexedDB 失敗', e))
         docSubs.get(docId)?.forEach((cb) => cb(update))
         github?.schedule()
+        b.scheduleReconcile() // 別人可能貼了新圖片
       },
-      onStatus: setSyncState,
+      onStatus(s) {
+        setSyncState(s)
+        // 連上 Relay：補齊雙方缺的圖片
+        if (s.state === 'online') b.reconcile().catch((e) => console.warn('[blob] 補齊失敗', e))
+      },
     })
+    const b = (blobs = new BlobSync(config, w.blobStore()))
+    w.fetchMissing = (id) => b.download(id)
     sync.start()
   }
   const ws = async () => {
@@ -406,7 +441,14 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       cb(syncState)
       return () => statusListeners.delete(cb)
     },
-    putBlob: async (data, mime) => (await ws()).putBlob(data, mime),
+    async putBlob(data, mime) {
+      const ref = await (await ws()).putBlob(data, mime)
+      // 同步中的話順便上傳（最多等 10 秒，失敗的話下次補齊時再傳）
+      if (blobs && syncState.state === 'online') {
+        await withTimeout(blobs.upload(ref.id, mime, data).catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
+      }
+      return ref
+    },
     getBlob: async (id) => (await ws()).getBlob(id),
     queryView: async (dbId, viewId) => (await ws()).queryView(dbId, viewId),
     checkFormula: async (dbId, expression) => (await ws()).checkFormula(dbId, expression),

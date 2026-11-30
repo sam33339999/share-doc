@@ -148,3 +148,13 @@ describe('SyncClient', () => {
     expect(FakeSocket.all).toHaveLength(1)
   })
 })
+
+describe('blobBaseUrl', () => {
+  it('WebSocket 位址 → 同一台主機的 HTTP blob 位址', async () => {
+    const { blobBaseUrl } = await import('../src/blobs')
+    expect(blobBaseUrl({ url: 'ws://192.168.1.20:8787/sync', room: 'r1' })).toBe('http://192.168.1.20:8787/blob/r1')
+    expect(blobBaseUrl({ url: 'wss://relay.example.com/sync', room: 'a:b' })).toBe('https://relay.example.com/blob/a%3Ab')
+    // 放在反向代理的子路徑底下
+    expect(blobBaseUrl({ url: 'wss://example.com/share-doc/sync/', room: 'r' })).toBe('https://example.com/share-doc/blob/r')
+  })
+})

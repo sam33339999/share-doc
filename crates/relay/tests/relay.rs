@@ -194,3 +194,65 @@ async fn rejects_bad_hello_and_messages() {
     }
     c.type_text("ok", "連線還活著").await;
 }
+
+/// 很小的 HTTP/1.1 client（測試用，不另外加依賴）：回傳 (狀態碼, headers 小寫, body)。
+async fn http(url: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, String, Vec<u8>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let host = url.trim_start_matches("ws://").split('/').next().unwrap().to_string();
+    let mut s = tokio::net::TcpStream::connect(&host).await.unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&buf[..split]).to_lowercase();
+    let status: u16 = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, head, buf[split + 4..].to_vec())
+}
+
+#[tokio::test]
+async fn blobs_over_http() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop, relay) = start(dir.path()).await;
+    let png = b"\x89PNG fake image".to_vec();
+    let id = sd_core::blob::blob_id(&png);
+
+    // 上傳、列出、下載
+    let (st, _, _) = http(&url, "PUT", &format!("/blob/ws-1/{id}"), &[("Content-Type", "image/png")], &png).await;
+    assert_eq!(st, 204);
+    let (st, _, body) = http(&url, "GET", "/blob/ws-1", &[], b"").await;
+    assert_eq!(st, 200);
+    assert_eq!(String::from_utf8(body).unwrap(), format!("[\"{id}\"]"));
+    let (st, head, body) = http(&url, "GET", &format!("/blob/ws-1/{id}"), &[], b"").await;
+    assert_eq!(st, 200);
+    assert!(head.contains("content-type: image/png"), "{head}");
+    assert!(head.contains("access-control-allow-origin: *"), "Web 版需要 CORS：{head}");
+    assert_eq!(body, png);
+
+    // 不同 room 互相隔離
+    assert_eq!(http(&url, "GET", &format!("/blob/ws-2/{id}"), &[], b"").await.0, 404);
+    // 內容跟 ID 不符、ID 或 room 不合法
+    let other = sd_core::blob::blob_id(b"other");
+    assert_eq!(http(&url, "PUT", &format!("/blob/ws-1/{other}"), &[], &png).await.0, 400);
+    assert_eq!(http(&url, "PUT", "/blob/ws-1/abc", &[], &png).await.0, 400);
+    assert_eq!(http(&url, "GET", &format!("/blob/..%2Fetc/{id}"), &[], b"").await.0, 400);
+    // CORS 的 preflight
+    let (st, head, _) = http(&url, "OPTIONS", &format!("/blob/ws-1/{id}"), &[("Origin", "http://app"), ("Access-Control-Request-Method", "PUT")], b"").await;
+    assert_eq!(st, 204);
+    assert!(head.contains("access-control-allow-methods: get, put, options"), "{head}");
+
+    // 沒有 WebSocket 連線時，HTTP 用完 room 就卸下
+    assert_eq!(relay.loaded_rooms(), 0);
+
+    // 用 WebSocket 連上的客戶端也看得到 HTTP 上傳的 blob（同一份正本）
+    let mut c = Client::connect(&url, "ws-1", mem()).await;
+    c.pump().await;
+    assert_eq!(relay.loaded_rooms(), 1);
+    assert_eq!(http(&url, "GET", "/blob/ws-1", &[], b"").await.0, 200);
+    assert_eq!(relay.loaded_rooms(), 1, "有連線時 HTTP 不會卸下 room");
+}
