@@ -181,6 +181,17 @@ export function CalendarView({ view, result }: { view: ViewDef; result: ViewResu
         <span className="ml-auto text-xs text-muted-foreground">{dateProp.name}</span>
       </div>
       <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+        {/* 沒有日期的列：可以拖進日曆 */}
+        {undated.length > 0 && (
+          <div className="mb-3" data-testid="calendar-undated">
+            <p className="mb-1 text-xs text-muted-foreground">{t('database.noDate', { count: undated.length })}</p>
+            <div className="flex flex-wrap gap-1">
+              {undated.map((r) => (
+                <EventCard key={r.id} rowId={r.id} title={r.title} />
+              ))}
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-7 border-t border-l text-sm">
           {weekdays.map((w) => (
             <div key={w} className="border-r border-b bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
@@ -198,17 +209,6 @@ export function CalendarView({ view, result }: { view: ViewDef; result: ViewResu
             />
           ))}
         </div>
-        {/* 沒有日期的列：可以拖進日曆 */}
-        {undated.length > 0 && (
-          <div className="mt-4" data-testid="calendar-undated">
-            <p className="mb-1 text-xs text-muted-foreground">{t('database.noDate', { count: undated.length })}</p>
-            <div className="flex flex-wrap gap-1">
-              {undated.map((r) => (
-                <EventCard key={r.id} rowId={r.id} title={r.title} />
-              ))}
-            </div>
-          </div>
-        )}
       </DndContext>
     </div>
   )

@@ -27,6 +27,17 @@ async function drag(page: Page, from: Locator, to: Locator) {
   await page.mouse.down()
   await page.mouse.move(a.x + a.width / 2 + 10, a.y + a.height / 2 + 10, { steps: 5 })
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 })
+  // 拖到邊緣時 dnd-kit 會自動捲動，目標可能已經移開：重新量位置，對準了再放開
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(50)
+    const now = (await to.boundingBox())!
+    const x = now.x + now.width / 2
+    const y = now.y + now.height / 2
+    await page.mouse.move(x, y, { steps: 2 })
+    await page.waitForTimeout(50)
+    const again = (await to.boundingBox())!
+    if (Math.abs(again.y - now.y) < 1) break
+  }
   await page.mouse.up()
   // dnd-kit 放開後 50ms 內會攔下下一個 click（避免誤觸卡片），真人不會這麼快
   await page.waitForTimeout(100)
@@ -34,6 +45,8 @@ async function drag(page: Page, from: Locator, to: Locator) {
 
 test('日曆檢視：依日期欄位排列，點格子新增、拖曳改日期、沒有日期的拖進來', async () => {
   const { page } = s
+  // 比 CI 的 Windows 節點（螢幕 1024×768）還小的視窗：月曆要捲動，拖曳時會觸發自動捲動
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1008, 600))
   await page.getByTestId('new-database').click()
   await expect(page.getByTestId('database-page')).toBeVisible()
   await page.getByTestId('note-title').fill('行事曆')
