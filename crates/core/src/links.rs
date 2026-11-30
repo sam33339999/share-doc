@@ -3,6 +3,8 @@
 //! 規則和 UI 一致（`packages/editor` 的 WIKILINK、`packages/model` 的 findByTitle）：
 //! - 標題比對不分大小寫、去掉前後空白
 //! - `[[` 和 `]]` 之間不能有 `[`、`]` 或換行；第一個 `|` 之前是標題
+//! - `#` 後面是片段（`[[筆記#t=2.5]]`）：同時算連到「筆記」和完整的「筆記#t=2.5」
+//!   （標題本身有 `#` 的筆記，例如「C#」，照樣找得到）
 //! - ``` / ~~~ 程式碼區塊裡的不算
 //!
 //! 解析結果在搜尋索引更新時一起快取（見 search.rs），查詢只是掃一遍快取。
@@ -63,8 +65,15 @@ pub fn wikilinks(body: &str) -> Vec<WikiLink> {
             match end {
                 Some(e) => {
                     let inner = &after[..e];
-                    let target = normalize_title(inner.split('|').next().unwrap_or(""));
+                    let raw = inner.split('|').next().unwrap_or("");
+                    let target = normalize_title(raw);
                     if !target.is_empty() && !inner.starts_with('|') {
+                        if let Some((path, _)) = raw.split_once('#') {
+                            let path = normalize_title(path);
+                            if !path.is_empty() && path != target {
+                                out.push(WikiLink { target: path, line: snippet(line) });
+                            }
+                        }
                         out.push(WikiLink { target, line: snippet(line) });
                     }
                     rest = &after[e + 2..];
@@ -163,6 +172,12 @@ mod tests {
         assert!(targets("[[有[括號]]").is_empty());
         // 前面壞掉的不影響後面的
         assert_eq!(targets("[[壞 [[好的]]"), vec!["好的"]);
+    }
+
+    #[test]
+    fn fragment_counts_for_path_and_full_target() {
+        assert_eq!(targets("[[筆記#t=2.5]] [[C#]] [[#t=1]]"), vec!["筆記", "筆記#t=2.5", "c", "c#", "#t=1"]);
+        assert_eq!(targets("[[任務/寫報告#frame=3|看這裡]]"), vec!["任務/寫報告", "任務/寫報告#frame=3"]);
     }
 
     #[test]

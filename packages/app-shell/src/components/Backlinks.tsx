@@ -1,9 +1,11 @@
 import type { Backlink } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
-import { findByTitle, type TreeNode } from '@share-doc/model'
+import { findByTitle, isRowLinkTarget, rowLinkPath, type TreeNode } from '@share-doc/model'
+import { cn } from '@share-doc/ui-kit/lib/utils'
 import { ChevronDown, ChevronRight, FileText, Rows3 } from 'lucide-react'
 import { Fragment, useEffect, useState } from 'react'
 import { useHost } from '../host-context'
+import { useDbRows } from '../links'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 
@@ -28,11 +30,37 @@ function LinkLine({ text }: { text: string }) {
 }
 
 /**
- * 筆記底部的「連結到這篇」。
+ * 筆記、資料庫底部的「連結到這篇」。
  * 在 Rust 端用標題找出正文裡有 [[標題]] 的筆記和資料列；
- * 同名的筆記有好幾篇時，只有 [[標題]] 實際會連到的那篇（最早建立的）才列出。
+ * 同名的有好幾篇時，只有 [[標題]] 實際會連到的那篇（最早建立的）才列出。
  */
-export function Backlinks({ node }: { node: TreeNode }) {
+export function Backlinks({ node, className }: { node: TreeNode; className?: string }) {
+  const { tree } = useWorkspace()
+  const title = node.title.trim()
+  const resolved = title ? findByTitle(tree, title) : undefined
+  return <BacklinksSection linkPath={title} selfId={node.id} isTarget={resolved?.id === node.id} shadowed={!!resolved} className={className} />
+}
+
+/** 資料列頁面底部：連到 [[資料庫/列]] 的筆記和資料列。 */
+export function RowBacklinks({ dbId, rowId }: { dbId: string; rowId: string }) {
+  const { tree } = useWorkspace()
+  const rows = useDbRows(dbId)
+  const db = tree.get(dbId)
+  const row = rows?.find((r) => r.id === rowId)
+  if (!db || !row || !rows || !db.title.trim() || !row.title.trim()) return null
+  const isTarget = isRowLinkTarget(tree, dbId, rows, rowId)
+  return <BacklinksSection linkPath={rowLinkPath(db.title, row.title)} selfId={rowId} isTarget={isTarget} shadowed={!isTarget} className="mx-0 mt-6 mb-6 max-w-none px-6" />
+}
+
+function BacklinksSection({ linkPath, selfId, isTarget, shadowed, className }: {
+  /** 連到這裡的 [[路徑]]。 */
+  linkPath: string
+  selfId: string
+  /** 連結實際會指到這裡；不是的話（被同名的蓋掉）不列出。 */
+  isTarget: boolean
+  shadowed: boolean
+  className?: string
+}) {
   const t = useT()
   const { host, registry } = useHost()
   const { tree } = useWorkspace()
@@ -40,9 +68,7 @@ export function Backlinks({ node }: { node: TreeNode }) {
   const [links, setLinks] = useState<Backlink[] | null>(null)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1')
   const [focusTick, setFocusTick] = useState(0)
-  const title = node.title.trim()
-  const resolved = title ? findByTitle(tree, title) : undefined
-  const isTarget = resolved?.id === node.id
+  const title = linkPath
 
   // 從其他視窗或之後的同步回來時重新整理
   useEffect(() => {
@@ -60,14 +86,14 @@ export function Backlinks({ node }: { node: TreeNode }) {
     const timer = setTimeout(async () => {
       await registry.flush()
       const r = await host.backlinks(title).catch(() => [])
-      if (alive) setLinks(r.filter((b) => b.id !== node.id))
+      if (alive) setLinks(r.filter((b) => b.id !== selfId))
     }, 150)
     return () => {
       alive = false
       clearTimeout(timer)
     }
     // tree 改變（改名、移到垃圾桶、新增筆記）時重查
-  }, [host, registry, title, node.id, isTarget, tree, focusTick])
+  }, [host, registry, title, selfId, isTarget, tree, focusTick])
 
   const toggle = () => {
     setCollapsed((c) => {
@@ -79,7 +105,7 @@ export function Backlinks({ node }: { node: TreeNode }) {
   const Chevron = collapsed ? ChevronRight : ChevronDown
 
   return (
-    <section className="mx-auto mt-10 mb-16 max-w-[820px] px-8" data-region="backlinks" data-testid="backlinks">
+    <section className={cn('mx-auto mt-10 mb-16 max-w-[820px] px-8', className)} data-region="backlinks" data-testid="backlinks">
       <div className="border-t pt-4">
         <button
           type="button"
@@ -96,7 +122,7 @@ export function Backlinks({ node }: { node: TreeNode }) {
         </button>
         {!collapsed && (
           <div className="mt-2">
-            {!isTarget && resolved ? (
+            {!isTarget && shadowed ? (
               <p className="py-2 text-sm text-muted-foreground" data-testid="backlinks-shadowed">
                 {t('backlinks.shadowed', { title })}
               </p>

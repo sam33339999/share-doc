@@ -76,7 +76,7 @@ export const TITLE_PROP = 'title'
 export const DEFAULT_VIEW = 'default'
 
 const schemaMap = (doc: Y.Doc) => doc.getMap('schema') as Y.Map<Y.Map<unknown>>
-const rowsMap = (doc: Y.Doc) => doc.getMap('rows') as Y.Map<Y.Map<unknown>>
+export const rowsMap = (doc: Y.Doc) => doc.getMap('rows') as Y.Map<Y.Map<unknown>>
 const viewsMap = (doc: Y.Doc) => doc.getMap('views') as Y.Map<Y.Map<unknown>>
 
 function setAll(m: Y.Map<unknown>, fields: Record<string, unknown>) {

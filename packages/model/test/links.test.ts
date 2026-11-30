@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { addRow, initDatabase } from '../src/database'
+import {
+  applyTextChanges, findRowByTitle, isRowLinkTarget, linkRewrites, resolveLinkPath, rowLinkCandidates, rowsOf, scanWikiLinks,
+  splitTarget,
+} from '../src/links'
+import { createNode, readTree, trashNode } from '../src/tree'
+
+const targets = (s: string) => scanWikiLinks(s).map((m) => m.target)
+const apply = (s: string, changes: ReturnType<typeof linkRewrites>) =>
+  changes.reduce((acc, c) => acc.slice(0, c.from) + c.insert + acc.slice(c.to), s)
+
+describe('scanWikiLinks（跟 Rust 的 links.rs 同樣的規則）', () => {
+  it('目標、別名、範圍', () => {
+    expect(targets('看 [[目標筆記]] 和 [[Other Page|別名]]')).toEqual(['目標筆記', 'Other Page'])
+    const [m] = scanWikiLinks('xx [[任務/寫報告|看這裡]] yy')
+    expect(m).toMatchObject({ from: 3, to: 17, targetFrom: 5, targetTo: 11, target: '任務/寫報告' })
+  })
+
+  it('不合法的不算；前面壞掉的不影響後面的；程式碼區塊裡的不算', () => {
+    expect(targets('[[]] [[|x]] [[a\nb]] [[未關閉')).toEqual([])
+    expect(targets('[[有[括號]]')).toEqual([])
+    expect(targets('[[壞 [[好的]]')).toEqual(['好的'])
+    expect(targets('[[外面]]\n```\n[[程式碼裡]]\n```\n~~~js\n[[也不算]]\n~~~\n[[後面]]')).toEqual(['外面', '後面'])
+  })
+
+  it('splitTarget：# 後面是片段', () => {
+    expect(splitTarget('筆記#t=2.5')).toEqual({ path: '筆記', fragment: 't=2.5' })
+    expect(splitTarget('筆記')).toEqual({ path: '筆記', fragment: null })
+  })
+})
+
+describe('linkRewrites（改名時改寫連結）', () => {
+  it('只改路徑，保留片段和顯示文字；不分大小寫；程式碼區塊不動', () => {
+    const s = '[[舊名]] [[舊名|別名]] [[ 舊名 ]] [[OLD#t=3]] [[舊名稱]] [[其他]]\n```\n[[舊名]]\n```'
+    expect(apply(s, linkRewrites(s, '舊名', '新名'))).toBe('[[新名]] [[新名|別名]] [[新名]] [[OLD#t=3]] [[舊名稱]] [[其他]]\n```\n[[舊名]]\n```')
+    expect(apply('[[old#t=3]]', linkRewrites('[[old#t=3]]', 'OLD', 'New'))).toBe('[[New#t=3]]')
+  })
+
+  it('標題本身有 #（C#）：完全相同時整個換掉，不當成片段', () => {
+    const s = '[[C#]] [[C#t=1]] [[C]]'
+    expect(apply(s, linkRewrites(s, 'C#', 'CSharp'))).toBe('[[CSharp]] [[C#t=1]] [[C]]')
+    expect(apply(s, linkRewrites(s, 'C', 'D'))).toBe('[[D#]] [[D#t=1]] [[D]]')
+  })
+
+  it('資料列的路徑；新名稱是空的就不改', () => {
+    const s = '請看 [[任務/寫報告]] 和 [[任務]]'
+    expect(apply(s, linkRewrites(s, '任務/寫報告', '任務/寫週報'))).toBe('請看 [[任務/寫週報]] 和 [[任務]]')
+    expect(linkRewrites(s, '任務', '  ')).toEqual([])
+  })
+
+  it('applyTextChanges 套用到 Y.Text', () => {
+    const doc = new Y.Doc()
+    const text = doc.getText('body')
+    text.insert(0, 'a [[x]] b [[x|y]]')
+    applyTextChanges(text, linkRewrites(text.toString(), 'x', '新的'))
+    expect(text.toString()).toBe('a [[新的]] b [[新的|y]]')
+  })
+})
+
+describe('資料列連結', () => {
+  function workspace() {
+    const ws = new Y.Doc()
+    const db = new Y.Doc()
+    initDatabase(db, { title: '名稱', view: '表格' })
+    const dbId = createNode(ws, { kind: 'database', title: '任務' })
+    const r1 = addRow(db, { title: '寫報告' })
+    const r2 = addRow(db, { title: '寫報告' }) // 同名，排在後面
+    const r3 = addRow(db, { title: '開會' })
+    return { ws, db, dbId, r1, r2, r3, loadRows: async (id: string) => (id === dbId ? rowsOf(db) : []) }
+  }
+
+  it('rowsOf 依列順序；同名時取第一個', () => {
+    const { db, r1, r3 } = workspace()
+    expect(rowsOf(db).map((r) => r.title)).toEqual(['寫報告', '寫報告', '開會'])
+    expect(findRowByTitle(rowsOf(db), ' 寫報告 ')?.id).toBe(r1)
+    expect(findRowByTitle(rowsOf(db), '開會')?.id).toBe(r3)
+  })
+
+  it('resolveLinkPath：筆記、資料庫本身、資料列、不存在的列、不存在', async () => {
+    const { ws, dbId, r1, r3, loadRows } = workspace()
+    const note = createNode(ws, { kind: 'note', title: '筆記' })
+    const tree = readTree(ws)
+    expect(await resolveLinkPath(tree, '筆記', loadRows)).toMatchObject({ kind: 'node', node: { id: note } })
+    expect(await resolveLinkPath(tree, '任務', loadRows)).toMatchObject({ kind: 'node', node: { id: dbId } })
+    expect(await resolveLinkPath(tree, '任務/寫報告', loadRows)).toEqual({ kind: 'row', dbId, rowId: r1 })
+    expect(await resolveLinkPath(tree, '任務/ 開會 ', loadRows)).toEqual({ kind: 'row', dbId, rowId: r3 })
+    expect(await resolveLinkPath(tree, '任務/新的一列', loadRows)).toEqual({ kind: 'missing-row', dbId, rowTitle: '新的一列' })
+    expect(await resolveLinkPath(tree, '沒有/這個', loadRows)).toEqual({ kind: 'missing' })
+  })
+
+  it('標題剛好是「任務/寫報告」的筆記優先；資料庫標題本身有 / 也找得到', async () => {
+    const { ws, loadRows } = workspace()
+    const note = createNode(ws, { kind: 'note', title: '任務/寫報告' })
+    expect(await resolveLinkPath(readTree(ws), '任務/寫報告', loadRows)).toMatchObject({ kind: 'node', node: { id: note } })
+
+    const ws2 = new Y.Doc()
+    const db2 = createNode(ws2, { kind: 'database', title: 'A/B' })
+    expect(rowLinkCandidates(readTree(ws2), 'A/B/列').map((c) => c.db.id)).toEqual([db2])
+  })
+
+  it('垃圾桶裡的資料庫不算', async () => {
+    const { ws, dbId, loadRows } = workspace()
+    trashNode(ws, dbId)
+    expect(await resolveLinkPath(readTree(ws), '任務/寫報告', loadRows)).toEqual({ kind: 'missing' })
+  })
+
+  it('isRowLinkTarget：被同名的列或同名的筆記蓋掉時不是', () => {
+    const { ws, db, dbId, r1, r2 } = workspace()
+    expect(isRowLinkTarget(readTree(ws), dbId, rowsOf(db), r1)).toBe(true)
+    expect(isRowLinkTarget(readTree(ws), dbId, rowsOf(db), r2)).toBe(false)
+    createNode(ws, { kind: 'note', title: '任務/寫報告' })
+    expect(isRowLinkTarget(readTree(ws), dbId, rowsOf(db), r1)).toBe(false)
+  })
+})

@@ -12,6 +12,7 @@ import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
 import { pushRecent } from './recent'
 import { useNav } from './stores'
+import { LinkMaintenance } from './link-maintenance'
 import { usePresenceUserSync } from './presence'
 import { useTheme } from './theme'
 import { useWorkspace, WorkspaceProvider } from './workspace-context'
@@ -184,14 +185,16 @@ function Shell({ ext }: { ext: AppExtensions }) {
 
   return (
     <WorkspaceProvider key={ws.id} info={ws} fallback={<Loading />}>
-      <div className="flex h-screen overflow-hidden" data-region="app">
-        <Sidebar header={header} footer={ext.sidebarFooter} />
-        <main className="min-w-0 flex-1" data-region="main">
-          <MainPane ext={ext} />
-        </main>
-      </div>
-      <QuickSwitcher />
-      <SearchDialog />
+      <LinkMaintenance>
+        <div className="flex h-screen overflow-hidden" data-region="app">
+          <Sidebar header={header} footer={ext.sidebarFooter} />
+          <main className="min-w-0 flex-1" data-region="main">
+            <MainPane ext={ext} />
+          </main>
+        </div>
+        <QuickSwitcher />
+        <SearchDialog />
+      </LinkMaintenance>
     </WorkspaceProvider>
   )
 }

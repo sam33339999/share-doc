@@ -243,6 +243,12 @@
     "empty": "還沒有其他筆記連到這篇。在別的筆記裡寫 [[{{title}}]] 就會出現在這裡。",
     "shadowed": "有另一篇較早建立、也叫「{{title}}」的筆記，[[{{title}}]] 會連到那一篇。"
   },
+  "links": {
+    "database": "資料庫",
+    "pickRow": "選擇資料列…",
+    "row": "資料列",
+    "updated": "已更新 {{count}} 篇的連結"
+  },
   "transfer": {
     "export": "匯出工作區…",
     "import": "匯入成新工作區…",
@@ -357,6 +363,7 @@
       "row": "並排兩欄",
       "group": "區塊",
       "wikilink": "連到頁面",
+      "rowlink": "連到資料列",
       "link": "網址連結",
       "bold": "粗體",
       "italic": "斜體",

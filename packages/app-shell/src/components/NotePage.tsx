@@ -1,7 +1,7 @@
 import { EditorView } from '@codemirror/view'
 import { fileDrop, livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId, type UploadFile } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
-import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
+import { ancestors, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useMemo, useRef } from 'react'
 import { Backlinks } from './Backlinks'
@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import { createBlobResolver } from '../blob-urls'
 import { createMediaMounter } from './MediaEmbed'
 import { useHost, useYDoc } from '../host-context'
+import { loadRows, openWikiLink } from '../links'
 import { PresenceAvatars, useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
@@ -87,9 +88,10 @@ export function useSlashCommands() {
 
 /** 給 live preview 和預覽模式用的選項：圖片、連結、上傳、[[ 自動完成。 */
 export function useEditorOptions() {
-  const { host } = useHost()
+  const { host, registry } = useHost()
   const ws = useWorkspace()
   const open = useNav((s) => s.open)
+  const openRow = useNav((s) => s.openRow)
   const latest = useRef(ws)
   latest.current = ws
   return useMemo(() => {
@@ -101,13 +103,14 @@ export function useEditorOptions() {
           return
         }
         const { doc, tree } = latest.current
-        const found = findByTitle(tree, target)
-        if (found) open(found.id)
-        else {
-          const id = createNode(doc, { kind: 'note', title: target })
-          open(id)
-          toast(tr('note.linkNotFound', { title: target }))
-        }
+        void openWikiLink(target, {
+          registry,
+          workspace: doc,
+          tree,
+          open,
+          openRow,
+          onCreated: (title) => toast(tr('note.linkNotFound', { title })),
+        })
     }
     const uploadFile: UploadFile = async (file) => {
       try {
@@ -126,13 +129,18 @@ export function useEditorOptions() {
       uploadFile,
       linkCandidates: () =>
         [...latest.current.tree.values()]
-          .filter((n) => n.kind !== 'folder' && n.title && !isInTrash(latest.current.tree, n.id))
-          .map((n) => n.title),
+          .filter((n) => n.kind !== 'folder' && n.title.trim() && !isInTrash(latest.current.tree, n.id))
+          .map((n) => ({ title: n.title, kind: n.kind === 'database' ? ('database' as const) : ('note' as const) })),
+      rowCandidates: async (dbTitle) => {
+        const db = findByTitle(latest.current.tree, dbTitle)
+        return db?.kind === 'database' ? (await loadRows(registry, db.id)).map((r) => r.title) : []
+      },
+      linkDetails: { database: tr('links.database'), pickRow: tr('links.pickRow'), row: tr('links.row') },
     })
     // 原始碼、分割模式沒有 livePreview，貼上和拖曳檔案另外掛（混合模式的已經在 livePreview 裡）
     const files = fileDrop(uploadFile)
     return { extension, files, mountMedia, onOpenLink }
-  }, [host, open])
+  }, [host, registry, open, openRow])
 }
 
 export function NotePage({ node }: { node: TreeNode }) {

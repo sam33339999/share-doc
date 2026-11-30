@@ -124,7 +124,7 @@ describe('slash 選單：選了之後', () => {
   })
 
   it('連到頁面：插入 [[]] 後接著跳出頁面清單', async () => {
-    const v = make('/wiki', 5, livePreview({ linkCandidates: () => ['首頁', '筆記'] }))
+    const v = make('/wiki', 5, livePreview({ linkCandidates: () => [{ title: '首頁', kind: 'note' }, { title: '筆記', kind: 'note' }] }))
     pick(v, 'wikilink')
     expect(v.state.doc.toString()).toBe('[[]]')
     expect(cursor(v)).toBe(2)
@@ -136,9 +136,78 @@ describe('slash 選單：選了之後', () => {
   })
 })
 
+describe('連到資料列（/ 選單）', () => {
+  it('插入 [[]]，游標在中間，接著跳出清單（有「資料庫/」可以選）', async () => {
+    const v = make('/row', 4, livePreview({ linkCandidates: () => [{ title: '任務', kind: 'database' }], rowCandidates: () => ['寫報告'] }))
+    pick(v, 'rowlink')
+    expect(v.state.doc.toString()).toBe('[[]]')
+    expect(cursor(v)).toBe(2)
+    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['任務', '任務/'].sort()))
+  })
+})
+
 describe('和 live preview 並存', () => {
   it('同時掛 [[ 和 / 兩個來源不會衝突', () => {
-    const v = make('[[', 2, livePreview({ linkCandidates: () => ['首頁'] }))
+    const v = make('[[', 2, livePreview({ linkCandidates: () => [{ title: '首頁', kind: 'note' }] }))
     expect(v.state.languageDataAt('autocomplete', 2)).toHaveLength(2)
+  })
+})
+
+describe('[[ 連到資料列：先選資料庫，再選列', () => {
+  const opts = () =>
+    livePreview({
+      linkCandidates: () => [
+        { title: '首頁', kind: 'note' },
+        { title: '任務', kind: 'database' },
+        { title: 'A/B', kind: 'database' },
+      ],
+      rowCandidates: async (db) => (db === '任務' ? ['寫報告', '開會', '寫報告', ''] : db === 'A/B' ? ['列一'] : []),
+      linkDetails: { database: '資料庫', pickRow: '選擇資料列', row: '資料列' },
+    })
+  const labelsOf = (v: EditorView) => currentCompletions(v.state).map((c) => c.label).sort()
+
+  it('第一步：筆記、資料庫本身，以及「資料庫/」', async () => {
+    const v = make('[[', 2, opts())
+    const { startCompletion } = await import('@codemirror/autocomplete')
+    startCompletion(v)
+    await vi.waitFor(() => expect(labelsOf(v)).toEqual(['A/B', 'A/B/', '首頁', '任務', '任務/'].sort()))
+  })
+
+  it('選了「任務/」：插入 [[任務/，接著列出它的資料列（去掉重複和空白標題）；選了列就補上 ]]', async () => {
+    const v = make('[[任', 3, opts())
+    const { startCompletion, acceptCompletion, moveCompletionSelection, selectedCompletionIndex } = await import('@codemirror/autocomplete')
+    startCompletion(v)
+    await vi.waitFor(() => expect(labelsOf(v)).toContain('任務/'))
+    // 選到「任務/」
+    const want = currentCompletions(v.state).findIndex((c) => c.label === '任務/')
+    while ((selectedCompletionIndex(v.state) ?? 0) < want) moveCompletionSelection(true)(v)
+    // 清單剛打開時（interactionDelay 75ms 內）不接受選取
+    await vi.waitFor(() => {
+      acceptCompletion(v)
+      expect(v.state.doc.toString()).toBe('[[任務/')
+    })
+    expect(cursor(v)).toBe(5)
+    await vi.waitFor(() => expect(labelsOf(v)).toEqual(['寫報告', '開會'].sort()))
+
+    // 直接打字篩選後接受
+    v.dispatch({ changes: { from: 5, insert: '開' }, selection: { anchor: 6 }, userEvent: 'input.type' })
+    await vi.waitFor(() => expect(labelsOf(v)).toEqual(['開會']))
+    // 清單剛打開時（interactionDelay 75ms 內）不接受選取
+    await vi.waitFor(() => {
+      acceptCompletion(v)
+      expect(v.state.doc.toString()).toBe('[[任務/開會]]')
+    })
+  })
+
+  it('資料庫標題有 / 也找得到它的列；後面已經有 ]] 時不重複補', async () => {
+    const v = make('[[A/B/]]', 6, opts())
+    const { startCompletion, acceptCompletion } = await import('@codemirror/autocomplete')
+    startCompletion(v)
+    await vi.waitFor(() => expect(labelsOf(v)).toEqual(['列一']))
+    // 清單剛打開時（interactionDelay 75ms 內）不接受選取
+    await vi.waitFor(() => {
+      acceptCompletion(v)
+      expect(v.state.doc.toString()).toBe('[[A/B/列一]]')
+    })
   })
 })
