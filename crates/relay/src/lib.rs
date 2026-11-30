@@ -92,7 +92,7 @@ impl Relay {
 
 pub fn router(relay: Arc<Relay>) -> Router {
     Router::new()
-        .route("/", get(|| async { "share-doc relay\n" }))
+        .route("/", get(|| async { concat!("share-doc relay ", env!("CARGO_PKG_VERSION"), "\n") }))
         .route("/healthz", get(|| async { "ok" }))
         .route("/sync", get(upgrade))
         .route("/blob/{room}", get(list_blobs))

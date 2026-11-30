@@ -33,6 +33,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: 版本號一致、CHANGELOG 有目前版本的紀錄
+        run: node scripts/version.mjs check
+
       - name: Rust 測試
         run: cargo nextest run --workspace
 

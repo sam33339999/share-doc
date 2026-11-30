@@ -9,3 +9,14 @@
 - 在 `SLASH_COMMANDS` 加一項：`id`、分組（`basic` / `layout` / `inline`）、英文 `keywords`、右邊顯示的 `syntax`、`snippet()` 範本
 - 在 `packages/i18n/src/locales/zh-TW.json` 和 `en.json` 的 `slash.commands` 補上名稱
 - 在 `packages/editor/test/slash-commands.test.ts` 補測試：選了之後插入的內容和游標位置
+
+## 版本號和更新紀錄（SemVer）
+
+整個 repo 共用一個版本號（以根目錄 `package.json` 為準），規則寫在 `CHANGELOG.md` 開頭。
+
+- 使用者看得到的改動（新功能、行為改變、修正），要在**同一個 commit** 裡加一行到 `CHANGELOG.md` 的「未發布」底下，
+  分類用 新增 / 變更 / 修正 / 移除 / 安全性 / 開發。寫「使用者會注意到什麼」，不是實作細節。
+- 不要手動改各處的版本號；發布用 `pnpm release <patch|minor|major>`（更新所有 `package.json`、`Cargo.toml`、`Cargo.lock`），
+  然後 commit「發布 vX.Y.Z」並打 tag `vX.Y.Z`。CI 會檢查各處版本號一致（`node scripts/version.mjs check`）。
+- 同步協定（`crates/core/src/sync.rs` 的 `PROTOCOL_VERSION`）、匯出格式這種跨版本互通的格式有自己的版本號，改了要在更新紀錄寫清楚。
+

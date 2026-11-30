@@ -2,6 +2,10 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
+import { readFileSync } from 'node:fs'
+
+// App 版本號（跟根目錄 package.json 同步，見 scripts/version.mjs）；建置時寫進前端。
+const version = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version
 
 // 正式版才加 CSP（開發模式的 HMR 需要 inline script）。
 const csp: Plugin = {
@@ -29,5 +33,5 @@ const bundled = ['@share-doc/host-electron', '@share-doc/host-api', '@share-doc/
 export default defineConfig({
   main: { build: { externalizeDeps: { exclude: bundled } } },
   preload: { build: { externalizeDeps: { exclude: bundled } } },
-  renderer: { plugins: [react(), tailwindcss(), csp] },
+  renderer: { plugins: [react(), tailwindcss(), csp], define: { __SD_VERSION__: JSON.stringify(version) } },
 })

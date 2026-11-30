@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { cleanup, launch, type Launched } from './fixtures'
 import { createNote, editor, settle, treeItem } from './helpers'
@@ -140,6 +142,9 @@ test('建立與切換工作區，資料互相隔離', async () => {
   const { page } = s
   await createNote(page, '工作區一的筆記')
   await page.getByTestId('workspace-switcher').click()
+  // 選單最下面顯示 App 版本（建置時從 package.json 寫入）
+  const { version } = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }
+  await expect(page.getByTestId('app-version')).toHaveText(`share-doc v${version}`)
   await page.getByRole('menuitem', { name: /建立工作區/ }).click()
   await page.getByRole('dialog').getByRole('textbox').fill('第二個')
   await page.getByRole('dialog').getByRole('button', { name: '建立' }).click()

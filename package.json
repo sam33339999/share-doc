@@ -1,6 +1,7 @@
 {
   "name": "share-doc",
   "private": true,
+  "version": "0.2.0",
   "license": "AGPL-3.0-only",
   "packageManager": "pnpm@12.14.0",
   "engines": {
@@ -23,7 +24,9 @@
     "start:mac": "open apps/desktop/release/mac*/share-doc.app",
     "start:mac:unsigned": "pnpm build && pnpm --filter @share-doc/desktop package:mac:unsigned && pnpm start:mac",
     "test:packaged": "pnpm --filter @share-doc/desktop package:dir && pnpm --filter @share-doc/desktop test:packaged",
-    "relay": "cargo run -p sd-relay --release --"
+    "relay": "cargo run -p sd-relay --release --",
+    "release": "node scripts/version.mjs release",
+    "version:check": "node scripts/version.mjs check"
   },
   "devDependencies": {
     "turbo": "2.11.13",
