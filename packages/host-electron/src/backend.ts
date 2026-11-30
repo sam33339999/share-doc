@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
-  clockNow, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
+  clockNow, validateSyncConfig, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
+  type Backlink, type SearchHit, type SyncConfig, type SyncStatus, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
+import { SyncClient, type SyncEngine } from '@share-doc/sync-client'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
 import native from '@share-doc/native'
@@ -19,6 +20,9 @@ interface Registry {
 export class DesktopBackend {
   private current: { id: string; ws: NativeWorkspace } | null = null
   private listeners = new Set<(docId: string, update: Uint8Array) => void>()
+  private sync: SyncClient | null = null
+  private syncState: SyncStatus = { state: 'off' }
+  private statusListeners = new Set<(s: SyncStatus) => void>()
 
   constructor(private readonly root: string) {
     mkdirSync(join(root, 'workspaces'), { recursive: true })
@@ -72,9 +76,11 @@ export class DesktopBackend {
   openWorkspace(id: string) {
     if (!this.listWorkspaces().some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
     if (this.current?.id === id) return
+    this.stopSync()
     const dir = this.workspaceDir(id)
     mkdirSync(dir, { recursive: true })
     this.current = { id, ws: native.NativeWorkspace.open(join(dir, 'workspace.sqlite')) }
+    this.startSync()
   }
 
   private ws(): NativeWorkspace {
@@ -88,6 +94,90 @@ export class DesktopBackend {
 
   pushUpdate(docId: string, update: Uint8Array) {
     this.ws().applyUpdate(docId, Buffer.from(update.buffer, update.byteOffset, update.byteLength))
+    this.sync?.pushLocal(docId, update)
+  }
+
+  // ── 同步（Relay） ──
+
+  getSyncConfig(): SyncConfig | null {
+    const id = this.current?.id
+    return (id && this.readRegistry().workspaces.find((w) => w.id === id)?.sync) || null
+  }
+
+  setSyncConfig(config: SyncConfig | null) {
+    const id = this.current?.id
+    if (!id) throw new Error('尚未打開任何 workspace')
+    const c = config ? validateSyncConfig(config) : null
+    const r = this.readRegistry()
+    const w = r.workspaces.find((x) => x.id === id)
+    if (!w) throw new Error(`找不到 workspace：${id}`)
+    if (c) w.sync = c
+    else delete w.sync
+    this.writeRegistry(r)
+    this.stopSync()
+    this.startSync()
+  }
+
+  syncStatus(): SyncStatus {
+    return this.syncState
+  }
+
+  onSyncStatus(cb: (s: SyncStatus) => void) {
+    this.statusListeners.add(cb)
+    return () => this.statusListeners.delete(cb)
+  }
+
+  private setSyncState(s: SyncStatus) {
+    this.syncState = s
+    for (const l of this.statusListeners) l(s)
+  }
+
+  private startSync() {
+    const config = this.getSyncConfig()
+    if (!config || !this.current) return
+    const ws = this.current.ws
+    const buf = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength)
+    const engine: SyncEngine = {
+      hello: (room, client) => new Uint8Array(ws.syncHello(room, client)),
+      manifest: () => new Uint8Array(ws.syncManifest()),
+      encodeUpdate: (docId, update) => new Uint8Array(ws.syncEncodeUpdate(docId, buf(update))),
+      receive(data) {
+        const r = ws.syncReceive(buf(data))
+        switch (r.kind) {
+          case 'welcome':
+            return { kind: 'welcome', version: r.version ?? 0 }
+          case 'error':
+            return { kind: 'error', code: r.code ?? '', message: r.message ?? '' }
+          case 'awareness':
+            return { kind: 'awareness', payload: new Uint8Array(r.payload ?? []) }
+          default:
+            return {
+              kind: 'sync',
+              replies: r.replies.map((x) => new Uint8Array(x)),
+              applied: r.applied.map((a) => ({ docId: a.docId, update: new Uint8Array(a.update) })),
+            }
+        }
+      },
+    }
+    this.sync = new SyncClient({
+      config,
+      engine,
+      client: 'desktop',
+      onApplied: (docId, update) => this.emitUpdate(docId, update),
+      onStatus: (s) => this.setSyncState(s),
+    })
+    this.sync.start()
+  }
+
+  private stopSync() {
+    this.sync?.stop()
+    this.sync = null
+    this.setSyncState({ state: 'off' })
+  }
+
+  /** 關閉 App 前呼叫。 */
+  dispose() {
+    this.stopSync()
   }
 
   putBlob(data: Uint8Array, mime: string): BlobRef {

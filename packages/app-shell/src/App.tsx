@@ -1,4 +1,4 @@
-import type { Host, WorkspaceInfo } from '@share-doc/host-api'
+import { validateSyncConfig, type Host, type WorkspaceInfo } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
@@ -133,6 +133,13 @@ function Shell({ ext }: { ext: AppExtensions }) {
         } catch (e) {
           toast.error(t('transfer.failed', { message: String(e) }))
         }
+      }}
+      onJoin={async (name, config) => {
+        const c = validateSyncConfig(config) // 先檢查，避免留下用不到的空工作區
+        const w = await host.createWorkspace(name)
+        await openWs(w)
+        await host.setSyncConfig(c)
+        setList(await host.listWorkspaces())
       }}
       onRename={async (name) => {
         await host.renameWorkspace(ws.id, name)

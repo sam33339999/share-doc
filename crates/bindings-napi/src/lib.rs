@@ -45,6 +45,24 @@ pub struct JsAsset {
 }
 
 #[napi(object)]
+pub struct JsApplied {
+    pub doc_id: String,
+    pub update: Buffer,
+}
+
+/// 收到一則同步訊息的處理結果。kind：welcome / error / awareness / sync
+#[napi(object)]
+pub struct JsSyncReceived {
+    pub kind: String,
+    pub version: Option<u32>,
+    pub code: Option<String>,
+    pub message: Option<String>,
+    pub payload: Option<Buffer>,
+    pub replies: Vec<Buffer>,
+    pub applied: Vec<JsApplied>,
+}
+
+#[napi(object)]
 pub struct JsExport {
     pub files: Vec<JsFile>,
     pub assets: Vec<JsAsset>,
@@ -145,6 +163,54 @@ impl NativeWorkspace {
     pub fn backlinks(&self, title: String) -> Result<String> {
         let links = self.ws().backlinks(&title).map_err(to_napi)?;
         serde_json::to_string(&links).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    // ── 同步（協定在 sd-core::sync；WebSocket 由 JS 負責） ──
+
+    /// 連線後的第一則訊息。
+    #[napi]
+    pub fn sync_hello(&self, room: String, client: String) -> Buffer {
+        sd_core::sync::hello(&room, &client).encode().into()
+    }
+
+    /// 所有文件的 state vector（收到 Welcome 之後送出）。
+    #[napi]
+    pub fn sync_manifest(&self) -> Result<Buffer> {
+        Ok(self.ws().sync_manifest().map_err(to_napi)?.encode().into())
+    }
+
+    /// 處理伺服器送來的訊息；套用的 update 已經寫進 SQLite。
+    #[napi]
+    pub fn sync_receive(&self, data: Buffer) -> Result<JsSyncReceived> {
+        use sd_core::sync::Received;
+        let mut r = JsSyncReceived { kind: String::new(), version: None, code: None, message: None, payload: None, replies: vec![], applied: vec![] };
+        match self.ws().sync_receive(&data).map_err(to_napi)? {
+            Received::Welcome { version } => {
+                r.kind = "welcome".into();
+                r.version = Some(version as u32);
+            }
+            Received::Error { code, message } => {
+                r.kind = "error".into();
+                r.code = Some(code);
+                r.message = Some(message);
+            }
+            Received::Awareness { payload } => {
+                r.kind = "awareness".into();
+                r.payload = Some(payload.into());
+            }
+            Received::Sync(o) => {
+                r.kind = "sync".into();
+                r.replies = o.replies.iter().map(|m| m.encode().into()).collect();
+                r.applied = o.applied.into_iter().map(|(doc_id, u)| JsApplied { doc_id, update: u.into() }).collect();
+            }
+        }
+        Ok(r)
+    }
+
+    /// 把本地的 update 包成要送出的訊息。
+    #[napi]
+    pub fn sync_encode_update(&self, doc_id: String, update: Buffer) -> Buffer {
+        sd_core::sync::Message::Update { doc: doc_id, update: update.to_vec() }.encode().into()
     }
 
     /// 匯出整個 workspace（asset 的內容由 JS 另外寫入）。

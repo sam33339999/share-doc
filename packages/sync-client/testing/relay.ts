@@ -1,0 +1,77 @@
+// 測試用：編譯並啟動真的 sd-relay（隨機埠、暫存資料夾）。給 vitest globalSetup 和 E2E 測試用。
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+/** 從目前目錄往上找 Cargo workspace 的根目錄（ESM 的 vitest 和 CJS 的 Playwright 都能用）。 */
+function repoRoot(): string {
+  let dir = process.cwd()
+  for (;;) {
+    const toml = join(dir, 'Cargo.toml')
+    if (existsSync(toml) && readFileSync(toml, 'utf8').includes('[workspace]')) return dir
+    const up = dirname(dir)
+    if (up === dir) throw new Error('找不到 Cargo workspace（要在 repo 裡執行）')
+    dir = up
+  }
+}
+
+let built: string | null = null
+
+/** 編譯 sd-relay（已經是最新的話很快），回傳執行檔路徑。 */
+export function relayBinary(): string {
+  if (built) return built
+  const root = repoRoot()
+  execFileSync('cargo', ['build', '-p', 'sd-relay', '--quiet'], { cwd: root, stdio: 'inherit' })
+  built = join(root, 'target', 'debug', process.platform === 'win32' ? 'sd-relay.exe' : 'sd-relay')
+  return built
+}
+
+export interface RunningRelay {
+  /** ws://127.0.0.1:<port>/sync */
+  url: string
+  data: string
+  process: ChildProcess
+  stop(): Promise<void>
+}
+
+/**
+ * 啟動一個 relay。
+ * - data：沿用這個資料夾（測試重啟後資料還在）
+ * - listen：監聽位址（預設 127.0.0.1:0 隨機埠；重啟時傳 new URL(old.url).host 用同一個埠）
+ */
+export function startRelay(opts: { data?: string; listen?: string } = {}): Promise<RunningRelay> {
+  const data = opts.data ?? mkdtempSync(join(tmpdir(), 'sd-relay-'))
+  const proc = spawn(relayBinary(), ['--listen', opts.listen ?? '127.0.0.1:0', '--data', data], { stdio: ['ignore', 'pipe', 'inherit'] })
+  return new Promise((resolvePromise, reject) => {
+    let out = ''
+    const timer = setTimeout(() => reject(new Error(`sd-relay 沒有啟動：${out}`)), 30_000)
+    proc.once('exit', (code) => reject(new Error(`sd-relay 結束了（${code}）：${out}`)))
+    proc.stdout!.on('data', (chunk: Buffer) => {
+      out += chunk.toString()
+      const m = /listening on (ws:\/\/\S+)/.exec(out)
+      if (!m) return
+      clearTimeout(timer)
+      resolvePromise({
+        url: m[1]!,
+        data,
+        process: proc,
+        stop: () =>
+          new Promise<void>((done) => {
+            if (proc.exitCode !== null) return done()
+            proc.once('exit', () => done())
+            proc.kill()
+          }),
+      })
+    })
+  })
+}
+
+/** 刪掉 relay 的資料夾（Windows 上檔案可能還被鎖住，刪不掉就算了）。 */
+export function removeRelayData(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+}

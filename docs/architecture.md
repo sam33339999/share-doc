@@ -135,6 +135,35 @@
 - UI 端（Yjs）的文件只是給編輯器用的副本。兩邊透過 Host API 交換二進位 update。
 - 要標記每筆 update 的來源，避免同一筆在兩邊之間來回傳。
 
+### 5.2 實作備註（Relay 最小版本，2026-11-30）
+
+協定在 `crates/core/src/sync.rs`，伺服器和客戶端共用：
+
+```text
+envelope："SD" | version: u8 | flags: u8 | kind: u8 | body（字串和位元組陣列都是 varint 長度 + 內容）
+client → Hello { min, max, room }          server → Welcome { version } 或 Error { code: version | room | hello }
+client → Manifest [(docId, state vector)]  server → 每份文件 SyncStep2（client 缺的）+ SyncStep1（server 的 sv）；client 沒有的文件送完整狀態
+client → SyncStep2（server 缺的）
+雙方 → Update { docId, update }；server 寫進正本後轉播給同一個 room 的其他連線
+```
+
+- `flags` 的 bit 0 保留給 E2EE（目前收到就拒絕）；Hello 的格式永遠不變，用來協商版本。
+- 傳輸層是 TS（`packages/sync-client`）：WebSocket、指數退避重新連線（最多 10 秒）、狀態（off / connecting / online / offline / error）。
+  協定處理全部在 Rust：napi / wasm 只多了 `syncHello`、`syncManifest`、`syncReceive`、`syncEncodeUpdate` 四個函式。
+- 桌面版的 SyncClient 跑在 main process（Node 內建的 WebSocket），Web 版跑在瀏覽器。
+- 離線期間不排隊：下次連線時 Manifest 的 state vector 比對會補齊雙方缺的部分。
+
+驗證雙文件模型（5.1）的結果：**不用改模型就能接上同步**。
+- 遠端的 update 套用到 Rust 正本 → 透過既有的 `Host.onUpdate` 送到 UI → DocRegistry 用 `HOST_ORIGIN` 套用，不會再送回 Host，也就不會再送回 Relay。
+- UI 的修改照舊經過 `pushUpdate` 進 Rust；Rust 套用成功後，SyncClient 把同一筆 update 原封不動送給 Relay。
+- 要補的只有接線：桌面版 main process 原本沒有把 `emitUpdate` 轉給 renderer；Web 版的 `onUpdate` 原本是空的。
+  Web 版收到的遠端 update 由 JS 寫進 IndexedDB（跟本地修改同一條路）。
+- 搜尋索引、反向連結都靠 `apply_update` 標記 dirty，遠端修改不用另外處理。
+- 同一個 `Workspace` 型別直接當伺服器的正本（SQLite store），伺服器端沒有另外的資料模型。
+
+還沒做：帳號、權限、E2EE、awareness（格式已保留，伺服器會轉播但客戶端還沒用）、blob 同步（圖片要另外走 HTTP）、
+多個分頁同時開同一個 Web 工作區。
+
 ## 6. E2EE
 
 ### 6.1 金鑰
@@ -163,6 +192,9 @@
 | 忘記金鑰時救回 | 不可能 | 可以 |
 
 ## 7. Relay（可以自架）
+
+> 目前的實作是最小版本（`crates/relay`，`sd-relay`）：axum + tokio，每個 room 一個 SQLite 檔，沒有帳號和權限，預設只聽 127.0.0.1。
+> 以下是完整版的規劃。
 
 - Rust：axum + tokio、yrs、sqlx（SQLite / Postgres）、object_store（本機磁碟 / S3）、tantivy、gix。
 - 交付方式：單一執行檔 + Docker image；`config.yaml` + 環境變數；`docker compose up` 就能啟動。

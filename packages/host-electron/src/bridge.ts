@@ -10,6 +10,7 @@ export interface Dialogs {
 
 export const CALL_CHANNEL = 'sd:call'
 export const UPDATE_CHANNEL = 'sd:update'
+export const SYNC_STATUS_CHANNEL = 'sd:sync-status'
 
 function str(v: unknown, name: string): string {
   if (typeof v !== 'string') throw new TypeError(`${name} 必須是字串`)
@@ -35,6 +36,14 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
   switch (method) {
     case 'search':
       return backend.search(str(args[0], 'query'), args[1] === undefined ? 50 : num(args[1], 'limit'))
+    case 'getSyncConfig':
+      return backend.getSyncConfig()
+    case 'setSyncConfig': {
+      const c = args[0] as { url?: unknown; room?: unknown } | null
+      return backend.setSyncConfig(c === null ? null : { url: str(c?.url, 'url'), room: str(c?.room, 'room') })
+    }
+    case 'getSyncStatus':
+      return backend.syncStatus()
     case 'backlinks':
       return backend.backlinks(str(args[0], 'title'))
     case 'exportFiles':

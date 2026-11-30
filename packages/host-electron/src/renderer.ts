@@ -1,11 +1,13 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
-  Backlink, Blob, BlobRef, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, Host, ImportReport, SearchHit, ViewResult, WorkspaceInfo,
+  Backlink, Blob, BlobRef, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, Host, ImportReport, SearchHit, SyncConfig, SyncStatus, ViewResult,
+  WorkspaceInfo,
 } from '@share-doc/host-api'
 
 interface SdBridge {
   call(method: string, ...args: unknown[]): Promise<unknown>
   onUpdate(cb: (docId: string, update: Uint8Array) => void): () => void
+  onSyncStatus?(cb: (status: SyncStatus) => void): () => void
 }
 
 export function createElectronHost(bridge: SdBridge = (globalThis as unknown as { sdBridge: SdBridge }).sdBridge): Host {
@@ -37,6 +39,17 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     gifThumbnails: (blobId, max, height) => call<{ meta: GifThumbsMeta; data: Uint8Array }>('gifThumbnails', blobId, max, height),
     search: (query, limit) => call<SearchHit[]>('search', query, limit),
     backlinks: (title) => call<Backlink[]>('backlinks', title),
+    getSyncConfig: () => call<SyncConfig | null>('getSyncConfig'),
+    setSyncConfig: (config) => call<void>('setSyncConfig', config),
+    onSyncStatus(cb) {
+      let alive = true
+      void call<SyncStatus>('getSyncStatus').then((s) => alive && cb(s))
+      const off = bridge.onSyncStatus?.((s) => cb(s))
+      return () => {
+        alive = false
+        off?.()
+      }
+    },
     exportFiles: () => call<ExportedFile[]>('exportFiles'),
     exportWorkspace: () => call<{ location: string; files: number } | null>('exportWorkspace'),
     importWorkspace: (input) => call<{ workspace: WorkspaceInfo; report: ImportReport } | null>('importWorkspace', input),

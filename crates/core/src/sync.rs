@@ -199,7 +199,27 @@ pub struct Outcome {
     pub applied: Vec<(String, Vec<u8>)>,
 }
 
+/// 客戶端收到一則訊息後要做的事（給各平台的 binding 用）。
+#[derive(Debug)]
+pub enum Received {
+    Welcome { version: u8 },
+    Error { code: String, message: String },
+    Awareness { payload: Vec<u8> },
+    /// 同步訊息：回覆要送出、套用的 update 要轉給 UI。
+    Sync(Outcome),
+}
+
 impl Workspace {
+    /// 解碼並處理一則來自伺服器的訊息。
+    pub fn sync_receive(&mut self, data: &[u8]) -> Result<Received> {
+        Ok(match Message::decode(data)? {
+            Message::Welcome { version, .. } => Received::Welcome { version },
+            Message::Error { code, message } => Received::Error { code, message },
+            Message::Awareness { payload } => Received::Awareness { payload },
+            other => Received::Sync(self.sync_handle(other)?),
+        })
+    }
+
     fn state_vector(&mut self, id: &str) -> Result<Vec<u8>> {
         Ok(self.doc(id)?.transact().state_vector().encode_v1())
     }

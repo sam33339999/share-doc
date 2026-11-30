@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { DesktopBackend } from '@share-doc/host-electron/backend'
-import { CALL_CHANNEL, dispatch, type Dialogs } from '@share-doc/host-electron/bridge'
+import { CALL_CHANNEL, dispatch, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
 
 // 測試時用環境變數指定獨立的資料目錄。
 if (process.env.SD_USER_DATA) app.setPath('userData', process.env.SD_USER_DATA)
@@ -62,6 +62,10 @@ void app.whenReady().then(() => {
     if (typeof method !== 'string') throw new TypeError('method 必須是字串')
     return dispatch(backend, method, args, dialogs)
   })
+  // 同步收到的遠端修改、同步狀態 → renderer
+  backend.onUpdate((docId, update) => mainWindow?.webContents.send(UPDATE_CHANNEL, docId, update))
+  backend.onSyncStatus((status) => mainWindow?.webContents.send(SYNC_STATUS_CHANNEL, status))
+  app.on('before-quit', () => backend.dispose())
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

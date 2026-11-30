@@ -95,6 +95,66 @@ impl WasmWorkspace {
         serde_json::to_string(&links).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    // ── 同步（協定在 sd-core::sync；WebSocket 由 JS 負責） ──
+
+    #[wasm_bindgen(js_name = syncHello)]
+    pub fn sync_hello(&self, room: &str, client: &str) -> Vec<u8> {
+        sd_core::sync::hello(room, client).encode()
+    }
+
+    #[wasm_bindgen(js_name = syncManifest)]
+    pub fn sync_manifest(&mut self) -> Result<Vec<u8>, JsError> {
+        Ok(self.inner.sync_manifest().map_err(js_err)?.encode())
+    }
+
+    /// 處理伺服器送來的訊息。回傳 { kind, version?, code?, message?, payload?, replies: Uint8Array[], applied: [docId, Uint8Array][] }；
+    /// 套用的 update 由 JS 寫進 IndexedDB。
+    #[wasm_bindgen(js_name = syncReceive)]
+    pub fn sync_receive(&mut self, data: &[u8]) -> Result<js_sys::Object, JsError> {
+        use sd_core::sync::Received;
+        let o = js_sys::Object::new();
+        let set = |k: &str, v: &JsValue| {
+            let _ = js_sys::Reflect::set(&o, &JsValue::from_str(k), v);
+        };
+        let replies = Array::new();
+        let applied = Array::new();
+        match self.inner.sync_receive(data).map_err(js_err)? {
+            Received::Welcome { version } => {
+                set("kind", &"welcome".into());
+                set("version", &JsValue::from(version));
+            }
+            Received::Error { code, message } => {
+                set("kind", &"error".into());
+                set("code", &code.into());
+                set("message", &message.into());
+            }
+            Received::Awareness { payload } => {
+                set("kind", &"awareness".into());
+                set("payload", &Uint8Array::from(payload.as_slice()).into());
+            }
+            Received::Sync(out) => {
+                set("kind", &"sync".into());
+                for m in out.replies {
+                    replies.push(&Uint8Array::from(m.encode().as_slice()));
+                }
+                for (doc, u) in out.applied {
+                    let pair = Array::new();
+                    pair.push(&JsValue::from_str(&doc));
+                    pair.push(&Uint8Array::from(u.as_slice()));
+                    applied.push(&pair);
+                }
+            }
+        }
+        set("replies", &replies);
+        set("applied", &applied);
+        Ok(o)
+    }
+
+    #[wasm_bindgen(js_name = syncEncodeUpdate)]
+    pub fn sync_encode_update(&self, doc_id: &str, update: &[u8]) -> Vec<u8> {
+        sd_core::sync::Message::Update { doc: doc_id.to_owned(), update: update.to_vec() }.encode()
+    }
+
     /// 匯出：回傳 [files: [path, Uint8Array][], assets: [blobId, path][]]。`mimes` 是 {blobId: mime} 的 JSON。
     #[wasm_bindgen(js_name = exportWorkspace)]
     pub fn export_workspace(&mut self, mimes: &str) -> Result<Array, JsError> {

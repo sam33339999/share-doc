@@ -1,4 +1,4 @@
-import type { WorkspaceInfo } from '@share-doc/host-api'
+import type { SyncConfig, WorkspaceInfo } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
@@ -7,6 +7,7 @@ import {
 import { ChevronsUpDown } from 'lucide-react'
 import { useState } from 'react'
 import { PromptDialog } from './PromptDialog'
+import { JoinDialog } from './SyncPanel'
 
 export function WorkspaceSwitcher(props: {
   current: WorkspaceInfo
@@ -16,9 +17,10 @@ export function WorkspaceSwitcher(props: {
   onRename: (name: string) => void
   onExport: () => void
   onImport: () => void
+  onJoin: (name: string, config: SyncConfig) => Promise<void>
 }) {
   const t = useT()
-  const [dialog, setDialog] = useState<'create' | 'rename' | null>(null)
+  const [dialog, setDialog] = useState<'create' | 'rename' | 'join' | null>(null)
   return (
     <>
       <DropdownMenu>
@@ -45,6 +47,9 @@ export function WorkspaceSwitcher(props: {
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setDialog('create')}>{t('workspace.create')}…</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setDialog('join')} data-testid="join-workspace">
+            {t('sync.joinTitle')}…
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setDialog('rename')}>{t('workspace.rename')}…</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={props.onExport} data-testid="export-workspace">
@@ -63,6 +68,7 @@ export function WorkspaceSwitcher(props: {
         onClose={() => setDialog(null)}
         onSubmit={props.onCreate}
       />
+      <JoinDialog open={dialog === 'join'} onClose={() => setDialog(null)} onJoin={props.onJoin} />
       <PromptDialog
         open={dialog === 'rename'}
         title={t('workspace.renameTitle')}

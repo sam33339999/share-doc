@@ -1,5 +1,5 @@
-import { runHostContract } from '@share-doc/host-api/contract'
-import { describe, expect, it } from 'vitest'
+import { runHostContract, runSyncContract } from '@share-doc/host-api/contract'
+import { describe, expect, inject, it } from 'vitest'
 import * as Y from 'yjs'
 import { createWasmHost } from '../src'
 
@@ -7,6 +7,7 @@ let n = 0
 const fresh = () => createWasmHost({ prefix: `sd-test-${Date.now()}-${n++}` })
 
 runHostContract('web（wasm + IndexedDB）', async () => fresh())
+runSyncContract('web（wasm + IndexedDB）', async () => fresh(), () => inject('relayUrl'))
 
 describe('host-wasm', () => {
   it('超過門檻會合併成快照，重新開啟後內容一致', async () => {

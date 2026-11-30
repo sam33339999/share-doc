@@ -219,6 +219,29 @@
     "failed": "失敗：{{message}}",
     "warnings": "有 {{count}} 個警告，詳情請看開發者工具"
   },
+  "sync": {
+    "title": "同步",
+    "description": "透過 Relay 和其他裝置即時同步這個工作區。",
+    "url": "Relay 位址",
+    "room": "Room ID",
+    "roomHint": "同一個 Room 的工作區會互相同步。預設用這個工作區的 ID。",
+    "shareHint": "在另一台裝置選「加入 Relay 上的工作區」，填入同一個 Relay 位址和 Room ID。",
+    "warning": "目前是最小版本：沒有帳號和加密，知道 Room ID 的人都能讀寫；圖片還不會同步。",
+    "start": "開始同步",
+    "stop": "停止同步",
+    "copy": "複製",
+    "copied": "已複製",
+    "joinTitle": "加入 Relay 上的工作區",
+    "joinDescription": "建立一個新的本地工作區，並從 Relay 下載別人分享的內容。",
+    "join": "加入",
+    "state": {
+      "off": "未同步",
+      "connecting": "連線中",
+      "online": "已同步",
+      "offline": "離線，稍後重試",
+      "error": "連線失敗"
+    }
+  },
   "mode": {
     "label": "顯示模式",
     "source": "原始碼",

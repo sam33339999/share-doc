@@ -501,6 +501,9 @@ importers:
       '@share-doc/native':
         specifier: workspace:*
         version: link:../../crates/bindings-napi
+      '@share-doc/sync-client':
+        specifier: workspace:*
+        version: link:../sync-client
     devDependencies:
       '@types/node':
         specifier: ^24
@@ -523,6 +526,9 @@ importers:
       '@share-doc/host-api':
         specifier: workspace:*
         version: link:../host-api
+      '@share-doc/sync-client':
+        specifier: workspace:*
+        version: link:../sync-client
       fflate:
         specifier: 0.8.3
         version: 0.8.3
@@ -614,6 +620,22 @@ importers:
         specifier: 13.6.33
         version: 13.6.33
     devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.0(@types/node@24.19.4)(jiti@2.7.0))
+
+  packages/sync-client:
+    dependencies:
+      '@share-doc/host-api':
+        specifier: workspace:*
+        version: link:../host-api
+    devDependencies:
+      '@types/node':
+        specifier: ^24
+        version: 24.19.4
       typescript:
         specifier: 7.0.2
         version: 7.0.2

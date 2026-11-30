@@ -4,7 +4,7 @@ import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
-import type { Blob, BlobRef, Platform, WorkspaceInfo } from './types'
+import type { Blob, BlobRef, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
 
 /**
  * UI 與平台之間唯一的介面。UI 套件只能依賴這個介面，
@@ -56,6 +56,14 @@ export interface Host {
    */
   backlinks(title: string): Promise<Backlink[]>
 
+  // ── 同步（Relay） ──
+  /** 目前 workspace 的同步設定；沒有設定時是 null。 */
+  getSyncConfig(): Promise<SyncConfig | null>
+  /** 設定（或用 null 關閉）目前 workspace 的同步，會立刻連線或斷線。設定會記住，下次打開這個 workspace 時自動連線。 */
+  setSyncConfig(config: SyncConfig | null): Promise<void>
+  /** 訂閱同步狀態；訂閱時會先收到一次目前的狀態。 */
+  onSyncStatus(cb: (status: SyncStatus) => void): () => void
+
   // ── 匯出、匯入 ──
   /** 目前 workspace 的所有匯出檔案（含 assets）。 */
   exportFiles(): Promise<ExportedFile[]>
@@ -79,6 +87,15 @@ export interface ImportReport {
   rows: number
   blobs: number
   warnings: string[]
+}
+
+/** 檢查同步設定；不合法時丟出錯誤（訊息給使用者看）。 */
+export function validateSyncConfig(c: SyncConfig): SyncConfig {
+  const url = c.url.trim()
+  const room = c.room.trim()
+  if (!/^wss?:\/\/[^\s/]+/i.test(url)) throw new Error('Relay 位址要以 ws:// 或 wss:// 開頭')
+  if (!/^[A-Za-z0-9_:-]{1,128}$/.test(room)) throw new Error('Room ID 只能有英數字、-、_、:，最多 128 個字')
+  return { url, room }
 }
 
 /** 「現在」與時區偏移（分鐘，東八區是 480），給 Rust 端計算 now() / today()。 */

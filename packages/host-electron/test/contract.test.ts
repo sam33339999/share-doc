@@ -3,8 +3,8 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll } from 'vitest'
-import { runHostContract } from '@share-doc/host-api/contract'
+import { afterAll, inject } from 'vitest'
+import { runHostContract, runSyncContract } from '@share-doc/host-api/contract'
 import { DesktopBackend } from '../src/backend'
 import { dispatch } from '../src/bridge'
 import { createElectronHost } from '../src/renderer'
@@ -21,12 +21,16 @@ afterAll(() =>
   }),
 )
 
-runHostContract('electron（napi）', async () => {
+const makeHost = async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sd-host-electron-'))
   dirs.push(dir)
   const backend = new DesktopBackend(dir)
   return createElectronHost({
     call: async (m, ...a) => structuredClone(await dispatch(backend, m, structuredClone(a))),
     onUpdate: (cb) => backend.onUpdate(cb),
+    onSyncStatus: (cb) => backend.onSyncStatus(cb),
   })
-})
+}
+
+runHostContract('electron（napi）', makeHost)
+runSyncContract('electron（napi）', makeHost, () => inject('relayUrl'))

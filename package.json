@@ -19,7 +19,8 @@
     "package:desktop": "pnpm build && pnpm --filter @share-doc/desktop package",
     "package:mac": "pnpm build && pnpm --filter @share-doc/desktop package:mac",
     "start:mac": "open apps/desktop/release/mac*/share-doc.app",
-    "test:packaged": "pnpm --filter @share-doc/desktop package:dir && pnpm --filter @share-doc/desktop test:packaged"
+    "test:packaged": "pnpm --filter @share-doc/desktop package:dir && pnpm --filter @share-doc/desktop test:packaged",
+    "relay": "cargo run -p sd-relay --release --"
   },
   "devDependencies": {
     "turbo": "2.11.13",

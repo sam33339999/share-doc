@@ -1,0 +1,65 @@
+import { expect, test, type Page } from '@playwright/test'
+import { removeRelayData, startRelay, type RunningRelay } from '../../../packages/sync-client/testing/relay'
+
+// Web 版透過 sd-relay 同步：兩個獨立的瀏覽器 context（各自的 IndexedDB，等同兩台裝置）。
+
+let relay: RunningRelay
+test.beforeEach(async () => {
+  relay = await startRelay()
+})
+test.afterEach(async () => {
+  await relay.stop()
+  removeRelayData(relay.data)
+})
+
+const editor = (page: Page) => page.locator('[data-testid="markdown-editor"] .cm-content')
+const treeItem = (page: Page, title: string) =>
+  page.locator('[data-testid="tree-item"]').filter({ has: page.locator('.sd-tree-title', { hasText: new RegExp(`^${title}$`) }) })
+const status = (page: Page) => page.getByTestId('sync-status')
+
+test('兩個瀏覽器透過 Relay 即時同步，重新整理後還在', async ({ browser }) => {
+  const ctxA = await browser.newContext()
+  const ctxB = await browser.newContext()
+  const a = await ctxA.newPage()
+  const b = await ctxB.newPage()
+  await a.goto('/')
+  await b.goto('/')
+
+  // A 建立筆記並開始同步
+  await a.getByTestId('new-note').click()
+  await a.getByTestId('note-title').fill('網頁共筆')
+  await a.getByTestId('note-title').press('Enter')
+  await a.keyboard.type('A 的內容')
+  await status(a).click()
+  await a.getByTestId('sync-url').fill(relay.url)
+  const room = await a.getByTestId('sync-room-input').inputValue()
+  await a.getByTestId('sync-start').click()
+  await a.keyboard.press('Escape')
+  await expect(status(a)).toHaveAttribute('data-state', 'online')
+
+  // B 加入
+  await b.getByTestId('workspace-switcher').click()
+  await b.getByTestId('join-workspace').click()
+  await b.getByTestId('join-name').fill('加入')
+  await b.getByTestId('join-url').fill(relay.url)
+  await b.getByTestId('join-room').fill(room)
+  await b.getByTestId('join-submit').click()
+  await expect(status(b)).toHaveAttribute('data-state', 'online')
+  await treeItem(b, '網頁共筆').click()
+  await expect(editor(b)).toContainText('A 的內容')
+
+  // 即時
+  await editor(b).click()
+  await b.keyboard.press('ControlOrMeta+End')
+  await b.keyboard.type(' + B')
+  await expect(editor(a)).toContainText('A 的內容 + B')
+
+  // B 重新整理：遠端收到的內容已經存進 IndexedDB，而且會自動重新連線
+  await b.waitForTimeout(300)
+  await b.reload()
+  await expect(status(b)).toHaveAttribute('data-state', 'online')
+  await expect(editor(b)).toContainText('A 的內容 + B')
+
+  await ctxA.close()
+  await ctxB.close()
+})

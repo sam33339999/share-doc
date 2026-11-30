@@ -219,6 +219,29 @@
     "failed": "Failed: {{message}}",
     "warnings": "{{count}} warnings, see the developer console"
   },
+  "sync": {
+    "title": "Sync",
+    "description": "Sync this workspace with other devices in real time through a relay.",
+    "url": "Relay URL",
+    "room": "Room ID",
+    "roomHint": "Workspaces in the same room sync with each other. Defaults to this workspace's ID.",
+    "shareHint": "On another device, choose “Join a workspace from a relay” and enter the same relay URL and room ID.",
+    "warning": "Minimal version: no accounts or encryption — anyone who knows the room ID can read and write. Images are not synced yet.",
+    "start": "Start syncing",
+    "stop": "Stop syncing",
+    "copy": "Copy",
+    "copied": "Copied",
+    "joinTitle": "Join a workspace from a relay",
+    "joinDescription": "Create a new local workspace and download the shared content from the relay.",
+    "join": "Join",
+    "state": {
+      "off": "Not synced",
+      "connecting": "Connecting",
+      "online": "Synced",
+      "offline": "Offline, retrying",
+      "error": "Connection failed"
+    }
+  },
   "mode": {
     "label": "View mode",
     "source": "Source",

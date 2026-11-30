@@ -1,6 +1,7 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
+import { SyncClient, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
 import {
-  clockNow, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  clockNow, validateSyncConfig, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
@@ -62,6 +63,11 @@ class OpenWorkspace {
 
   async pushUpdate(docId: string, update: Uint8Array) {
     this.ws.applyUpdate(docId, update) // 不合法的 update 會在這裡丟出錯誤，不會寫進 IndexedDB
+    await this.persist(docId, update)
+  }
+
+  /** 把已經套用到 wasm 正本的 update 寫進 IndexedDB（本地修改，或同步收到的遠端修改）。 */
+  async persist(docId: string, update: Uint8Array) {
     const tx = this.db.transaction('updates', 'readwrite')
     tx.objectStore('updates').add({ docId, data: new Uint8Array(update) } satisfies UpdateRow)
     await done(tx)
@@ -167,6 +173,31 @@ class OpenWorkspace {
     this.db.close()
     this.ws.free()
   }
+
+  /** 給 SyncClient 用：協定處理在 wasm（sd-core::sync）。 */
+  syncEngine(): SyncEngine {
+    const ws = this.ws
+    return {
+      hello: (room, client) => ws.syncHello(room, client),
+      manifest: () => ws.syncManifest(),
+      encodeUpdate: (docId, update) => ws.syncEncodeUpdate(docId, update),
+      receive(data) {
+        const r = ws.syncReceive(data) as {
+          kind: string
+          version?: number
+          code?: string
+          message?: string
+          payload?: Uint8Array
+          replies: Uint8Array[]
+          applied: [string, Uint8Array][]
+        }
+        if (r.kind === 'welcome') return { kind: 'welcome', version: r.version ?? 0 }
+        if (r.kind === 'error') return { kind: 'error', code: r.code ?? '', message: r.message ?? '' }
+        if (r.kind === 'awareness') return { kind: 'awareness', payload: r.payload ?? new Uint8Array() }
+        return { kind: 'sync', replies: r.replies, applied: r.applied.map(([docId, update]) => ({ docId, update })) } satisfies SyncReceived
+      },
+    }
+  }
 }
 
 /** zip 裡如果所有檔案都在同一個最上層資料夾，把它去掉。 */
@@ -212,6 +243,34 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     }))
   let current: OpenWorkspace | null = null
   let opening: Promise<OpenWorkspace> | null = null
+  // 同步
+  let sync: SyncClient | null = null
+  let syncState: SyncStatus = { state: 'off' }
+  const statusListeners = new Set<(s: SyncStatus) => void>()
+  const docSubs = new Map<string, Set<(u: Uint8Array) => void>>()
+  const setSyncState = (s: SyncStatus) => {
+    syncState = s
+    for (const l of statusListeners) l(s)
+  }
+  const stopSync = () => {
+    sync?.stop()
+    sync = null
+    setSyncState({ state: 'off' })
+  }
+  const startSync = (w: OpenWorkspace, config: SyncConfig | undefined) => {
+    if (!config) return
+    sync = new SyncClient({
+      config,
+      engine: w.syncEngine(),
+      client: 'web',
+      onApplied(docId, update) {
+        void w.persist(docId, update).catch((e) => console.error('[sync] 寫入 IndexedDB 失敗', e))
+        docSubs.get(docId)?.forEach((cb) => cb(update))
+      },
+      onStatus: setSyncState,
+    })
+    sync.start()
+  }
   const ws = async () => {
     if (opening) await opening
     if (!current) throw new Error('尚未打開任何 workspace')
@@ -234,6 +293,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   const openWorkspace = async (id: string) => {
     if (current?.id === id) return
     if (!(await listWorkspaces()).some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
+    stopSync()
     current?.close()
     current = null
     opening = OpenWorkspace.open(prefix, id)
@@ -242,6 +302,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     } finally {
       opening = null
     }
+    startSync(current, (await listWorkspaces()).find((w) => w.id === id)?.sync)
   }
 
   const host: Host = {
@@ -259,8 +320,39 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     },
     openWorkspace,
     openDoc: async (docId) => (await ws()).loadDoc(docId),
-    pushUpdate: async (docId, update) => (await ws()).pushUpdate(docId, update),
-    onUpdate: () => () => {},
+    async pushUpdate(docId, update) {
+      await (await ws()).pushUpdate(docId, update)
+      sync?.pushLocal(docId, update)
+    },
+    onUpdate(docId, cb) {
+      let set = docSubs.get(docId)
+      if (!set) docSubs.set(docId, (set = new Set()))
+      set.add(cb)
+      return () => set.delete(cb)
+    },
+    async getSyncConfig() {
+      const w = await ws()
+      return (await listWorkspaces()).find((x) => x.id === w.id)?.sync ?? null
+    },
+    async setSyncConfig(config) {
+      const w = await ws()
+      const c = config ? validateSyncConfig(config) : null
+      const tx = (await reg()).transaction('workspaces', 'readwrite')
+      const store = tx.objectStore('workspaces')
+      const info = (await req(store.get(w.id))) as WorkspaceInfo | undefined
+      if (!info) throw new Error(`找不到 workspace：${w.id}`)
+      if (c) info.sync = c
+      else delete info.sync
+      store.put(info)
+      await done(tx)
+      stopSync()
+      startSync(w, c ?? undefined)
+    },
+    onSyncStatus(cb) {
+      statusListeners.add(cb)
+      cb(syncState)
+      return () => statusListeners.delete(cb)
+    },
     putBlob: async (data, mime) => (await ws()).putBlob(data, mime),
     getBlob: async (id) => (await ws()).getBlob(id),
     queryView: async (dbId, viewId) => (await ws()).queryView(dbId, viewId),

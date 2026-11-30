@@ -13,6 +13,8 @@
 - **全文搜尋**（Ctrl+Shift+F）：中英文都能搜，涵蓋筆記、資料庫與資料列
 - **匯出與匯入**：Markdown + frontmatter + assets 的資料夾（Web 版是 zip），可以完整還原，也能匯入一般的 Markdown 資料夾
 - 介面：繁體中文（i18n 架構已就緒）、深色與淺色主題
+- **反向連結**：筆記底部列出連到這篇的筆記和資料列
+- **同步（最小版本）**：透過自己架的 Relay 即時同步多台裝置（桌面版、Web 版都可以）；離線時照常編輯，重新連線後自動合併
 
 - 機制設計：[docs/architecture.md](docs/architecture.md)
 - MVP 範圍：[docs/mvp.md](docs/mvp.md)
@@ -38,13 +40,25 @@ pnpm package:desktop  # 產生安裝檔（Linux：AppImage）到 apps/desktop/re
 pnpm package:mac    # macOS：build 並打包成 apps/desktop/release/mac-arm64/share-doc.app（Intel 是 mac/）
 pnpm start:mac      # 開啟上面打包好的 .app
 pnpm gen:types      # 從 Rust 產生 host-api 的 TS 型別
+pnpm relay          # 在 127.0.0.1:8787 啟動同步用的 Relay（資料存在 ./relay-data）
 pnpm check          # 全部測試：Rust、型別檢查、單元／元件／契約測試、E2E、打包後冒煙測試
 ```
+
+## 同步（Relay 最小版本）
+
+```sh
+pnpm relay                                    # 或：cargo run -p sd-relay --release -- --listen 0.0.0.0:8787 --data /path/to/data
+```
+
+1. 在第一台裝置點側欄右下角的雲朵圖示 →「開始同步」（Relay 位址預設 `ws://127.0.0.1:8787/sync`，Room ID 預設是這個工作區的 ID）。
+2. 在另一台裝置打開工作區選單 →「加入 Relay 上的工作區」，填同一個 Relay 位址和 Room ID。
+
+> ⚠️ 還沒有帳號、權限和加密：知道 Room ID 的人都能讀寫。只在本機或信任的區網使用。圖片還不會同步。
 
 ## 專案結構
 
 ```
-crates/      Rust：core（文件模型）、storage（SQLite）、bindings-*（napi / wasm）
+crates/      Rust：core（文件模型、同步協定）、storage（SQLite）、relay（sd-relay）、bindings-*（napi / wasm）
 packages/    TS：host-api、host-*、ui-kit（shadcn）、editor、i18n、app-shell…
 apps/        desktop（Electron）、web
 docs/        設計文件

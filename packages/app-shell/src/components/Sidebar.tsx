@@ -5,6 +5,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/compo
 import { Database, FilePlus, FolderPlus, Search, TextSearch } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useNav } from '../stores'
+import { useWorkspace } from '../workspace-context'
+import { SyncIndicator } from './SyncPanel'
 import { ThemeToggle } from './ThemeToggle'
 import { TrashSection } from './TrashSection'
 import { TreeView, useCreateNode } from './TreeView'
@@ -27,6 +29,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const create = useCreateNode()
   const setSwitcherOpen = useNav((s) => s.setSwitcherOpen)
   const setSearchOpen = useNav((s) => s.setSearchOpen)
+  const { info } = useWorkspace()
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" data-region="sidebar">
       <div className="p-2">{header}</div>
@@ -55,6 +58,8 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
       <div className="flex items-center gap-1 border-t p-2">
         <ThemeToggle />
         {footer}
+        <div className="flex-1" />
+        <SyncIndicator workspaceId={info.id} />
       </div>
     </aside>
   )

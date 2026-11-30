@@ -4,6 +4,13 @@ import * as Y from 'yjs'
 import { DocRegistry } from './doc-registry'
 import type { Host } from './host'
 
+declare module 'vitest' {
+  export interface ProvidedContext {
+    /** sd-relay 的位址（@share-doc/sync-client 的 globalSetup 啟動）。 */
+    relayUrl: string
+  }
+}
+
 export function runHostContract(name: string, makeHost: () => Promise<Host>) {
   describe(`Host 契約：${name}`, () => {
     it('可以建立、列出、改名 workspace', async () => {
@@ -196,6 +203,83 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       const ws = await host.createWorkspace('w')
       await host.openWorkspace(ws.id)
       await expect(host.openDoc('../../etc/passwd')).rejects.toThrow()
+    })
+  })
+}
+
+/** 等到 cond() 成立（同步是非同步的）。 */
+async function until(cond: () => boolean | Promise<boolean>, what: string, ms = 8000) {
+  const end = Date.now() + ms
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error(`等不到：${what}`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
+/**
+ * 同步的契約測試：兩個 Host（等同兩台裝置）透過真的 Relay 同步。
+ * relayUrl 由 vitest globalSetup 啟動的 sd-relay 提供（@share-doc/sync-client/global-setup）。
+ */
+export function runSyncContract(name: string, makeHost: () => Promise<Host>, relayUrl: () => string) {
+  describe(`同步契約：${name}`, () => {
+    async function device(room?: string) {
+      const host = await makeHost()
+      const ws = await host.createWorkspace('裝置')
+      await host.openWorkspace(ws.id)
+      const states: string[] = []
+      host.onSyncStatus((s) => states.push(s.state))
+      await until(() => states.length > 0, '初始的同步狀態')
+      const reg = new DocRegistry(host)
+      const connect = () => host.setSyncConfig({ url: relayUrl(), room: room ?? ws.id })
+      return { host, ws, reg, states, connect, online: () => until(() => states.at(-1) === 'online', `${name} 連上 relay`) }
+    }
+    const text = async (reg: DocRegistry, id: string) => (await reg.acquire(id)).getText('body').toString()
+
+    it('兩台裝置即時同步；離線的修改在重新連線後補齊', async () => {
+      const a = await device()
+      expect(a.states).toEqual(['off'])
+      ;(await a.reg.acquire('n1')).getText('body').insert(0, 'A 連線前寫的。')
+      await a.reg.flush()
+      await a.connect()
+      await a.online()
+      expect(await a.host.getSyncConfig()).toEqual({ url: relayUrl(), room: a.ws.id })
+      expect((await a.host.listWorkspaces()).find((w) => w.id === a.ws.id)?.sync?.room).toBe(a.ws.id)
+
+      // B 加入同一個 room：拿到 A 的內容（已經打開的文件也會收到）
+      const b = await device(a.ws.id)
+      const bDoc = await b.reg.acquire('n1')
+      await b.connect()
+      await b.online()
+      await until(() => bDoc.getText('body').toString() === 'A 連線前寫的。', 'B 收到 A 的內容')
+
+      // 即時：B 改 → A 收到；A 改 → B 收到
+      bDoc.getText('body').insert(0, '[B]')
+      await until(async () => (await text(a.reg, 'n1')) === '[B]A 連線前寫的。', 'A 收到 B 的修改')
+      ;(await a.reg.acquire('n2')).getText('body').insert(0, 'A 的新筆記')
+      await until(async () => (await text(b.reg, 'n2')) === 'A 的新筆記', 'B 收到 A 的新筆記')
+
+      // B 離線時兩邊都改，重新連線後一致
+      await b.host.setSyncConfig(null)
+      expect(b.states.at(-1)).toBe('off')
+      expect(await b.host.getSyncConfig()).toBeNull()
+      bDoc.getText('body').insert(bDoc.getText('body').length, '（B 離線）')
+      await b.reg.flush()
+      ;(await a.reg.acquire('n1')).getText('body').insert(0, '（A 線上）')
+      await a.reg.flush()
+      await b.connect()
+      await b.online()
+      const both = (s: string) => s.includes('（B 離線）') && s.includes('（A 線上）')
+      await until(async () => both(await text(a.reg, 'n1')) && both(await text(b.reg, 'n1')), '離線修改合併')
+      expect(await text(a.reg, 'n1')).toBe(await text(b.reg, 'n1'))
+      await a.host.setSyncConfig(null)
+      await b.host.setSyncConfig(null)
+    })
+
+    it('拒絕不合法的設定', async () => {
+      const a = await device()
+      await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)
+      await expect(a.host.setSyncConfig({ url: relayUrl(), room: '../x' })).rejects.toThrow(/Room/)
+      expect(await a.host.getSyncConfig()).toBeNull()
     })
   })
 }
