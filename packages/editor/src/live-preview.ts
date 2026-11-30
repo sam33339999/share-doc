@@ -10,6 +10,11 @@ export interface LivePreviewOptions {
   diagrams?: DiagramRenderer
   /** 把圖片網址（例如 `blob:<id>`）轉成可以顯示的 URL。 */
   resolveImage?: (url: string) => Promise<string | null>
+  /**
+   * 自訂媒體元件（例如 GIF 播放器）：把內容掛到 `el` 上，回傳清除函式。
+   * 有提供時取代預設的 `<img>`。
+   */
+  mountMedia?: (el: HTMLElement, url: string, alt: string) => () => void
   /** 點擊連結；`wikilink` 是 `[[標題]]`。 */
   onOpenLink?: (target: string, kind: 'url' | 'wikilink') => void
   /** 貼上或拖曳檔案時呼叫，回傳要插入的 Markdown（null 代表不處理）。 */
@@ -87,16 +92,36 @@ class BulletWidget extends WidgetType {
   }
 }
 
+const mediaCleanups = new WeakMap<HTMLElement, () => void>()
+
 class ImageWidget extends WidgetType {
-  constructor(readonly url: string, readonly alt: string, readonly resolve?: LivePreviewOptions['resolveImage']) {
+  constructor(
+    readonly url: string,
+    readonly alt: string,
+    readonly resolve?: LivePreviewOptions['resolveImage'],
+    readonly mount?: LivePreviewOptions['mountMedia'],
+  ) {
     super()
   }
   eq(o: ImageWidget) {
     return o.url === this.url && o.alt === this.alt
   }
+  destroy(dom: HTMLElement) {
+    mediaCleanups.get(dom)?.()
+    mediaCleanups.delete(dom)
+  }
+  /** 播放器裡的點擊、拖曳交給播放器自己處理，不要讓 CodeMirror 移動游標。 */
+  ignoreEvent() {
+    return !!this.mount
+  }
   toDOM() {
     const wrap = document.createElement('span')
     wrap.className = 'cm-sd-image'
+    if (this.mount) {
+      wrap.classList.add('cm-sd-media')
+      mediaCleanups.set(wrap, this.mount(wrap, this.url, this.alt))
+      return wrap
+    }
     const img = document.createElement('img')
     img.alt = this.alt
     img.dataset.src = this.url
@@ -257,7 +282,7 @@ function buildInline(view: EditorView, opts: LivePreviewOptions): DecorationSet 
               const href = state.doc.sliceString(url.from, url.to)
               const alt = marks.length >= 2 ? state.doc.sliceString(marks[0]!.to, marks[1]!.from) : ''
               decos.push(
-                Decoration.replace({ widget: new ImageWidget(href, alt, opts.resolveImage) }).range(n.from, n.to),
+                Decoration.replace({ widget: new ImageWidget(href, alt, opts.resolveImage, opts.mountMedia) }).range(n.from, n.to),
               )
             }
             return false

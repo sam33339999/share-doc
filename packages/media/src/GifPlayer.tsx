@@ -1,0 +1,228 @@
+import type { GifInfo, GifThumbsMeta } from '@share-doc/host-api'
+import { useT } from '@share-doc/i18n'
+import { cn } from '@share-doc/ui-kit/lib/utils'
+import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { formatTime, FrameCache, frameAt, SPEEDS } from './timeline'
+
+/** 播放器需要的資料來源（由 Host 提供；解碼在 Rust 端）。 */
+export interface GifSource {
+  info(): Promise<GifInfo>
+  frame(index: number): Promise<Uint8Array>
+  thumbnails(max: number, height: number): Promise<{ meta: GifThumbsMeta; data: Uint8Array }>
+}
+
+const THUMB_HEIGHT = 72
+const THUMB_MAX = 48
+
+export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource; alt?: string; autoPlay?: boolean }) {
+  const t = useT()
+  const [info, setInfo] = useState<GifInfo | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [index, setIndex] = useState(0)
+  const [playing, setPlaying] = useState(autoPlay)
+  const [speed, setSpeed] = useState(1)
+  const [hover, setHover] = useState<{ x: number; time: number } | null>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const thumbCanvas = useRef<HTMLCanvasElement | null>(null)
+  const [thumbs, setThumbs] = useState<GifThumbsMeta | null>(null)
+  const cache = useRef(new FrameCache<ImageData>(60))
+  const drawn = useRef(-1)
+  const loops = useRef(0)
+
+  useEffect(() => {
+    let alive = true
+    source.info().then(
+      (i) => alive && setInfo(i),
+      (e) => alive && setError(String(e)),
+    )
+    source.thumbnails(THUMB_MAX, THUMB_HEIGHT).then(({ meta, data }) => {
+      if (!alive || !meta.frames.length) return
+      const c = document.createElement('canvas')
+      c.width = meta.thumbWidth * meta.frames.length
+      c.height = meta.thumbHeight
+      c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data), c.width, c.height), 0, 0)
+      thumbCanvas.current = c
+      setThumbs(meta)
+    }, () => {})
+    return () => {
+      alive = false
+    }
+  }, [source])
+
+  const getFrame = useCallback(
+    async (i: number) => {
+      const hit = cache.current.get(i)
+      if (hit) return hit
+      const rgba = await source.frame(i)
+      const img = new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), info!.width, info!.height)
+      cache.current.set(i, img)
+      return img
+    },
+    [source, info],
+  )
+
+  // 畫目前這一格；順便預先載入下一格
+  useEffect(() => {
+    if (!info) return
+    let alive = true
+    void getFrame(index).then((img) => {
+      if (!alive || !canvas.current) return
+      canvas.current.getContext('2d')!.putImageData(img, 0, 0)
+      drawn.current = index
+      canvas.current.dataset.frame = String(index)
+    })
+    if (info.frameCount > 1) void getFrame((index + 1) % info.frameCount).catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [index, info, getFrame])
+
+  // 播放：等這一格停留的時間到了，再換下一格
+  useEffect(() => {
+    if (!info || !playing || info.frameCount < 2) return
+    const timer = setTimeout(() => {
+      setIndex((i) => {
+        const next = (i + 1) % info.frameCount
+        if (next === 0) {
+          loops.current++
+          if (info.loopCount !== undefined && info.loopCount > 0 && loops.current >= info.loopCount) {
+            setPlaying(false)
+            return i
+          }
+        }
+        return next
+      })
+    }, info.delays[index]! / speed)
+    return () => clearTimeout(timer)
+  }, [info, playing, index, speed])
+
+  const track = useRef<HTMLDivElement>(null)
+  const timeFromPointer = (clientX: number) => {
+    const r = track.current!.getBoundingClientRect()
+    const ratio = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+    return { x: ratio * r.width, time: ratio * info!.duration }
+  }
+  const seek = (time: number) => setIndex(frameAt(info!.starts, Math.min(time, info!.duration - 1)))
+  const step = (d: number) => {
+    setPlaying(false)
+    setIndex((i) => (i + d + info!.frameCount) % info!.frameCount)
+  }
+
+  // 滑過時間軸時畫出縮圖
+  const preview = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (!hover || !thumbs || !thumbCanvas.current || !preview.current || !info) return
+    const fi = frameAt(info.starts, hover.time)
+    let slot = 0
+    for (let k = 0; k < thumbs.frames.length; k++) if (thumbs.frames[k]! <= fi) slot = k
+    const ctx = preview.current.getContext('2d')!
+    ctx.clearRect(0, 0, thumbs.thumbWidth, thumbs.thumbHeight)
+    ctx.drawImage(thumbCanvas.current, slot * thumbs.thumbWidth, 0, thumbs.thumbWidth, thumbs.thumbHeight, 0, 0, thumbs.thumbWidth, thumbs.thumbHeight)
+  }, [hover, thumbs, info])
+
+  if (error) return <span className="cm-sd-image-missing text-sm text-destructive">⚠ {alt || 'GIF'}：{error}</span>
+  if (!info) return <span className="text-sm text-muted-foreground">{t('app.loading')}</span>
+
+  const now = info.starts[index] ?? 0
+  const pct = info.duration ? (now / info.duration) * 100 : 0
+  const onTrackPointer = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const p = timeFromPointer(e.clientX)
+    setHover(p)
+    if (e.buttons === 1) {
+      setPlaying(false)
+      seek(p.time)
+    }
+  }
+
+  return (
+    <div
+      className="sd-gif-player my-2 inline-flex max-w-full flex-col overflow-hidden rounded-lg border bg-card select-none"
+      data-testid="gif-player"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === ' ') {
+          e.preventDefault()
+          setPlaying((p) => !p)
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault()
+          step(-1)
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault()
+          step(1)
+        }
+      }}
+    >
+      <div className="flex justify-center bg-muted/40" style={{ width: Math.max(info.width, 320), maxWidth: '100%' }}>
+        <canvas
+          ref={canvas}
+          width={info.width}
+          height={info.height}
+          className="block max-w-full cursor-pointer bg-[conic-gradient(var(--muted)_25%,transparent_0_50%,var(--muted)_0_75%,transparent_0)] bg-[length:16px_16px]"
+          style={{ aspectRatio: `${info.width} / ${info.height}`, width: info.width }}
+          aria-label={alt}
+          role="img"
+          data-testid="gif-canvas"
+          onClick={() => setPlaying((p) => !p)}
+        />
+      </div>
+      <div className="flex flex-col gap-1 px-2 pt-2 pb-1.5" style={{ width: Math.max(info.width, 320), maxWidth: '100%' }}>
+        <div
+          ref={track}
+          className="relative h-4 cursor-pointer"
+          data-testid="gif-scrubber"
+          role="slider"
+          aria-valuemin={0}
+          aria-valuemax={info.frameCount - 1}
+          aria-valuenow={index}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            onTrackPointer(e)
+          }}
+          onPointerMove={onTrackPointer}
+          onPointerLeave={() => setHover(null)}
+        >
+          <div className="absolute inset-x-0 top-1.5 h-1 rounded bg-muted" />
+          <div className="absolute top-1.5 left-0 h-1 rounded bg-primary" style={{ width: `${pct}%` }} />
+          <div className="absolute top-0.5 size-3 -translate-x-1/2 rounded-full border-2 border-primary bg-background" style={{ left: `${pct}%` }} />
+          {hover && (
+            <div className="pointer-events-none absolute bottom-6 z-10 -translate-x-1/2 rounded border bg-popover p-1 shadow" style={{ left: hover.x }} data-testid="gif-thumb-preview">
+              {thumbs && <canvas ref={preview} width={thumbs.thumbWidth} height={thumbs.thumbHeight} className="block" />}
+              <div className="text-center text-[10px] text-muted-foreground tabular-nums">{formatTime(hover.time)}</div>
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          <button className="rounded p-1 hover:bg-muted" onClick={() => setPlaying((p) => !p)} aria-label={playing ? t('gif.pause') : t('gif.play')} data-testid="gif-play">
+            {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
+          </button>
+          <button className="rounded p-1 hover:bg-muted" onClick={() => step(-1)} aria-label={t('gif.prevFrame')} data-testid="gif-prev">
+            <ChevronLeft className="size-4" />
+          </button>
+          <button className="rounded p-1 hover:bg-muted" onClick={() => step(1)} aria-label={t('gif.nextFrame')} data-testid="gif-next">
+            <ChevronRight className="size-4" />
+          </button>
+          <span className="tabular-nums" data-testid="gif-time">
+            {formatTime(now)} / {formatTime(info.duration)}
+          </span>
+          <span className="ml-1 tabular-nums" data-testid="gif-frame-label">
+            {t('gif.frame', { index: index + 1, total: info.frameCount })}
+          </span>
+          <select
+            className={cn('ml-auto rounded bg-transparent px-1 py-0.5 hover:bg-muted')}
+            value={speed}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            aria-label={t('gif.speed')}
+            data-testid="gif-speed"
+          >
+            {SPEEDS.map((s) => (
+              <option key={s} value={s}>
+                {s}×
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    </div>
+  )
+}

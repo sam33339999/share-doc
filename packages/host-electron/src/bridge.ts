@@ -9,6 +9,11 @@ function str(v: unknown, name: string): string {
   return v
 }
 
+function num(v: unknown, name: string): number {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new TypeError(`${name} 必須是非負整數`)
+  return v
+}
+
 function bytes(v: unknown, name: string): Uint8Array {
   if (!(v instanceof Uint8Array)) throw new TypeError(`${name} 必須是 Uint8Array`)
   return v
@@ -34,6 +39,12 @@ export function dispatch(backend: DesktopBackend, method: string, args: unknown[
       return backend.getBlob(str(args[0], 'id'))
     case 'queryView':
       return backend.queryView(str(args[0], 'dbId'), str(args[1], 'viewId'))
+    case 'gifInfo':
+      return backend.gifInfo(str(args[0], 'blobId'))
+    case 'gifFrame':
+      return backend.gifFrame(str(args[0], 'blobId'), num(args[1], 'index'))
+    case 'gifThumbnails':
+      return backend.gifThumbnails(str(args[0], 'blobId'), num(args[1], 'max'), num(args[2], 'height'))
     case 'checkFormula':
       return backend.checkFormula(str(args[0], 'dbId'), str(args[1], 'expression'))
     default:

@@ -25,6 +25,13 @@ pub struct JsBlob {
     pub data: Buffer,
 }
 
+#[napi(object)]
+pub struct JsGifThumbs {
+    /// GifThumbsMeta 的 JSON
+    pub meta: String,
+    pub data: Buffer,
+}
+
 #[napi]
 pub struct NativeWorkspace {
     inner: Mutex<Workspace>,
@@ -83,6 +90,29 @@ impl NativeWorkspace {
     pub fn check_formula(&self, db_id: String, expression: String) -> Result<String> {
         let r = sd_core::db::check_formula(&mut self.ws(), &db_id, &expression).map_err(to_napi)?;
         serde_json::to_string(&r).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    #[napi]
+    pub fn gif_info(&self, blob_id: String) -> Result<String> {
+        let g = self.ws().gif(&blob_id, None).map_err(to_napi)?;
+        serde_json::to_string(g.info()).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    /// 第 index 格的完整畫面（RGBA）。
+    #[napi]
+    pub fn gif_frame(&self, blob_id: String, index: u32) -> Result<Buffer> {
+        let g = self.ws().gif(&blob_id, None).map_err(to_napi)?;
+        Ok(g.frame(index as usize).map_err(to_napi)?.into())
+    }
+
+    #[napi]
+    pub fn gif_thumbnails(&self, blob_id: String, max: u32, height: u32) -> Result<JsGifThumbs> {
+        let g = self.ws().gif(&blob_id, None).map_err(to_napi)?;
+        let (meta, data) = g.thumbnails(max as usize, height as usize);
+        Ok(JsGifThumbs {
+            meta: serde_json::to_string(&meta).map_err(|e| napi::Error::from_reason(e.to_string()))?,
+            data: data.into(),
+        })
     }
 
     #[napi]

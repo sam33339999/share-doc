@@ -102,6 +102,26 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       expect(await host.checkFormula('db-1', 'prop("價格") + 1')).toEqual({ ok: true })
     })
 
+    it('GIF 時間軸：每一格的時間、跳轉、縮圖（解碼在 Rust 端）', async () => {
+      const host = await makeHost()
+      const ws = await host.createWorkspace('w')
+      await host.openWorkspace(ws.id)
+      // 3 格 4×4：紅（50ms）、綠（0ms → 當成 100ms）、藍（200ms）
+      const b64 = 'R0lGODlhBAAEAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQEBQAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh+QQEAAAAACwAAAAABAAEAIEA/wAAAAAAAAAAAAAICQABCBxIsCCAgAAh+QQEFAAAACwAAAAABAAEAIEAAP8AAAAAAAAAAAAICQABCBxIsCCAgAA7'
+      const data = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+      const ref = await host.putBlob(data, 'image/gif')
+      const info = await host.gifInfo(ref.id)
+      expect(info).toMatchObject({ width: 4, height: 4, frameCount: 3, delays: [50, 100, 200], starts: [0, 50, 150], duration: 350 })
+      const f1 = await host.gifFrame(ref.id, 1)
+      expect(f1.length).toBe(4 * 4 * 4)
+      expect([...f1.slice(0, 4)]).toEqual([0, 255, 0, 255])
+      const thumbs = await host.gifThumbnails(ref.id, 10, 2)
+      expect(thumbs.meta.thumbHeight).toBe(2)
+      expect(thumbs.data.length).toBe(thumbs.meta.thumbWidth * thumbs.meta.frames.length * 2 * 4)
+      await expect(host.gifFrame(ref.id, 3)).rejects.toThrow()
+      await expect(host.gifInfo((await host.putBlob(new Uint8Array([1, 2, 3]), 'image/gif')).id)).rejects.toThrow()
+    })
+
     it('拒絕不合法的文件 ID', async () => {
       const host = await makeHost()
       const ws = await host.createWorkspace('w')

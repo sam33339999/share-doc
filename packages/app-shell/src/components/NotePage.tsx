@@ -4,7 +4,8 @@ import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode,
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useMemo, useRef } from 'react'
 import { toast } from 'sonner'
-import { createBlobUrlResolver } from '../blob-urls'
+import { createBlobResolver } from '../blob-urls'
+import { createMediaMounter } from './MediaEmbed'
 import { useHost, useYDoc } from '../host-context'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
@@ -63,9 +64,10 @@ export function useEditorOptions() {
   const latest = useRef(ws)
   latest.current = ws
   return useMemo(() => {
-    const resolveImage = createBlobUrlResolver(host)
+    const resolveBlob = createBlobResolver(host)
     return livePreview({
-      resolveImage,
+      resolveImage: async (url) => (await resolveBlob(url))?.url ?? null,
+      mountMedia: createMediaMounter(host, resolveBlob),
       onOpenLink: (target, kind) => {
         if (kind === 'url') {
           if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')

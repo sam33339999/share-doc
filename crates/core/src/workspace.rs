@@ -14,6 +14,7 @@ pub const COMPACT_THRESHOLD: u64 = 200;
 pub struct Workspace {
     store: Box<dyn Store>,
     docs: HashMap<String, Doc>,
+    gifs: crate::media::GifCache,
 }
 
 pub fn is_valid_doc_id(id: &str) -> bool {
@@ -28,7 +29,7 @@ fn decode(update: &[u8]) -> Result<Update> {
 
 impl Workspace {
     pub fn open(store: Box<dyn Store>) -> Self {
-        Self { store, docs: HashMap::new() }
+        Self { store, docs: HashMap::new(), gifs: crate::media::GifCache::new(4) }
     }
 
     fn check_id(id: &str) -> Result<()> {
@@ -112,6 +113,22 @@ impl Workspace {
             return Err(Error::Invalid(format!("blob id: {id}")));
         }
         self.store.get_blob(id)
+    }
+
+    /// 取得解碼後的 GIF（有快取）。`bytes` 是 Web 版由 JS 傳入的 blob 內容；桌面版傳 None，從儲存層讀。
+    pub fn gif(&mut self, id: &str, bytes: Option<&[u8]>) -> Result<std::sync::Arc<crate::media::Gif>> {
+        if !is_valid_blob_id(id) {
+            return Err(Error::Invalid(format!("blob id: {id}")));
+        }
+        let store = &self.store;
+        self.gifs.get_or_load(id, || match bytes {
+            Some(b) => Ok(b.to_vec()),
+            None => store.get_blob(id)?.map(|(_, d)| d).ok_or_else(|| Error::NotFound(format!("blob {id}"))),
+        })
+    }
+
+    pub fn gif_cached(&self, id: &str) -> bool {
+        self.gifs.contains(id)
     }
 
     /// 給其他模組（搜尋、匯出、Database 引擎）用的唯讀存取。

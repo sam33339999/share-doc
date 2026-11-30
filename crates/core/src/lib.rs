@@ -4,6 +4,7 @@
 
 pub mod blob;
 pub mod db;
+pub mod media;
 pub mod error;
 pub mod schema;
 pub mod store;

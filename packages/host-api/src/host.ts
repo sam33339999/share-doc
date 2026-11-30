@@ -1,4 +1,6 @@
 import type { FormulaCheck } from './generated/FormulaCheck'
+import type { GifInfo } from './generated/GifInfo'
+import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { ViewResult } from './generated/ViewResult'
 import type { Blob, BlobRef, Platform, WorkspaceInfo } from './types'
 
@@ -35,6 +37,13 @@ export interface Host {
   queryView(dbId: string, viewId: string): Promise<ViewResult>
   /** 檢查 formula 語法和引用的欄位。 */
   checkFormula(dbId: string, expression: string): Promise<FormulaCheck>
+
+  // ── 媒體（GIF 時間軸，解碼在 Rust 端） ──
+  gifInfo(blobId: string): Promise<GifInfo>
+  /** 第 index 格的完整畫面（RGBA，width × height × 4）。 */
+  gifFrame(blobId: string, index: number): Promise<Uint8Array>
+  /** 依時間平均挑最多 max 格，縮成指定高度，橫向拼成一張 RGBA sprite。 */
+  gifThumbnails(blobId: string, max: number, height: number): Promise<{ meta: GifThumbsMeta; data: Uint8Array }>
 }
 
 /** 「現在」與時區偏移（分鐘，東八區是 480），給 Rust 端計算 now() / today()。 */

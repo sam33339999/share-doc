@@ -181,6 +181,11 @@ assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
 - 可以連到某個時間點：`blob:<id>#t=3.2`、`#frame=42`。
 - 之後的優化：另外轉一份 MP4 / WebM。
 
+實作備註（M4）：
+- 解碼在 Rust（`crates/core/src/media.rs`，`gif` crate）；每一格只存調色盤索引，每 20 格存一張 RGBA 跳轉點。解碼後的資料超過 256MB、或畫布超過 4096×4096 會拒絕。
+- 時間軸和縮圖目前在需要時才計算，並快取在記憶體（最近 4 個 GIF）；還沒有存成附屬 blob。做同步時再存，讓協作者不用重算。
+- 播放器在 `packages/media`，透過 live preview 的 `mountMedia` 掛進 CodeMirror 的圖片 widget；blob 的 MIME 是 `image/gif` 時才用播放器，其他圖片照樣用 `<img>`。
+
 ## 10. 客戶端外殼
 
 | 平台 | 外殼 | 接 Rust core 的方式 |

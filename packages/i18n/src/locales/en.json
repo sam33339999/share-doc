@@ -184,5 +184,13 @@
   "web": {
     "notPersisted": "Browser may clear data",
     "notPersistedHint": "The browser did not grant persistent storage. Data may be cleared when space runs low; export backups regularly."
+  },
+  "gif": {
+    "play": "Play",
+    "pause": "Pause",
+    "prevFrame": "Previous frame",
+    "nextFrame": "Next frame",
+    "frame": "Frame {{index}} / {{total}}",
+    "speed": "Speed"
   }
 }

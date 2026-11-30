@@ -51,6 +51,40 @@ impl WasmWorkspace {
         serde_json::to_string(&r).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    /// GIF 是否已經載入（Web 版的 blob 在 IndexedDB，JS 要先用 gifLoad 傳進來）。
+    #[wasm_bindgen(js_name = gifCached)]
+    pub fn gif_cached(&self, blob_id: &str) -> bool {
+        self.inner.gif_cached(blob_id)
+    }
+
+    #[wasm_bindgen(js_name = gifLoad)]
+    pub fn gif_load(&mut self, blob_id: &str, bytes: &[u8]) -> Result<(), JsError> {
+        self.inner.gif(blob_id, Some(bytes)).map(|_| ()).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = gifInfo)]
+    pub fn gif_info(&mut self, blob_id: &str) -> Result<String, JsError> {
+        let g = self.inner.gif(blob_id, None).map_err(js_err)?;
+        serde_json::to_string(g.info()).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = gifFrame)]
+    pub fn gif_frame(&mut self, blob_id: &str, index: u32) -> Result<Vec<u8>, JsError> {
+        let g = self.inner.gif(blob_id, None).map_err(js_err)?;
+        g.frame(index as usize).map_err(js_err)
+    }
+
+    /// 回傳 [meta JSON, RGBA sprite]。
+    #[wasm_bindgen(js_name = gifThumbnails)]
+    pub fn gif_thumbnails(&mut self, blob_id: &str, max: u32, height: u32) -> Result<Array, JsError> {
+        let g = self.inner.gif(blob_id, None).map_err(js_err)?;
+        let (meta, data) = g.thumbnails(max as usize, height as usize);
+        let out = Array::new();
+        out.push(&JsValue::from_str(&serde_json::to_string(&meta).map_err(|e| JsError::new(&e.to_string()))?));
+        out.push(&Uint8Array::from(data.as_slice()));
+        Ok(out)
+    }
+
     #[wasm_bindgen(js_name = listDocs)]
     pub fn list_docs(&self) -> Result<Vec<String>, JsError> {
         self.inner.list_docs().map_err(js_err)

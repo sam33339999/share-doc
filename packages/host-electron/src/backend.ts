@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { clockNow, type Blob, type BlobRef, type FormulaCheck, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
+import { clockNow, type Blob, type BlobRef, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
 import native from '@share-doc/native'
@@ -103,6 +103,19 @@ export class DesktopBackend {
 
   checkFormula(dbId: string, expression: string): FormulaCheck {
     return JSON.parse(this.ws().checkFormula(dbId, expression)) as FormulaCheck
+  }
+
+  gifInfo(blobId: string): GifInfo {
+    return JSON.parse(this.ws().gifInfo(blobId)) as GifInfo
+  }
+
+  gifFrame(blobId: string, index: number): Uint8Array {
+    return new Uint8Array(this.ws().gifFrame(blobId, index))
+  }
+
+  gifThumbnails(blobId: string, max: number, height: number): { meta: GifThumbsMeta; data: Uint8Array } {
+    const r = this.ws().gifThumbnails(blobId, max, height)
+    return { meta: JSON.parse(r.meta) as GifThumbsMeta, data: new Uint8Array(r.data) }
   }
 
   /** 之後的同步或匯入用：通知 UI 有外部 update。 */

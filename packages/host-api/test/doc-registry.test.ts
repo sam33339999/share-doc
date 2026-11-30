@@ -22,6 +22,11 @@ function fakeHost() {
     getBlob: async () => null,
     queryView: async () => ({ viewId: null, rows: [], computed: {}, propErrors: {}, total: 0 }),
     checkFormula: async () => ({ ok: true }),
+    gifInfo: async () => {
+      throw new Error('no gif')
+    },
+    gifFrame: async () => new Uint8Array(),
+    gifThumbnails: async () => ({ meta: { frames: [], thumbWidth: 0, thumbHeight: 0 }, data: new Uint8Array() }),
   }
   return { host, pushed, listeners }
 }

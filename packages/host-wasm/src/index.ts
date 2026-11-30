@@ -1,5 +1,5 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
-import { clockNow, type Blob, type BlobRef, type FormulaCheck, type Host, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
+import { clockNow, type Blob, type BlobRef, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
 import init, { isValidDocId, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
 
@@ -104,6 +104,30 @@ class OpenWorkspace {
     return JSON.parse(this.ws.checkFormula(dbId, expression)) as FormulaCheck
   }
 
+  /** Web 版的 blob 在 IndexedDB；第一次用到某個 GIF 時，先把內容交給 wasm 解碼。 */
+  private async ensureGif(blobId: string) {
+    if (this.ws.gifCached(blobId)) return
+    const blob = await this.getBlob(blobId)
+    if (!blob) throw new Error(`找不到：blob ${blobId}`)
+    this.ws.gifLoad(blobId, blob.data)
+  }
+
+  async gifInfo(blobId: string): Promise<GifInfo> {
+    await this.ensureGif(blobId)
+    return JSON.parse(this.ws.gifInfo(blobId)) as GifInfo
+  }
+
+  async gifFrame(blobId: string, index: number): Promise<Uint8Array> {
+    await this.ensureGif(blobId)
+    return this.ws.gifFrame(blobId, index)
+  }
+
+  async gifThumbnails(blobId: string, max: number, height: number): Promise<{ meta: GifThumbsMeta; data: Uint8Array }> {
+    await this.ensureGif(blobId)
+    const [meta, data] = this.ws.gifThumbnails(blobId, max, height) as [string, Uint8Array]
+    return { meta: JSON.parse(meta) as GifThumbsMeta, data }
+  }
+
   close() {
     this.db.close()
     this.ws.free()
@@ -174,6 +198,9 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     getBlob: async (id) => (await ws()).getBlob(id),
     queryView: async (dbId, viewId) => (await ws()).queryView(dbId, viewId),
     checkFormula: async (dbId, expression) => (await ws()).checkFormula(dbId, expression),
+    gifInfo: async (blobId) => (await ws()).gifInfo(blobId),
+    gifFrame: async (blobId, index) => (await ws()).gifFrame(blobId, index),
+    gifThumbnails: async (blobId, max, height) => (await ws()).gifThumbnails(blobId, max, height),
   }
 }
 

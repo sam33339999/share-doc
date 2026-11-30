@@ -57,6 +57,7 @@ export const editorTheme = EditorView.theme({
   '.cm-sd-bullet': { color: 'var(--muted-foreground)', display: 'inline-block', width: '0.9em' },
   '.cm-sd-checkbox': { margin: '0 0.4em 0 0', verticalAlign: 'middle', cursor: 'pointer', accentColor: 'var(--primary)' },
   '.cm-sd-image img': { maxWidth: '100%', borderRadius: '6px', display: 'block', margin: '8px 0' },
+  '.cm-sd-media': { display: 'block' },
   '.cm-sd-image-missing': { color: 'var(--muted-foreground)', fontSize: '0.9em' },
   '.cm-sd-mermaid': {
     padding: '12px 32px',

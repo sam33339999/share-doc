@@ -184,5 +184,13 @@
   "web": {
     "notPersisted": "資料可能被瀏覽器清除",
     "notPersistedHint": "瀏覽器沒有答應永久保存這個網站的資料。空間不足時資料可能被清除，請定期匯出備份。"
+  },
+  "gif": {
+    "play": "播放",
+    "pause": "暫停",
+    "prevFrame": "上一格",
+    "nextFrame": "下一格",
+    "frame": "第 {{index}} / {{total}} 格",
+    "speed": "播放速度"
   }
 }

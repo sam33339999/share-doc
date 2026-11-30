@@ -1,0 +1,46 @@
+import type { Host } from '@share-doc/host-api'
+import { initI18n } from '@share-doc/i18n'
+import { GifPlayer, type GifSource } from '@share-doc/media'
+import { useEffect, useMemo, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { blobIdOf } from '../blob-urls'
+
+type Resolve = (url: string) => Promise<{ url: string; mime: string } | null>
+
+function MediaEmbed({ host, url, alt, resolve }: { host: Host; url: string; alt: string; resolve: Resolve }) {
+  const [state, setState] = useState<{ url: string; mime: string } | null | 'missing'>(null)
+  useEffect(() => {
+    let alive = true
+    resolve(url).then((r) => alive && setState(r ?? 'missing'), () => alive && setState('missing'))
+    return () => {
+      alive = false
+    }
+  }, [url, resolve])
+  const id = blobIdOf(url)
+  const source: GifSource | null = useMemo(
+    () =>
+      id
+        ? {
+            info: () => host.gifInfo(id),
+            frame: (i) => host.gifFrame(id, i),
+            thumbnails: (max, h) => host.gifThumbnails(id, max, h),
+          }
+        : null,
+    [host, id],
+  )
+  if (state === null) return null
+  if (state === 'missing') return <span className="cm-sd-image-missing">🖼 {alt || url}</span>
+  if (state.mime === 'image/gif' && source) return <GifPlayer source={source} alt={alt} />
+  return <img src={state.url} alt={alt} />
+}
+
+/** 給 live preview 的 mountMedia：在 CodeMirror widget 裡掛一個 React root。 */
+export function createMediaMounter(host: Host, resolve: Resolve) {
+  return (el: HTMLElement, url: string, alt: string) => {
+    initI18n()
+    const root = createRoot(el)
+    root.render(<MediaEmbed host={host} url={url} alt={alt} resolve={resolve} />)
+    // 在 CodeMirror 更新 DOM 的過程中同步 unmount 會有警告，延後一個 tick。
+    return () => setTimeout(() => root.unmount(), 0)
+  }
+}

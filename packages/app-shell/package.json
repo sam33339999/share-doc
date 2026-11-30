@@ -21,7 +21,8 @@
     "zustand": "5.1.0",
     "@share-doc/model": "workspace:*",
     "sonner": "^2.0.8",
-    "@share-doc/database-view": "workspace:*"
+    "@share-doc/database-view": "workspace:*",
+    "@share-doc/media": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.3.1",
