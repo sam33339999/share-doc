@@ -1,4 +1,7 @@
-import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import {
+  DndContext, KeyboardSensor, pointerWithin, PointerSensor, rectIntersection, useDraggable, useDroppable, useSensor, useSensors,
+  type CollisionDetection, type DragEndEvent,
+} from '@dnd-kit/core'
 import type { ViewResult } from '@share-doc/host-api'
 import { i18next, useT } from '@share-doc/i18n'
 import { addProp, addRow, dayKey, monthGrid, readRow, setCell, shiftMonth, TITLE_PROP, todayKey, updateView, type ViewDef } from '@share-doc/model'
@@ -7,6 +10,12 @@ import { cn } from '@share-doc/ui-kit/lib/utils'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useDb } from './context'
+
+/** 放在游標所在的那一格（卡片跨在兩格之間時不會放錯）；用鍵盤拖曳時沒有游標，改用重疊面積。 */
+const dropUnderPointer: CollisionDetection = (args) => {
+  const hits = pointerWithin(args)
+  return hits.length ? hits : rectIntersection(args)
+}
 
 const monthKeyStore = (viewId: string) => `sd:calendar-month:${viewId}`
 
@@ -180,7 +189,7 @@ export function CalendarView({ view, result }: { view: ViewDef; result: ViewResu
         </Button>
         <span className="ml-auto text-xs text-muted-foreground">{dateProp.name}</span>
       </div>
-      <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={dropUnderPointer} onDragEnd={onDragEnd}>
         {/* 沒有日期的列：可以拖進日曆 */}
         {undated.length > 0 && (
           <div className="mb-3" data-testid="calendar-undated">

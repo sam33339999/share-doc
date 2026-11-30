@@ -65,3 +65,14 @@ jobs:
         run: |
           pnpm --filter @share-doc/desktop package:dir
           pnpm --filter @share-doc/desktop test:packaged
+
+      - name: 上傳 E2E 失敗的紀錄（trace、截圖）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results-${{ matrix.os }}
+          path: |
+            apps/desktop/test-results
+            apps/web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
