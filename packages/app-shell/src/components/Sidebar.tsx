@@ -2,7 +2,7 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { Database, FilePlus, FolderPlus, Search } from 'lucide-react'
+import { Database, FilePlus, FolderPlus, Search, TextSearch } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useNav } from '../stores'
 import { ThemeToggle } from './ThemeToggle'
@@ -26,6 +26,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const t = useT()
   const create = useCreateNode()
   const setSwitcherOpen = useNav((s) => s.setSwitcherOpen)
+  const setSearchOpen = useNav((s) => s.setSearchOpen)
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" data-region="sidebar">
       <div className="p-2">{header}</div>
@@ -40,6 +41,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
           <Database />
         </IconButton>
         <div className="flex-1" />
+        <IconButton label={`${t('search.title')} (Ctrl+Shift+F)`} onClick={() => setSearchOpen(true)} testId="open-search">
+          <TextSearch />
+        </IconButton>
         <IconButton label={`${t('switcher.title')} (Ctrl+P)`} onClick={() => setSwitcherOpen(true)} testId="open-switcher">
           <Search />
         </IconButton>

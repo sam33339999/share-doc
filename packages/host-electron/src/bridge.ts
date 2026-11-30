@@ -1,5 +1,12 @@
 // main process 端的 IPC 分派：只允許白名單裡的方法，參數型別在這裡檢查。
-import type { DesktopBackend } from './backend'
+import type { ExportedFile } from '@share-doc/host-api'
+import { DesktopBackend } from './backend'
+
+/** 需要使用者互動的部分（選資料夾）。Electron 用 dialog，測試時直接給路徑。 */
+export interface Dialogs {
+  pickExportDir(): Promise<string | null>
+  pickImportDir(): Promise<string | null>
+}
 
 export const CALL_CHANNEL = 'sd:call'
 export const UPDATE_CHANNEL = 'sd:update'
@@ -19,8 +26,27 @@ function bytes(v: unknown, name: string): Uint8Array {
   return v
 }
 
-export function dispatch(backend: DesktopBackend, method: string, args: unknown[]): unknown {
+function files(v: unknown): ExportedFile[] {
+  if (!Array.isArray(v)) throw new TypeError('files 必須是陣列')
+  return v.map((f) => ({ path: str((f as ExportedFile)?.path, 'path'), data: bytes((f as ExportedFile)?.data, 'data') }))
+}
+
+export async function dispatch(backend: DesktopBackend, method: string, args: unknown[], dialogs?: Dialogs): Promise<unknown> {
   switch (method) {
+    case 'search':
+      return backend.search(str(args[0], 'query'), args[1] === undefined ? 50 : num(args[1], 'limit'))
+    case 'exportFiles':
+      return backend.exportFiles()
+    case 'exportWorkspace': {
+      const dir = await dialogs?.pickExportDir()
+      return dir ? backend.exportTo(dir) : null
+    }
+    case 'importWorkspace': {
+      const input = args[0] as { name?: unknown; files?: unknown } | undefined
+      if (input) return backend.importFiles(str(input.name, 'name'), files(input.files))
+      const dir = await dialogs?.pickImportDir()
+      return dir ? backend.importFiles(DesktopBackend.folderName(dir), DesktopBackend.readDir(dir)) : null
+    }
     case 'listWorkspaces':
       return backend.listWorkspaces()
     case 'createWorkspace':

@@ -32,6 +32,24 @@ pub struct JsGifThumbs {
     pub data: Buffer,
 }
 
+#[napi(object)]
+pub struct JsFile {
+    pub path: String,
+    pub data: Buffer,
+}
+
+#[napi(object)]
+pub struct JsAsset {
+    pub blob_id: String,
+    pub path: String,
+}
+
+#[napi(object)]
+pub struct JsExport {
+    pub files: Vec<JsFile>,
+    pub assets: Vec<JsAsset>,
+}
+
 #[napi]
 pub struct NativeWorkspace {
     inner: Mutex<Workspace>,
@@ -113,6 +131,32 @@ impl NativeWorkspace {
             meta: serde_json::to_string(&meta).map_err(|e| napi::Error::from_reason(e.to_string()))?,
             data: data.into(),
         })
+    }
+
+    /// 全文搜尋，回傳 SearchHit[] 的 JSON。
+    #[napi]
+    pub fn search(&self, query: String, limit: u32) -> Result<String> {
+        let hits = self.ws().search(&query, limit as usize).map_err(to_napi)?;
+        serde_json::to_string(&hits).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    /// 匯出整個 workspace（asset 的內容由 JS 另外寫入）。
+    #[napi]
+    pub fn export_workspace(&self) -> Result<JsExport> {
+        let bundle = sd_core::transfer::export_workspace_with_store(&mut self.ws()).map_err(to_napi)?;
+        Ok(JsExport {
+            files: bundle.files.into_iter().map(|f| JsFile { path: f.path, data: f.data.into() }).collect(),
+            assets: bundle.assets.into_iter().map(|(blob_id, path)| JsAsset { blob_id, path }).collect(),
+        })
+    }
+
+    /// 匯入檔案（通常是剛建立的空 workspace），回傳摘要 JSON。
+    #[napi]
+    pub fn import_files(&self, files: Vec<JsFile>) -> Result<String> {
+        let files: Vec<(String, Vec<u8>)> = files.into_iter().map(|f| (f.path, f.data.to_vec())).collect();
+        let plan = sd_core::transfer::plan_import(&files).map_err(to_napi)?;
+        sd_core::transfer::apply_import(&mut self.ws(), &plan).map_err(to_napi)?;
+        Ok(serde_json::json!({ "notes": plan.notes, "databases": plan.databases, "rows": plan.rows, "blobs": plan.blobs.len(), "warnings": plan.warnings }).to_string())
     }
 
     #[napi]

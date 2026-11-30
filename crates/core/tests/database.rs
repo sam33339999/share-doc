@@ -232,3 +232,55 @@ fn empty_database_and_missing_view() {
     let r = query_view(&mut ws, "nothing", "v", CLOCK).unwrap();
     assert!(r.rows.is_empty() && r.view_id.is_none());
 }
+
+#[test]
+fn workspace_search_covers_notes_databases_and_rows() {
+    use sd_core::schema::{insert_node, NodeInfo, NodeKind, NOTE_BODY, NODES, WORKSPACE_DOC};
+    use yrs::Text;
+    let mut ws = fixture();
+    // 檔案樹：一篇筆記、兩個資料庫
+    let tree = new_doc();
+    {
+        let nodes = tree.get_or_insert_map(NODES);
+        let mut txn = tree.transact_mut();
+        for (id, kind, title) in [("n1", NodeKind::Note, "週會"), ("projects", NodeKind::Database, "專案"), ("tasks", NodeKind::Database, "任務")] {
+            insert_node(&mut txn, &nodes, &NodeInfo { id: id.into(), kind, title: title.into(), parent: String::new(), order: "a".into(), trashed: false });
+        }
+    }
+    ws.apply_update(WORKSPACE_DOC, &encode_state(&tree)).unwrap();
+    let note = new_doc();
+    note.get_or_insert_text(NOTE_BODY).insert(&mut note.transact_mut(), 0, "討論官網改版的時程");
+    ws.apply_update("n1", &encode_state(&note)).unwrap();
+    // 資料列的正文
+    let body = new_doc();
+    body.get_or_insert_text(NOTE_BODY).insert(&mut body.transact_mut(), 0, "需要 Figma 稿");
+    ws.apply_update("t1", &encode_state(&body)).unwrap();
+
+    let ids = |ws: &mut Workspace, q: &str| ws.search(q, 10).unwrap().into_iter().map(|h| h.id).collect::<Vec<_>>();
+    let hits = ids(&mut ws, "官網");
+    assert!(hits.contains(&"n1".to_string()) && hits.contains(&"p1".to_string()), "{hits:?}");
+    assert_eq!(ids(&mut ws, "figma"), vec!["t1"], "資料列的正文");
+    assert_eq!(ids(&mut ws, "進行中"), vec!["p1"], "select 的選項名稱");
+    let h = ws.search("設計", 10).unwrap();
+    assert_eq!(h[0].db_id.as_deref(), Some("tasks"));
+
+    // 修改後增量更新
+    edit(&mut ws, "projects", |d| d.row("p1", "a1", json!({ "title": "新版網站" })));
+    assert!(ids(&mut ws, "新版").contains(&"p1".to_string()));
+    // 丟進垃圾桶的資料庫，它的資料列也不會出現
+    let upd = {
+        let d = new_doc();
+        let state = ws.load_doc(WORKSPACE_DOC).unwrap();
+        d.transact_mut().apply_update(yrs::Update::decode_v1(&state).unwrap()).unwrap();
+        let sv = d.transact().state_vector();
+        let nodes = d.get_or_insert_map(NODES);
+        let mut txn = d.transact_mut();
+        if let Some(yrs::Out::YMap(m)) = nodes.get(&txn, "tasks") {
+            m.insert(&mut txn, "trashed", true);
+        }
+        drop(txn);
+        d.transact().encode_state_as_update_v1(&sv)
+    };
+    ws.apply_update(WORKSPACE_DOC, &upd).unwrap();
+    assert!(ids(&mut ws, "figma").is_empty());
+}

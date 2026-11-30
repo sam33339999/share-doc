@@ -19,15 +19,25 @@ export interface DatabaseViewProps {
   header?: ReactNode
   /** 一列點開後的正文編輯器。 */
   renderRowBody: (rowId: string) => ReactNode
+  /** 打開時要直接點開的資料列（例如從搜尋結果跳過來）。 */
+  initialRow?: string | null
+  onInitialRowOpened?: () => void
 }
 
 const viewKey = (db: string) => `sd:db-view:${db}`
 
-export function DatabaseView({ host, registry, dbId, databases, header, renderRowBody }: DatabaseViewProps) {
+export function DatabaseView({ host, registry, dbId, databases, header, renderRowBody, initialRow, onInitialRowOpened }: DatabaseViewProps) {
   const t = useT()
   const { doc, version } = useLiveDoc(registry, dbId)
   const [viewId, setViewId] = useState<string | null>(() => localStorage.getItem(viewKey(dbId)))
   const [openRowId, setOpenRowId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialRow && doc) {
+      setOpenRowId(initialRow)
+      onInitialRowOpened?.()
+    }
+  }, [initialRow, doc, onInitialRowOpened])
 
   useEffect(() => {
     if (doc) initDatabase(doc, { title: t('database.titleProp'), view: t('database.defaultView') })

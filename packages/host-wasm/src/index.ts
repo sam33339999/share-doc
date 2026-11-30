@@ -1,6 +1,10 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
-import { clockNow, type Blob, type BlobRef, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
-import init, { isValidDocId, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
+import {
+  clockNow, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  type SearchHit, type ViewResult, type WorkspaceInfo,
+} from '@share-doc/host-api'
+import { unzipSync, zipSync } from 'fflate'
+import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
 
 /** 跟 Rust 端（crates/core/src/workspace.rs）一致：累積多少筆 update 後合併成快照。 */
@@ -128,10 +132,67 @@ class OpenWorkspace {
     return { meta: JSON.parse(meta) as GifThumbsMeta, data }
   }
 
+  search(query: string, limit = 50): SearchHit[] {
+    return JSON.parse(this.ws.search(query, limit)) as SearchHit[]
+  }
+
+  async exportFiles(): Promise<ExportedFile[]> {
+    // 副檔名需要 MIME：先從 IndexedDB 讀出所有 blob 的 MIME
+    const mimes: Record<string, string> = {}
+    const tx = this.db.transaction('blobs', 'readonly')
+    await new Promise<void>((resolve, reject) => {
+      const cur = tx.objectStore('blobs').openCursor()
+      cur.onsuccess = () => {
+        const c = cur.result
+        if (!c) return resolve()
+        const v = c.value as { id: string; mime: string }
+        mimes[v.id] = v.mime
+        c.continue()
+      }
+      cur.onerror = () => reject(cur.error)
+    })
+    const [files, assets] = this.ws.exportWorkspace(JSON.stringify(mimes)) as [[string, Uint8Array][], [string, string][]]
+    const out: ExportedFile[] = files.map(([path, data]) => ({ path, data }))
+    for (const [id, path] of assets) {
+      const b = await this.getBlob(id)
+      if (b) out.push({ path, data: b.data })
+    }
+    return out
+  }
+
   close() {
     this.db.close()
     this.ws.free()
   }
+}
+
+/** zip 裡如果所有檔案都在同一個最上層資料夾，把它去掉。 */
+function stripCommonRoot(files: ExportedFile[]): ExportedFile[] {
+  const tops = new Set(files.map((f) => (f.path.includes('/') ? f.path.split('/')[0] : '')))
+  if (tops.size !== 1 || tops.has('')) return files
+  const root = [...tops][0]!.length + 1
+  return files.map((f) => ({ path: f.path.slice(root), data: f.data }))
+}
+
+function pickZip(): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.zip,application/zip'
+    input.style.display = 'none'
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      resolve(input.files?.[0] ?? null)
+      input.remove()
+    }
+    input.addEventListener('change', finish)
+    // 有些瀏覽器（例如 Firefox 搭配自動化工具）會在 change 之前先送出 cancel；稍等一下再確認是否真的沒選檔案。
+    input.addEventListener('cancel', () => setTimeout(finish, 1000))
+    document.body.appendChild(input)
+    input.click()
+  })
 }
 
 export interface WasmHostOptions {
@@ -160,16 +221,30 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     return all.sort((a, b) => a.createdAt - b.createdAt)
   }
 
-  return {
+  const createWorkspace = async (name: string) => {
+    const info: WorkspaceInfo = { id: crypto.randomUUID(), name: name.trim() || '未命名', createdAt: Date.now() }
+    const tx = (await reg()).transaction('workspaces', 'readwrite')
+    tx.objectStore('workspaces').add(info)
+    await done(tx)
+    return info
+  }
+  const openWorkspace = async (id: string) => {
+    if (current?.id === id) return
+    if (!(await listWorkspaces()).some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
+    current?.close()
+    current = null
+    opening = OpenWorkspace.open(prefix, id)
+    try {
+      current = await opening
+    } finally {
+      opening = null
+    }
+  }
+
+  const host: Host = {
     platform: 'web',
     listWorkspaces,
-    async createWorkspace(name) {
-      const info: WorkspaceInfo = { id: crypto.randomUUID(), name: name.trim() || '未命名', createdAt: Date.now() }
-      const tx = (await reg()).transaction('workspaces', 'readwrite')
-      tx.objectStore('workspaces').add(info)
-      await done(tx)
-      return info
-    },
+    createWorkspace,
     async renameWorkspace(id, name) {
       const tx = (await reg()).transaction('workspaces', 'readwrite')
       const store = tx.objectStore('workspaces')
@@ -179,18 +254,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       store.put(info)
       await done(tx)
     },
-    async openWorkspace(id) {
-      if (current?.id === id) return
-      if (!(await listWorkspaces()).some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
-      current?.close()
-      current = null
-      opening = OpenWorkspace.open(prefix, id)
-      try {
-        current = await opening
-      } finally {
-        opening = null
-      }
-    },
+    openWorkspace,
     openDoc: async (docId) => (await ws()).loadDoc(docId),
     pushUpdate: async (docId, update) => (await ws()).pushUpdate(docId, update),
     onUpdate: () => () => {},
@@ -201,7 +265,50 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     gifInfo: async (blobId) => (await ws()).gifInfo(blobId),
     gifFrame: async (blobId, index) => (await ws()).gifFrame(blobId, index),
     gifThumbnails: async (blobId, max, height) => (await ws()).gifThumbnails(blobId, max, height),
+    search: async (query, limit) => (await ws()).search(query, limit),
+    exportFiles: async () => (await ws()).exportFiles(),
+    async exportWorkspace() {
+      const w = await ws()
+      const name = ((await listWorkspaces()).find((x) => x.id === w.id)?.name ?? 'share-doc').replace(/[\\/:*?"<>|]/g, '_')
+      const files = await w.exportFiles()
+      const zip = zipSync(Object.fromEntries(files.map((f) => [`${name}/${f.path}`, f.data])), { level: 6 })
+      const filename = `${name}-${new Date().toISOString().slice(0, 10)}.zip`
+      const url = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      return { location: filename, files: files.length }
+    },
+    async importWorkspace(input) {
+      let name: string
+      let files: ExportedFile[]
+      if (input) {
+        name = input.name
+        files = input.files
+      } else {
+        const file = await pickZip()
+        if (!file) return null
+        name = file.name.replace(/\.zip$/i, '')
+        const entries = unzipSync(new Uint8Array(await file.arrayBuffer()))
+        files = Object.entries(entries)
+          .filter(([p]) => !p.endsWith('/'))
+          .map(([path, data]) => ({ path, data }))
+      }
+      files = stripCommonRoot(files)
+      const [docs, blobs, report] = planImport(files.map((f) => [f.path, f.data])) as [[string, Uint8Array][], [string, Uint8Array][], string]
+      const workspace = await createWorkspace(name)
+      await openWorkspace(workspace.id)
+      const w = await ws()
+      for (const [mime, data] of blobs) await w.putBlob(data, mime)
+      for (const [id, update] of docs) await w.pushUpdate(id, update)
+      return { workspace, report: JSON.parse(report) as ImportReport }
+    },
   }
+  return host
 }
 
 /** 請瀏覽器把這個網站的資料標記成「不要自動清除」。回傳是否成功。 */

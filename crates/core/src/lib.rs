@@ -7,6 +7,8 @@ pub mod db;
 pub mod media;
 pub mod error;
 pub mod schema;
+pub mod search;
+pub mod transfer;
 pub mod store;
 pub mod workspace;
 

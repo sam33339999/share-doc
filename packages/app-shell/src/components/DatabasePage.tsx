@@ -4,6 +4,7 @@ import { useT } from '@share-doc/i18n'
 import { isInTrash, type TreeNode } from '@share-doc/model'
 import { useMemo } from 'react'
 import { useHost, useYDoc } from '../host-context'
+import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions } from './NotePage'
 
@@ -18,6 +19,7 @@ function RowBody({ rowId }: { rowId: string }) {
 export function DatabasePage({ node }: { node: TreeNode }) {
   const { host, registry } = useHost()
   const { tree } = useWorkspace()
+  const pending = useNav((s) => s.pendingRow)
   const databases = useMemo(
     () =>
       [...tree.values()]
@@ -32,6 +34,8 @@ export function DatabasePage({ node }: { node: TreeNode }) {
       dbId={node.id}
       databases={databases}
       renderRowBody={(rowId) => <RowBody rowId={rowId} />}
+      initialRow={pending?.db === node.id ? pending.row : null}
+      onInitialRowOpened={() => useNav.setState({ pendingRow: null })}
       header={
         <>
           <TrashBanner node={node} />

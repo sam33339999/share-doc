@@ -103,6 +103,8 @@
 - 索引存放：透過 storage 介面，桌面版存 SQLite 的資料表，Web 版存 IndexedDB。
 - 每份文件修改後只更新它自己的索引；查詢時再用原文確認，排除 n-gram 誤判的結果。
 - 之後 E2EE 版的搜尋也在客戶端，可以直接沿用。
+- 實作備註（M5）：索引目前放在記憶體，第一次搜尋時建立，之後只重新索引有變動的文件（workspace 記錄被修改過的文件 ID）；還沒有存進 SQLite / IndexedDB。個人規模下第一次建立只要很短的時間，之後如果變慢再改成持久化。
+- 索引範圍：筆記（標題 + 正文）、資料庫標題、資料列（標題、文字和選項欄位、正文）。垃圾桶裡的項目在查詢時排除。
 
 ## 5. 同步
 
@@ -169,6 +171,13 @@
 assets/<blob-id>.<ext>
 assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
 ```
+
+### 8.1 匯出和匯入（M5 已實作）
+- Rust：`crates/core/src/transfer.rs`。匯出格式就是上面的格式，另外加上 `.share-doc/manifest.json`（ID 和順序），重新匯入時可以完整還原；有來回轉換測試保證「匯出 → 匯入 → 再匯出」完全相同。
+- 沒有 manifest 的一般 Markdown 資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾、`.md` 變成筆記、圖片變成 blob，連結會改成 `blob:`。
+- 匯入一律建立**新的** workspace，不會覆蓋現有資料。
+- 垃圾桶裡的項目不匯出；formula、rollup 是計算結果，不寫進 frontmatter。
+- 桌面版：選資料夾匯出／匯入；Web 版：下載 zip／上傳 zip（fflate）。
 
 ## 9. 媒體：GIF 時間軸
 

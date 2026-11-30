@@ -505,6 +505,9 @@ importers:
       '@share-doc/host-api':
         specifier: workspace:*
         version: link:../host-api
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
     devDependencies:
       '@vitest/browser-playwright':
         specifier: 5.1.2

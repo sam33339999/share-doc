@@ -192,5 +192,22 @@
     "nextFrame": "下一格",
     "frame": "第 {{index}} / {{total}} 格",
     "speed": "播放速度"
+  },
+  "search": {
+    "title": "全文搜尋",
+    "placeholder": "搜尋筆記、資料庫和資料列的內容…",
+    "empty": "找不到符合的內容",
+    "hint": "輸入關鍵字開始搜尋（中英文都可以，用空白分隔多個詞）",
+    "row": "資料列",
+    "database": "資料庫",
+    "note": "筆記"
+  },
+  "transfer": {
+    "export": "匯出工作區…",
+    "import": "匯入成新工作區…",
+    "exported": "已匯出 {{files}} 個檔案到 {{location}}",
+    "imported": "已匯入：{{notes}} 篇筆記、{{databases}} 個資料庫、{{rows}} 筆資料",
+    "failed": "失敗：{{message}}",
+    "warnings": "有 {{count}} 個警告，詳情請看開發者工具"
   }
 }

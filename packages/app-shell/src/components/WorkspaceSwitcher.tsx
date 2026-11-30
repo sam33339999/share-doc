@@ -14,6 +14,8 @@ export function WorkspaceSwitcher(props: {
   onSwitch: (id: string) => void
   onCreate: (name: string) => void
   onRename: (name: string) => void
+  onExport: () => void
+  onImport: () => void
 }) {
   const t = useT()
   const [dialog, setDialog] = useState<'create' | 'rename' | null>(null)
@@ -44,6 +46,13 @@ export function WorkspaceSwitcher(props: {
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setDialog('create')}>{t('workspace.create')}…</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setDialog('rename')}>{t('workspace.rename')}…</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={props.onExport} data-testid="export-workspace">
+            {t('transfer.export')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={props.onImport} data-testid="import-workspace">
+            {t('transfer.import')}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <PromptDialog

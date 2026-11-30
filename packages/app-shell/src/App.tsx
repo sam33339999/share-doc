@@ -3,9 +3,11 @@ import { useT } from '@share-doc/i18n'
 import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { DatabasePage } from './components/DatabasePage'
 import { NotePage } from './components/NotePage'
 import { QuickSwitcher } from './components/QuickSwitcher'
+import { SearchDialog } from './components/SearchDialog'
 import { Sidebar } from './components/Sidebar'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
@@ -62,7 +64,7 @@ function Shell({ ext }: { ext: AppExtensions }) {
   const openWs = useCallback(
     async (w: WorkspaceInfo) => {
       registry.clear()
-      useNav.setState({ current: null, renaming: null, expanded: new Set() })
+      useNav.setState({ current: null, renaming: null, expanded: new Set(), pendingRow: null })
       await host.openWorkspace(w.id)
       localStorage.setItem(LAST_WS_KEY, w.id)
       setWs(w)
@@ -100,6 +102,29 @@ function Shell({ ext }: { ext: AppExtensions }) {
         setList(await host.listWorkspaces())
         await openWs(w)
       }}
+      onExport={async () => {
+        try {
+          const r = await host.exportWorkspace()
+          if (r) toast.success(t('transfer.exported', r))
+        } catch (e) {
+          toast.error(t('transfer.failed', { message: String(e) }))
+        }
+      }}
+      onImport={async () => {
+        try {
+          const r = await host.importWorkspace()
+          if (!r) return
+          setList(await host.listWorkspaces())
+          await openWs(r.workspace)
+          toast.success(t('transfer.imported', { ...r.report }))
+          if (r.report.warnings.length) {
+            console.warn('[share-doc] 匯入警告', r.report.warnings)
+            toast.warning(t('transfer.warnings', { count: r.report.warnings.length }))
+          }
+        } catch (e) {
+          toast.error(t('transfer.failed', { message: String(e) }))
+        }
+      }}
       onRename={async (name) => {
         await host.renameWorkspace(ws.id, name)
         const all = await host.listWorkspaces()
@@ -118,6 +143,7 @@ function Shell({ ext }: { ext: AppExtensions }) {
         </main>
       </div>
       <QuickSwitcher />
+      <SearchDialog />
     </WorkspaceProvider>
   )
 }

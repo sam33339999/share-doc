@@ -15,6 +15,7 @@ pub struct Workspace {
     store: Box<dyn Store>,
     docs: HashMap<String, Doc>,
     gifs: crate::media::GifCache,
+    pub(crate) search: crate::search::IndexState,
 }
 
 pub fn is_valid_doc_id(id: &str) -> bool {
@@ -29,7 +30,7 @@ fn decode(update: &[u8]) -> Result<Update> {
 
 impl Workspace {
     pub fn open(store: Box<dyn Store>) -> Self {
-        Self { store, docs: HashMap::new(), gifs: crate::media::GifCache::new(4) }
+        Self { store, docs: HashMap::new(), gifs: crate::media::GifCache::new(4), search: Default::default() }
     }
 
     fn check_id(id: &str) -> Result<()> {
@@ -65,6 +66,7 @@ impl Workspace {
         doc.transact_mut()
             .apply_update(parsed)
             .map_err(|e| Error::InvalidUpdate(e.to_string()))?;
+        self.search.dirty.insert(id.to_string());
         let pending = self.store.append_update(id, update)?;
         if pending >= COMPACT_THRESHOLD {
             self.compact(id)?;
@@ -91,6 +93,7 @@ impl Workspace {
     /// Web 版開啟 workspace 時，用 IndexedDB 裡的資料呼叫這個函式。CRDT 是冪等的，重複載入沒有副作用。
     pub fn hydrate(&mut self, id: &str, chunks: &[Vec<u8>]) -> Result<()> {
         let parsed = chunks.iter().map(|c| decode(c)).collect::<Result<Vec<_>>>()?;
+        self.search.dirty.insert(id.to_string());
         let doc = self.doc(id)?;
         let mut txn = doc.transact_mut();
         for u in parsed {

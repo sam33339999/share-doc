@@ -4,14 +4,17 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "build": "cargo build -p sd-bindings-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir pkg ../../target/wasm32-unknown-unknown/release/sd_bindings_wasm.wasm",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@share-doc/host-api": "workspace:*"
+    "@share-doc/host-api": "workspace:*",
+    "fflate": "0.8.3"
   },
   "devDependencies": {
     "@vitest/browser-playwright": "5.1.2",

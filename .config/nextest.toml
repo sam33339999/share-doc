@@ -1,0 +1,3 @@
+[profile.default]
+# 卡住超過 60 秒的測試直接判定失敗（例如 yrs 的 transaction 死鎖）
+slow-timeout = { period = "20s", terminate-after = 3 }

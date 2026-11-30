@@ -85,6 +85,36 @@ impl WasmWorkspace {
         Ok(out)
     }
 
+    pub fn search(&mut self, query: &str, limit: u32) -> Result<String, JsError> {
+        let hits = self.inner.search(query, limit as usize).map_err(js_err)?;
+        serde_json::to_string(&hits).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// 匯出：回傳 [files: [path, Uint8Array][], assets: [blobId, path][]]。`mimes` 是 {blobId: mime} 的 JSON。
+    #[wasm_bindgen(js_name = exportWorkspace)]
+    pub fn export_workspace(&mut self, mimes: &str) -> Result<Array, JsError> {
+        let mimes: std::collections::HashMap<String, String> = serde_json::from_str(mimes).unwrap_or_default();
+        let b = sd_core::transfer::export_workspace(&mut self.inner, &|id| mimes.get(id).cloned()).map_err(js_err)?;
+        let files = Array::new();
+        for f in b.files {
+            let pair = Array::new();
+            pair.push(&JsValue::from_str(&f.path));
+            pair.push(&Uint8Array::from(f.data.as_slice()));
+            files.push(&pair);
+        }
+        let assets = Array::new();
+        for (id, path) in b.assets {
+            let pair = Array::new();
+            pair.push(&JsValue::from_str(&id));
+            pair.push(&JsValue::from_str(&path));
+            assets.push(&pair);
+        }
+        let out = Array::new();
+        out.push(&files);
+        out.push(&assets);
+        Ok(out)
+    }
+
     #[wasm_bindgen(js_name = listDocs)]
     pub fn list_docs(&self) -> Result<Vec<String>, JsError> {
         self.inner.list_docs().map_err(js_err)
@@ -100,4 +130,38 @@ impl Default for WasmWorkspace {
 #[wasm_bindgen(js_name = isValidDocId)]
 pub fn is_valid_doc_id(id: &str) -> bool {
     sd_core::workspace::is_valid_doc_id(id)
+}
+
+/// 匯入計畫：輸入 [path, Uint8Array][]，回傳 [docs: [id, update][], blobs: [mime, data][], 摘要 JSON]。
+/// 不修改任何 workspace，由 JS 把 docs 和 blobs 寫進新的 workspace（同時寫入 IndexedDB）。
+#[wasm_bindgen(js_name = planImport)]
+pub fn plan_import(files: Array) -> Result<Array, JsError> {
+    let files: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|p| {
+            let pair = Array::from(&p);
+            (pair.get(0).as_string().unwrap_or_default(), Uint8Array::new(&pair.get(1)).to_vec())
+        })
+        .collect();
+    let plan = sd_core::transfer::plan_import(&files).map_err(js_err)?;
+    let docs = Array::new();
+    for (id, u) in &plan.docs {
+        let pair = Array::new();
+        pair.push(&JsValue::from_str(id));
+        pair.push(&Uint8Array::from(u.as_slice()));
+        docs.push(&pair);
+    }
+    let blobs = Array::new();
+    for (m, d) in &plan.blobs {
+        let pair = Array::new();
+        pair.push(&JsValue::from_str(m));
+        pair.push(&Uint8Array::from(d.as_slice()));
+        blobs.push(&pair);
+    }
+    let report = serde_json::json!({ "notes": plan.notes, "databases": plan.databases, "rows": plan.rows, "blobs": plan.blobs.len(), "warnings": plan.warnings });
+    let out = Array::new();
+    out.push(&docs);
+    out.push(&blobs);
+    out.push(&JsValue::from_str(&report.to_string()));
+    Ok(out)
 }

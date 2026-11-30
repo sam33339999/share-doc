@@ -1,0 +1,215 @@
+//! 匯出 → 匯入 → 再匯出，內容必須完全相同（序列化來回測試），也測試匯入一般的 Markdown 資料夾。
+
+use std::collections::BTreeMap;
+
+use sd_core::blob::blob_id;
+use sd_core::schema::{encode_state, insert_node, new_doc, read_nodes, NodeInfo, NodeKind, NODES, NOTE_BODY, NOTE_PROPS, WORKSPACE_DOC};
+use sd_core::transfer::{apply_import, export_workspace, parse_frontmatter, plan_import, sanitize, MANIFEST_PATH};
+use sd_core::{MemoryStore, Workspace};
+use serde_json::json;
+use yrs::{Map, MapPrelim, Text, Transact};
+
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 1, 2, 3];
+
+fn build() -> Workspace {
+    let mut ws = Workspace::open(Box::new(MemoryStore::new()));
+    let img = ws.put_blob(PNG, "image/png").unwrap();
+    let tree = new_doc();
+    {
+        let nodes = tree.get_or_insert_map(NODES);
+        let mut txn = tree.transact_mut();
+        let mk = |id: &str, kind, title: &str, parent: &str, order: &str, trashed| NodeInfo { id: id.into(), kind, title: title.into(), parent: parent.into(), order: order.into(), trashed };
+        for n in [
+            mk("f1", NodeKind::Folder, "專案", "", "a0", false),
+            mk("n1", NodeKind::Note, "會議記錄", "f1", "a0", false),
+            mk("n2", NodeKind::Note, "會議記錄", "f1", "a1", false), // 同名
+            mk("n3", NodeKind::Note, "a/b: 特殊?字元", "", "a1", false),
+            mk("db1", NodeKind::Database, "任務", "f1", "a2", false),
+            mk("db2", NodeKind::Database, "人員", "", "a2", false),
+            mk("gone", NodeKind::Note, "垃圾", "", "a3", true),
+        ] {
+            insert_node(&mut txn, &nodes, &n);
+        }
+    }
+    ws.apply_update(WORKSPACE_DOC, &encode_state(&tree)).unwrap();
+
+    let note = |ws: &mut Workspace, id: &str, body: &str, props: &[(&str, &str)]| {
+        let d = new_doc();
+        {
+            let t = d.get_or_insert_text(NOTE_BODY);
+            let p = d.get_or_insert_map(NOTE_PROPS);
+            let mut txn = d.transact_mut();
+            t.insert(&mut txn, 0, body);
+            for (k, v) in props {
+                p.insert(&mut txn, *k, *v);
+            }
+        }
+        ws.apply_update(id, &encode_state(&d)).unwrap();
+    };
+    note(&mut ws, "n1", &format!("# 標題\n\n![截圖](blob:{})\n\n[[任務]]", img.id), &[("tag", "週會")]);
+    note(&mut ws, "n2", "第二篇", &[]);
+    note(&mut ws, "n3", "特殊字元", &[]);
+    note(&mut ws, "gone", "不應該被匯出", &[]);
+
+    let db = |ws: &mut Workspace, id: &str, props: serde_json::Value, rows: serde_json::Value| {
+        let d = new_doc();
+        let (schema, rows_map, views) = (d.get_or_insert_map("schema"), d.get_or_insert_map("rows"), d.get_or_insert_map("views"));
+        {
+            let mut txn = d.transact_mut();
+            for (r, list) in [(&schema, &props), (&rows_map, &rows)] {
+                for (k, v) in list.as_object().unwrap() {
+                    let m = r.insert(&mut txn, k.as_str(), MapPrelim::default());
+                    for (f, val) in v.as_object().unwrap() {
+                        m.insert(&mut txn, f.as_str(), sd_any(val));
+                    }
+                }
+            }
+            let v = views.insert(&mut txn, "default", MapPrelim::default());
+            v.insert(&mut txn, "name", "表格");
+            v.insert(&mut txn, "type", "table");
+            v.insert(&mut txn, "order", "a0");
+        }
+        ws.apply_update(id, &encode_state(&d)).unwrap();
+    };
+    db(&mut ws, "db2", json!({ "title": { "name": "名字", "type": "title", "order": "a0" } }), json!({
+        "u1": { "_order": "a0", "_created": 0, "title": "小明" },
+        "u2": { "_order": "a1", "_created": 0, "title": "小華" }
+    }));
+    db(&mut ws, "db1", json!({
+        "title": { "name": "名稱", "type": "title", "order": "a0" },
+        "st": { "name": "狀態", "type": "select", "order": "a1", "options": [{ "id": "o1", "name": "進行中", "color": "blue" }] },
+        "tags": { "name": "標籤", "type": "multi_select", "order": "a2", "options": [{ "id": "x", "name": "前端", "color": "red" }, { "id": "y", "name": "後端", "color": "green" }] },
+        "n": { "name": "工時", "type": "number", "order": "a3" },
+        "ok": { "name": "完成", "type": "checkbox", "order": "a4" },
+        "due": { "name": "到期", "type": "date", "order": "a5" },
+        "who": { "name": "負責人", "type": "relation", "order": "a6", "target": "db2" },
+        "f": { "name": "兩倍", "type": "formula", "order": "a7", "formula": "prop(\"工時\") * 2" }
+    }), json!({
+        "r1": { "_order": "a0", "_created": 0, "title": "設計", "st": "o1", "tags": ["x", "y"], "n": 3, "ok": true, "due": "2026-12-01", "who": ["u2"] },
+        "r2": { "_order": "a1", "_created": 0, "title": "設計" }
+    }));
+    let body = new_doc();
+    body.get_or_insert_text(NOTE_BODY).insert(&mut body.transact_mut(), 0, &format!("資料列正文 ![](blob:{})", img.id));
+    ws.apply_update("r1", &encode_state(&body)).unwrap();
+    ws
+}
+
+fn sd_any(v: &serde_json::Value) -> yrs::Any {
+    match v {
+        serde_json::Value::Null => yrs::Any::Null,
+        serde_json::Value::Bool(b) => yrs::Any::Bool(*b),
+        serde_json::Value::Number(n) => yrs::Any::from(n.as_f64().unwrap()),
+        serde_json::Value::String(s) => yrs::Any::from(s.clone()),
+        serde_json::Value::Array(a) => yrs::Any::from(a.iter().map(sd_any).collect::<Vec<_>>()),
+        serde_json::Value::Object(o) => yrs::Any::from(o.iter().map(|(k, v)| (k.clone(), sd_any(v))).collect::<std::collections::HashMap<_, _>>()),
+    }
+}
+
+fn export(ws: &mut Workspace) -> BTreeMap<String, Vec<u8>> {
+    let mime_of = |_: &str| Some("image/png".to_string());
+    let bundle = export_workspace(ws, &mime_of).unwrap();
+    let mut out: BTreeMap<String, Vec<u8>> = bundle.files.into_iter().map(|f| (f.path, f.data)).collect();
+    for (id, path) in bundle.assets {
+        out.insert(path, ws.get_blob(&id).unwrap().unwrap().1);
+    }
+    out
+}
+
+fn s(files: &BTreeMap<String, Vec<u8>>, p: &str) -> String {
+    String::from_utf8(files.get(p).unwrap_or_else(|| panic!("缺少 {p}；有：{:?}", files.keys())).clone()).unwrap()
+}
+
+#[test]
+fn export_layout_and_content() {
+    let mut ws = build();
+    let files = export(&mut ws);
+    let img = blob_id(PNG);
+    let keys: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert!(keys.contains(&"專案/會議記錄.md"));
+    assert!(keys.contains(&"專案/會議記錄 (2).md"), "同名檔案加上編號：{keys:?}");
+    assert!(keys.contains(&"a／b： 特殊？字元.md"), "{keys:?}");
+    assert!(keys.contains(&"專案/任務/_database.yaml"));
+    assert!(keys.contains(&"專案/任務/設計.md") && keys.contains(&"專案/任務/設計 (2).md"));
+    assert!(keys.contains(&format!("assets/{img}.png").as_str()));
+    assert!(keys.contains(&MANIFEST_PATH));
+    assert!(!keys.iter().any(|k| k.contains("垃圾")), "垃圾桶不匯出");
+
+    let n1 = s(&files, "專案/會議記錄.md");
+    assert!(n1.starts_with("---\n\"tag\": \"週會\"\n---\n\n# 標題"), "{n1}");
+    assert!(n1.contains(&format!("![截圖](../assets/{img}.png)")), "{n1}");
+
+    let row = s(&files, "專案/任務/設計.md");
+    let (fm, body) = parse_frontmatter(&row);
+    let fm: BTreeMap<String, serde_json::Value> = fm.into_iter().collect();
+    assert_eq!(fm["狀態"], json!("進行中"));
+    assert_eq!(fm["標籤"], json!(["前端", "後端"]));
+    assert_eq!(fm["工時"], json!(3.0));
+    assert_eq!(fm["完成"], json!(true));
+    assert_eq!(fm["到期"], json!("2026-12-01"));
+    assert_eq!(fm["負責人"], json!(["[[小華]]"]));
+    assert!(!fm.contains_key("兩倍"), "formula 是計算出來的，不匯出");
+    assert_eq!(body, format!("資料列正文 ![](../../assets/{img}.png)"));
+}
+
+#[test]
+fn roundtrip_is_lossless() {
+    let mut ws = build();
+    let first = export(&mut ws);
+    let input: Vec<(String, Vec<u8>)> = first.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let plan = plan_import(&input).unwrap();
+    assert_eq!((plan.notes, plan.databases, plan.rows), (3, 2, 4));
+    let mut fresh = Workspace::open(Box::new(MemoryStore::new()));
+    apply_import(&mut fresh, &plan).unwrap();
+    let second = export(&mut fresh);
+    assert_eq!(first.keys().collect::<Vec<_>>(), second.keys().collect::<Vec<_>>());
+    for (k, v) in &first {
+        assert_eq!(String::from_utf8_lossy(v), String::from_utf8_lossy(&second[k]), "檔案內容不同：{k}");
+    }
+    // ID 也保留（manifest）
+    let ids: Vec<String> = read_nodes(fresh.doc(WORKSPACE_DOC).unwrap()).into_iter().map(|n| n.id).collect();
+    assert!(ids.contains(&"db1".to_string()) && ids.contains(&"n1".to_string()));
+}
+
+#[test]
+fn import_plain_markdown_folder() {
+    let files = vec![
+        ("筆記/日記.md".to_string(), "---\ntags: daily\n---\n\n今天 ![圖](../img/a.png) 與 [連結](https://x.y)".as_bytes().to_vec()),
+        ("筆記/子資料夾/想法.md".to_string(), "沒有 frontmatter".as_bytes().to_vec()),
+        ("讀我.md".to_string(), "根目錄".as_bytes().to_vec()),
+        ("img/a.png".to_string(), PNG.to_vec()),
+        (".obsidian/config".to_string(), b"{}".to_vec()),
+        ("../evil.md".to_string(), b"x".to_vec()),
+    ];
+    let plan = plan_import(&files).unwrap();
+    assert_eq!(plan.notes, 3);
+    assert_eq!(plan.blobs.len(), 1);
+    let mut ws = Workspace::open(Box::new(MemoryStore::new()));
+    apply_import(&mut ws, &plan).unwrap();
+    let nodes = read_nodes(ws.doc(WORKSPACE_DOC).unwrap());
+    let titles: Vec<(String, NodeKind)> = {
+        let mut v: Vec<_> = nodes.iter().map(|n| (n.title.clone(), n.kind)).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    assert_eq!(titles, vec![
+        ("子資料夾".into(), NodeKind::Folder),
+        ("想法".into(), NodeKind::Note),
+        ("日記".into(), NodeKind::Note),
+        ("筆記".into(), NodeKind::Folder),
+        ("讀我".into(), NodeKind::Note),
+    ]);
+    let diary = nodes.iter().find(|n| n.title == "日記").unwrap();
+    let body = sd_core::schema::note_body(ws.doc(&diary.id).unwrap());
+    assert_eq!(body, format!("今天 ![圖](blob:{}) 與 [連結](https://x.y)", blob_id(PNG)));
+    let child = nodes.iter().find(|n| n.title == "想法").unwrap();
+    let parent = nodes.iter().find(|n| n.id == child.parent).unwrap();
+    assert_eq!(parent.title, "子資料夾");
+}
+
+#[test]
+fn sanitize_names() {
+    assert_eq!(sanitize("  a/b  "), "a／b");
+    assert_eq!(sanitize(".hidden"), "hidden");
+    assert_eq!(sanitize(""), "未命名");
+    assert_eq!(sanitize("中文 ok"), "中文 ok");
+}

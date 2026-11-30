@@ -6,7 +6,12 @@ interface NavState {
   renaming: string | null
   expanded: Set<string>
   switcherOpen: boolean
+  searchOpen: boolean
+  /** 要打開的資料列（從搜尋結果跳過去）。 */
+  pendingRow: { db: string; row: string } | null
   open: (id: string | null) => void
+  openRow: (db: string, row: string) => void
+  setSearchOpen: (open: boolean) => void
   setRenaming: (id: string | null) => void
   toggle: (id: string, open?: boolean) => void
   setSwitcherOpen: (open: boolean) => void
@@ -17,7 +22,11 @@ export const useNav = create<NavState>((set) => ({
   renaming: null,
   expanded: new Set(),
   switcherOpen: false,
+  searchOpen: false,
+  pendingRow: null,
   open: (current) => set({ current }),
+  openRow: (db, row) => set({ current: db, pendingRow: { db, row } }),
+  setSearchOpen: (searchOpen) => set({ searchOpen }),
   setRenaming: (renaming) => set({ renaming }),
   toggle: (id, open) =>
     set((s) => {

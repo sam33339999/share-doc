@@ -22,11 +22,11 @@ export interface Launched {
   userData: string
 }
 
-export async function launch(userData?: string): Promise<Launched> {
+export async function launch(userData?: string, env: Record<string, string> = {}): Promise<Launched> {
   const dir = userData ?? mkdtempSync(join(tmpdir(), 'sd-e2e-'))
   const app = await electron.launch({
     args: [MAIN, ...extraArgs()],
-    env: { ...process.env, SD_USER_DATA: dir, NODE_ENV: 'production' },
+    env: { ...process.env, SD_USER_DATA: dir, NODE_ENV: 'production', ...env },
   })
   const page = await app.firstWindow()
   return { app, page, userData: dir }

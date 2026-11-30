@@ -14,7 +14,12 @@ export function RowPage({ rowId, onClose, renderBody }: { rowId: string | null; 
   const values = rowId ? readRow(doc, rowId) : null
   return (
     <Dialog open={!!rowId && !!values} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl" data-testid="row-page">
+      <DialogContent
+        className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        data-testid="row-page"
+        // 從搜尋結果打開時，搜尋對話框關閉會把焦點移走；不要因此關掉 Row Page。
+        onFocusOutside={(e) => e.preventDefault()}
+      >
         {rowId && values && (
           <>
             <div className="flex items-start gap-2 px-6 pt-6">

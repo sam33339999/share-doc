@@ -192,5 +192,22 @@
     "nextFrame": "Next frame",
     "frame": "Frame {{index}} / {{total}}",
     "speed": "Speed"
+  },
+  "search": {
+    "title": "Full-text search",
+    "placeholder": "Search notes, databases and rows…",
+    "empty": "No matches",
+    "hint": "Type to search (separate words with spaces)",
+    "row": "Row",
+    "database": "Database",
+    "note": "Note"
+  },
+  "transfer": {
+    "export": "Export workspace…",
+    "import": "Import as new workspace…",
+    "exported": "Exported {{files}} files to {{location}}",
+    "imported": "Imported {{notes}} notes, {{databases}} databases, {{rows}} rows",
+    "failed": "Failed: {{message}}",
+    "warnings": "{{count}} warnings, see the developer console"
   }
 }

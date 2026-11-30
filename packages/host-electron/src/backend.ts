@@ -1,8 +1,11 @@
 // 在 Electron main process（或測試時的 Node）裡執行：管理 workspace 清單，並把呼叫轉給 Rust（napi）。
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { clockNow, type Blob, type BlobRef, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ViewResult, type WorkspaceInfo } from '@share-doc/host-api'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, relative, sep } from 'node:path'
+import {
+  clockNow, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
+  type SearchHit, type ViewResult, type WorkspaceInfo,
+} from '@share-doc/host-api'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
 import native from '@share-doc/native'
@@ -116,6 +119,70 @@ export class DesktopBackend {
   gifThumbnails(blobId: string, max: number, height: number): { meta: GifThumbsMeta; data: Uint8Array } {
     const r = this.ws().gifThumbnails(blobId, max, height)
     return { meta: JSON.parse(r.meta) as GifThumbsMeta, data: new Uint8Array(r.data) }
+  }
+
+  search(query: string, limit = 50): SearchHit[] {
+    return JSON.parse(this.ws().search(query, limit)) as SearchHit[]
+  }
+
+  exportFiles(): ExportedFile[] {
+    const b = this.ws().exportWorkspace()
+    const files: ExportedFile[] = b.files.map((f) => ({ path: f.path, data: new Uint8Array(f.data) }))
+    for (const a of b.assets) {
+      const blob = this.ws().getBlob(a.blobId)
+      if (blob) files.push({ path: a.path, data: new Uint8Array(blob.data) })
+    }
+    return files
+  }
+
+  /** 匯出到 `dir/<workspace 名稱>`（名稱重複時加上編號），回傳實際的資料夾。 */
+  exportTo(dir: string): { location: string; files: number } {
+    const name = (this.listWorkspaces().find((w) => w.id === this.current?.id)?.name ?? 'share-doc').replace(/[\\/:*?"<>|]/g, '_')
+    let target = join(dir, name)
+    for (let i = 2; existsSync(target); i++) target = join(dir, `${name} (${i})`)
+    const files = this.exportFiles()
+    for (const f of files) {
+      const p = join(target, ...f.path.split('/'))
+      if (!p.startsWith(target + sep)) throw new Error(`不合法的路徑：${f.path}`)
+      mkdirSync(dirname(p), { recursive: true })
+      writeFileSync(p, f.data)
+    }
+    return { location: target, files: files.length }
+  }
+
+  /** 讀出資料夾裡的所有檔案（略過 .git、node_modules；總量上限 1GB）。 */
+  static readDir(dir: string): ExportedFile[] {
+    const out: ExportedFile[] = []
+    let total = 0
+    const walk = (d: string) => {
+      for (const name of readdirSync(d)) {
+        if (name === '.git' || name === 'node_modules' || name === '.DS_Store') continue
+        const p = join(d, name)
+        const st = statSync(p)
+        if (st.isDirectory()) walk(p)
+        else if (st.isFile()) {
+          total += st.size
+          if (total > 1024 ** 3) throw new Error('資料夾太大（超過 1GB）')
+          out.push({ path: relative(dir, p).split(sep).join('/'), data: new Uint8Array(readFileSync(p)) })
+        }
+      }
+    }
+    walk(dir)
+    return out
+  }
+
+  /** 匯入成新的 workspace，並打開它。 */
+  importFiles(name: string, files: ExportedFile[]): { workspace: WorkspaceInfo; report: ImportReport } {
+    const workspace = this.createWorkspace(name)
+    this.openWorkspace(workspace.id)
+    const report = JSON.parse(
+      this.ws().importFiles(files.map((f) => ({ path: f.path, data: Buffer.from(f.data.buffer, f.data.byteOffset, f.data.byteLength) }))),
+    ) as ImportReport
+    return { workspace, report }
+  }
+
+  static folderName(dir: string) {
+    return basename(dir)
   }
 
   /** 之後的同步或匯入用：通知 UI 有外部 update。 */

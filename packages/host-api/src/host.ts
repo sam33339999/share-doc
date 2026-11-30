@@ -1,6 +1,7 @@
 import type { FormulaCheck } from './generated/FormulaCheck'
 import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
+import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
 import type { Blob, BlobRef, Platform, WorkspaceInfo } from './types'
 
@@ -44,6 +45,34 @@ export interface Host {
   gifFrame(blobId: string, index: number): Promise<Uint8Array>
   /** 依時間平均挑最多 max 格，縮成指定高度，橫向拼成一張 RGBA sprite。 */
   gifThumbnails(blobId: string, max: number, height: number): Promise<{ meta: GifThumbsMeta; data: Uint8Array }>
+
+  // ── 搜尋 ──
+  /** 全文搜尋（n-gram 索引在 Rust 端）。垃圾桶裡的項目不會出現。 */
+  search(query: string, limit?: number): Promise<SearchHit[]>
+
+  // ── 匯出、匯入 ──
+  /** 目前 workspace 的所有匯出檔案（含 assets）。 */
+  exportFiles(): Promise<ExportedFile[]>
+  /** 匯出並存檔：桌面版選資料夾，Web 版下載 zip。使用者取消時回傳 null。 */
+  exportWorkspace(): Promise<{ location: string; files: number } | null>
+  /**
+   * 匯入成一個新的 workspace，並打開它。沒有給 input 時由 Host 讓使用者挑選
+   * （桌面版選資料夾，Web 版選 zip）；取消時回傳 null。
+   */
+  importWorkspace(input?: { name: string; files: ExportedFile[] }): Promise<{ workspace: WorkspaceInfo; report: ImportReport } | null>
+}
+
+export interface ExportedFile {
+  path: string
+  data: Uint8Array
+}
+
+export interface ImportReport {
+  notes: number
+  databases: number
+  rows: number
+  blobs: number
+  warnings: string[]
 }
 
 /** 「現在」與時區偏移（分鐘，東八區是 480），給 Rust 端計算 now() / today()。 */

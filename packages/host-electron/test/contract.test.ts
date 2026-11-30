@@ -17,7 +17,7 @@ runHostContract('electron（napi）', async () => {
   dirs.push(dir)
   const backend = new DesktopBackend(dir)
   return createElectronHost({
-    call: async (m, ...a) => structuredClone(dispatch(backend, m, structuredClone(a))),
+    call: async (m, ...a) => structuredClone(await dispatch(backend, m, structuredClone(a))),
     onUpdate: (cb) => backend.onUpdate(cb),
   })
 })
