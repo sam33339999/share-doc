@@ -40,13 +40,33 @@ export interface RunningRelay {
  * - data：沿用這個資料夾（測試重啟後資料還在）
  * - listen：監聽位址（預設 127.0.0.1:0 隨機埠；重啟時傳 new URL(old.url).host 用同一個埠）
  */
-export function startRelay(opts: { data?: string; listen?: string } = {}): Promise<RunningRelay> {
+export async function startRelay(opts: { data?: string; listen?: string } = {}): Promise<RunningRelay> {
+  // 指定埠重啟時，剛關閉的埠在 Windows 上可能暫時綁不上（沒有 SO_REUSEADDR），重試幾次
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await spawnRelay(opts)
+    } catch (e) {
+      if (!opts.listen || attempt >= 20 || !/無法監聽|結束了/.test(String(e))) throw e
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  }
+}
+
+function spawnRelay(opts: { data?: string; listen?: string }): Promise<RunningRelay> {
   const data = opts.data ?? mkdtempSync(join(tmpdir(), 'sd-relay-'))
-  const proc = spawn(relayBinary(), ['--listen', opts.listen ?? '127.0.0.1:0', '--data', data], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const proc = spawn(relayBinary(), ['--listen', opts.listen ?? '127.0.0.1:0', '--data', data], { stdio: ['ignore', 'pipe', 'pipe'] })
   return new Promise((resolvePromise, reject) => {
     let out = ''
     const timer = setTimeout(() => reject(new Error(`sd-relay 沒有啟動：${out}`)), 30_000)
-    proc.once('exit', (code) => reject(new Error(`sd-relay 結束了（${code}）：${out}`)))
+    let err = ''
+    proc.stderr!.on('data', (chunk: Buffer) => {
+      err += chunk.toString()
+      process.stderr.write(chunk)
+    })
+    proc.once('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`sd-relay 結束了（${code}）：${out}${err}`))
+    })
     proc.stdout!.on('data', (chunk: Buffer) => {
       out += chunk.toString()
       const m = /listening on (ws:\/\/\S+)/.exec(out)
