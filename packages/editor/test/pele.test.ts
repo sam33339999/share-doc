@@ -15,6 +15,8 @@ const corpus: Record<string, string> = {
 }
 
 const renderer = createPeleRenderer()
+// SVG 的座標取決於系統字型量出來的文字寬度，各平台不同；快照只在 Linux（CI 的主要平台）比對。
+const snapshotPlatform = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
 
 describe('pele 語料', () => {
   for (const [name, src] of Object.entries(corpus)) {
@@ -23,7 +25,7 @@ describe('pele 語料', () => {
       if (!r.ok) throw new Error(`${name} 渲染失敗：${r.message}`)
       expect(r.svg.startsWith('<svg')).toBe(true)
       expect(r.width).toBeGreaterThan(0)
-      await expect(r.svg).toMatchFileSnapshot(`./__snapshots__/pele/${name}.svg`)
+      if (snapshotPlatform) await expect(r.svg).toMatchFileSnapshot(`./__snapshots__/pele/${name}.svg`)
     })
   }
 })

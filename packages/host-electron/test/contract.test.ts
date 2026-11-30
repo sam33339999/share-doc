@@ -10,7 +10,16 @@ import { dispatch } from '../src/bridge'
 import { createElectronHost } from '../src/renderer'
 
 const dirs: string[] = []
-afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
+// Windows 不允許刪除還開著的 SQLite 檔案；暫存目錄刪不掉也沒關係。
+afterAll(() =>
+  dirs.forEach((d) => {
+    try {
+      rmSync(d, { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+  }),
+)
 
 runHostContract('electron（napi）', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sd-host-electron-'))

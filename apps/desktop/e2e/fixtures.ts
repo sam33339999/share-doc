@@ -33,5 +33,9 @@ export async function launch(userData?: string, env: Record<string, string> = {}
 }
 
 export function cleanup(dir: string) {
-  rmSync(dir, { recursive: true, force: true })
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+  } catch {
+    /* Windows 上程式剛關閉時檔案可能還被鎖住；暫存目錄刪不掉也沒關係 */
+  }
 }

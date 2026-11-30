@@ -6,7 +6,14 @@ import * as Y from 'yjs'
 import { NativeWorkspace } from '../index.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-native-'))
-afterAll(() => rmSync(dir, { recursive: true, force: true }))
+// Windows 不允許刪除還開著的 SQLite 檔案；暫存目錄刪不掉也沒關係。
+afterAll(() => {
+  try {
+    rmSync(dir, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+})
 
 describe('NativeWorkspace（napi）', () => {
   it('Yjs 的 update 能被 yrs 套用，重開檔案後內容一致（含中文與 emoji）', () => {
