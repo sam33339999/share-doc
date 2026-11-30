@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view'
 import { fileDrop, livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId, type UploadFile } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { ancestors, createNode, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
@@ -35,6 +36,18 @@ export function Breadcrumbs({ node }: { node: TreeNode }) {
       {path.map((p) => p.title).join(' / ')}
     </div>
   )
+}
+
+/**
+ * 在標題按 Enter 後把焦點交給正文編輯器。要用 CodeMirror 的 view.focus()（同時把游標寫回編輯器記得的位置），
+ * 不能直接對 .cm-content 呼叫 DOM 的 focus()：WebKit 會在 focus 時把游標移到開頭，而且可能晚於第一個字才移，
+ * 結果第一個字跑到最後面（「被匯出的內容要」）。
+ */
+function focusEditorIn(container: ParentNode | null | undefined) {
+  const content = container?.querySelector<HTMLElement>('.cm-content')
+  const view = content && EditorView.findFromDOM(content)
+  if (view) view.focus()
+  else content?.focus()
 }
 
 export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => void }) {
@@ -133,7 +146,7 @@ export function NotePage({ node }: { node: TreeNode }) {
         <TrashBanner node={node} />
         <div className="flex items-center gap-4 px-6 pt-3 pb-2">
           <div className="min-w-0 flex-1">
-            <TitleInput node={node} onEnter={() => document.querySelector<HTMLElement>('[data-testid="split-editor"] .cm-content')?.focus()} />
+            <TitleInput node={node} onEnter={() => focusEditorIn(document.querySelector('[data-testid="split-editor"]'))} />
           </div>
           <ModeSwitch mode={mode} onChange={setMode} />
         </div>
@@ -154,7 +167,7 @@ export function NotePage({ node }: { node: TreeNode }) {
         </div>
         <Breadcrumbs node={node} />
         <div className="mx-auto max-w-[820px] px-8 pt-4">
-          <TitleInput node={node} onEnter={() => editorRef.current?.querySelector<HTMLElement>('.cm-content')?.focus()} />
+          <TitleInput node={node} onEnter={() => focusEditorIn(editorRef.current)} />
         </div>
         <div>
           {doc ? (
