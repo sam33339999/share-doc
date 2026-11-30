@@ -8,7 +8,6 @@ import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { SettingsButton } from './SettingsDialog'
 import { SyncIndicator } from './SyncPanel'
-import { ThemeToggle } from './ThemeToggle'
 import { TrashSection } from './TrashSection'
 import { TreeView, useCreateNode } from './TreeView'
 
@@ -58,7 +57,6 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
       <TrashSection />
       <div className="flex items-center gap-1 border-t p-2">
         <SettingsButton />
-        <ThemeToggle />
         {footer}
         <div className="flex-1" />
         <SyncIndicator workspaceId={info.id} />
