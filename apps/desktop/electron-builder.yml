@@ -25,6 +25,8 @@ linux:
   target: [AppImage]
   category: Office
   executableName: share-doc
+  # 讓桌面環境把執行中的視窗對應到 .desktop（工作列圖示）
+  syncDesktopName: true
 mac:
   target: [dmg]
   category: public.app-category.productivity

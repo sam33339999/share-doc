@@ -38,7 +38,8 @@ pnpm install
 pnpm build          # napi addon、各套件、Electron
 pnpm dev:desktop    # 開發模式啟動桌面版
 pnpm dev:web        # 開發模式啟動 Web 版
-pnpm package:desktop  # 產生安裝檔（Linux：AppImage）到 apps/desktop/release
+pnpm package:linux   # Linux：build 並打包成 apps/desktop/release/share-doc-<版本>.AppImage 和 linux-unpacked/（package:desktop 是同一件事）
+pnpm start:linux     # 開啟上面打包好的 linux-unpacked/share-doc（不會重新建置）
 pnpm package:mac    # macOS：build 並打包成 apps/desktop/release/mac-arm64/share-doc.app（Intel 是 mac/）
 pnpm start:mac      # 開啟上面打包好的 .app
 pnpm gen:types      # 從 Rust 產生 host-api 的 TS 型別

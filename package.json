@@ -17,6 +17,8 @@
     "dev:web": "pnpm --filter @share-doc/web dev",
     "gen:types": "cargo test -p sd-core --features ts export_bindings --quiet",
     "package:desktop": "pnpm build && pnpm --filter @share-doc/desktop package",
+    "package:linux": "pnpm build && pnpm --filter @share-doc/desktop package",
+    "start:linux": "apps/desktop/release/linux-unpacked/share-doc",
     "package:mac": "pnpm build && pnpm --filter @share-doc/desktop package:mac",
     "start:mac": "open apps/desktop/release/mac*/share-doc.app",
     "start:mac:unsigned": "pnpm build && pnpm --filter @share-doc/desktop package:mac:unsigned && pnpm start:mac",
