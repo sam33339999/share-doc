@@ -20,9 +20,9 @@ function createMd(diagrams: DiagramRenderer) {
       const r = diagrams.render(t.content.replace(/\n$/, ''))
       const line = t.attrGet('data-line')
       const attr = line !== null ? ` data-line="${line}"` : ''
-      return r.ok
-        ? `<div class="sd-mermaid" data-testid="preview-mermaid"${attr}>${r.svg}</div>\n`
-        : `<div class="sd-mermaid sd-mermaid-error"${attr}><pre>${escapeHtml(r.message)}</pre></div>\n`
+      if (r.ok) return `<div class="sd-mermaid" data-testid="preview-mermaid"${attr}>${r.svg}</div>\n`
+      if (r.loading) return `<div class="sd-mermaid sd-mermaid-loading"${attr}></div>\n`
+      return `<div class="sd-mermaid sd-mermaid-error"${attr}><pre>${escapeHtml(r.message)}</pre></div>\n`
     }
     return fence(tokens, idx, opts, env, self)
   }

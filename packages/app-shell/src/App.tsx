@@ -2,9 +2,8 @@ import type { Host, WorkspaceInfo } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { DatabasePage } from './components/DatabasePage'
 import { NotePage } from './components/NotePage'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SearchDialog } from './components/SearchDialog'
@@ -14,6 +13,9 @@ import { HostProvider, useHost } from './host-context'
 import { useNav } from './stores'
 import { useTheme } from './theme'
 import { useWorkspace, WorkspaceProvider } from './workspace-context'
+
+// Database（TanStack Table、dnd-kit…）只有打開資料庫時才載入，不放進主 bundle。
+const DatabasePage = lazy(() => import('./components/DatabasePage').then((m) => ({ default: m.DatabasePage })))
 
 const LAST_WS_KEY = 'sd:last-workspace'
 const lastDocKey = (ws: string) => `sd:last-doc:${ws}`
@@ -49,7 +51,12 @@ function MainPane({ ext }: { ext: AppExtensions }) {
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t('note.nothingOpen')}</div>
   }
   if (node.kind === 'database') {
-    return ext.renderDatabase ? <>{ext.renderDatabase(node.id)}</> : <DatabasePage key={node.id} node={node} />
+    if (ext.renderDatabase) return <>{ext.renderDatabase(node.id)}</>
+    return (
+      <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">{t('app.loading')}</div>}>
+        <DatabasePage key={node.id} node={node} />
+      </Suspense>
+    )
   }
   return <NotePage key={node.id} node={node} />
 }

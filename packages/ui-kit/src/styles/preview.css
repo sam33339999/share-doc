@@ -52,6 +52,7 @@
   --pele-font: var(--font-sans);
 }
 .sd-preview .sd-mermaid svg { max-width: 100%; height: auto; }
+.sd-preview .sd-mermaid-loading { min-height: 6rem; border-radius: 6px; background: var(--muted); }
 .sd-preview .sd-mermaid-error pre { color: var(--destructive); background: transparent; white-space: pre-wrap; }
 
 /* 對齊：區塊本身（圖、Mermaid、GIF）跟著文字對齊 */

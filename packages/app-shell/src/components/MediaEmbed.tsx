@@ -1,9 +1,12 @@
 import type { Host } from '@share-doc/host-api'
 import { initI18n } from '@share-doc/i18n'
-import { GifPlayer, type GifSource } from '@share-doc/media'
-import { useEffect, useMemo, useState } from 'react'
+import type { GifSource } from '@share-doc/media'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { blobIdOf } from '../blob-urls'
+
+// GIF 播放器只有筆記裡真的有 GIF 時才載入。
+const GifPlayer = lazy(() => import('@share-doc/media').then((m) => ({ default: m.GifPlayer })))
 
 type Resolve = (url: string) => Promise<{ url: string; mime: string } | null>
 
@@ -30,7 +33,12 @@ function MediaEmbed({ host, url, alt, resolve }: { host: Host; url: string; alt:
   )
   if (state === null) return null
   if (state === 'missing') return <span className="cm-sd-image-missing">🖼 {alt || url}</span>
-  if (state.mime === 'image/gif' && source) return <GifPlayer source={source} alt={alt} />
+  if (state.mime === 'image/gif' && source)
+    return (
+      <Suspense fallback={<img src={state.url} alt={alt} />}>
+        <GifPlayer source={source} alt={alt} />
+      </Suspense>
+    )
   return <img src={state.url} alt={alt} />
 }
 

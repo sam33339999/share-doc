@@ -76,6 +76,6 @@
 | GIF 衍生資料 | 存成附屬 blob | 需要時計算，快取在記憶體 | 做同步時再存，讓協作者不用重算 |
 | 路由 | TanStack Router | Zustand 狀態（單一視窗不需要 URL 路由） | 需要多視窗或深層連結時再加 |
 | 匯出範圍 | 整個 workspace | 不含垃圾桶裡的項目；formula、rollup 不寫入 | — |
-| 前端套件大小 | 需要時才載入頁面 | renderer 仍是單一 bundle（約 4MB） | 把 Database、GIF、pele 改成 `import()` 延遲載入 |
+| 前端套件大小 | 需要時才載入頁面 | ✅ Database 頁面、GIF 播放器、pele、fflate 改成 `import()` 延遲載入：Web 主 bundle 2.28MB → 1.37MB（gzip 461KB），桌面 4.26MB → 2.87MB | 剩下的是 React、CodeMirror、Yjs 等核心；延遲載入的資源載完透過 `editor/src/lazy.ts` 通知重畫 |
 | 輸入法 | 手動測試清單 | 用 CDP 模擬組字，清單裡能自動化的項目都改成 E2E（`m9-ime.spec.ts`）；選字框位置、Firefox / Safari 仍要手動 | 每個版本發布前跑剩下的手動項目 |
 | macOS / Windows 安裝檔 | — | 設定已寫好（dmg、nsis），只在 Linux 實際產生並測試 | CI 的 macOS / Windows 節點產生 |

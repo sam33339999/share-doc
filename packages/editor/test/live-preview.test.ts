@@ -2,9 +2,13 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { loadDiagramEngine } from '../src/diagram'
 import { livePreview, setPreviewFocus, type LivePreviewOptions } from '../src/live-preview'
 import { editorTheme } from '../src/theme'
+
+// pele 是延遲載入的；這裡的測試要同步拿到 SVG，先載好。
+beforeAll(() => loadDiagramEngine())
 
 let view: EditorView | null = null
 afterEach(() => {

@@ -80,6 +80,14 @@ test('打包後的 App：原生模組載入、建立筆記、重開後資料還�
     ;({ browser, page } = await connect())
     await expect(page.getByTestId('note-title')).toHaveValue('打包測試')
     await expect(page.locator('[data-testid="markdown-editor"] .cm-content')).toContainText('打包後也能存檔 ✅')
+
+    // 延遲載入的 chunk（pele、Database）要能從 asar 裡載入
+    await page.locator('[data-testid="markdown-editor"] .cm-content').click()
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type('\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n尾巴')
+    await expect(page.getByTestId('mermaid-preview').locator('svg')).toBeVisible()
+    await page.getByTestId('new-database').click()
+    await expect(page.getByTestId('database-page')).toBeVisible()
     await browser.close()
   } finally {
     await stop(proc)

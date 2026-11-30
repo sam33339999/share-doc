@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { loadDiagramEngine } from '../src/diagram'
 import { renderMarkdown } from '../src/render'
+
+// pele 是延遲載入的；這裡的測試要同步拿到 SVG，先載好。
+beforeAll(() => loadDiagramEngine())
 
 const lines = (html: string) => {
   const el = document.createElement('div')

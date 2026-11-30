@@ -4,6 +4,7 @@
 // - 一次產生亮色和暗色兩組顏色（CSS 變數 --shiki-light / --shiki-dark），切換主題不用重新上色
 import { bundledLanguages } from 'shiki/langs'
 import type { HighlighterCore, ThemedToken } from 'shiki/core'
+import { notifyLazyLoaded } from './lazy'
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const
 
@@ -11,8 +12,6 @@ let highlighter: HighlighterCore | null = null
 let starting: Promise<HighlighterCore> | null = null
 const loading = new Map<string, Promise<void>>()
 const failed = new Set<string>()
-const listeners = new Set<() => void>()
-let version = 0
 
 function start(): Promise<HighlighterCore> {
   starting ??= (async () => {
@@ -32,11 +31,6 @@ function start(): Promise<HighlighterCore> {
   return starting
 }
 
-function notify() {
-  version++
-  for (const l of listeners) l()
-}
-
 /** ```後面的語言標記 → Shiki 認得的語言（含別名，例如 js、ts、sh、py）；不認得就是 null。 */
 export function codeLanguage(info: string): string | null {
   const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
@@ -51,7 +45,7 @@ function load(lang: string) {
       try {
         const hl = await start()
         await hl.loadLanguage(bundledLanguages[lang as keyof typeof bundledLanguages])
-        notify()
+        notifyLazyLoaded()
       } catch (e) {
         failed.add(lang)
         console.warn(`[code-highlight] 無法載入語言 ${lang}`, e)
@@ -62,7 +56,7 @@ function load(lang: string) {
 
 /**
  * 同步取得上色後的 token（每行一個陣列）。文法還沒載入時回傳 null 並開始載入，
- * 載完會呼叫 onHighlighterUpdate 的訂閱者。
+ * 載完會透過 lazy.ts 通知重畫。
  */
 export function highlightTokens(code: string, info: string): ThemedToken[][] | null {
   const lang = codeLanguage(info)
@@ -82,15 +76,6 @@ export function highlightTokens(code: string, info: string): ThemedToken[][] | n
 export function tokenStyle(t: ThemedToken): string {
   return t.htmlStyle ? Object.entries(t.htmlStyle).map(([k, v]) => `${k}:${v}`).join(';') : ''
 }
-
-/** 有新語言載入完成時通知（要重畫）。回傳取消訂閱。 */
-export function onHighlighterUpdate(cb: () => void): () => void {
-  listeners.add(cb)
-  return () => listeners.delete(cb)
-}
-
-/** 每載入一個語言就加一；可以拿來判斷畫面是否需要重畫。 */
-export const highlighterVersion = () => version
 
 /** 等所有正在載入的語言完成（測試用）。 */
 export async function whenHighlighterIdle() {

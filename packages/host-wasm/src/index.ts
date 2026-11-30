@@ -3,7 +3,6 @@ import {
   clockNow, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
-import { unzipSync, zipSync } from 'fflate'
 import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
 
@@ -271,6 +270,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       const w = await ws()
       const name = ((await listWorkspaces()).find((x) => x.id === w.id)?.name ?? 'share-doc').replace(/[\\/:*?"<>|]/g, '_')
       const files = await w.exportFiles()
+      const { zipSync } = await import('fflate') // 只有匯出、匯入用得到，不放進主 bundle
       const zip = zipSync(Object.fromEntries(files.map((f) => [`${name}/${f.path}`, f.data])), { level: 6 })
       const filename = `${name}-${new Date().toISOString().slice(0, 10)}.zip`
       const url = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }))
@@ -293,6 +293,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         const file = await pickZip()
         if (!file) return null
         name = file.name.replace(/\.zip$/i, '')
+        const { unzipSync } = await import('fflate')
         const entries = unzipSync(new Uint8Array(await file.arrayBuffer()))
         files = Object.entries(entries)
           .filter(([p]) => !p.endsWith('/'))

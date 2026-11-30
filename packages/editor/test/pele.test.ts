@@ -1,6 +1,9 @@
 // pele 語料測試：每種圖表都要能渲染；SVG 存成快照檔，升級 pele 時一看就知道哪裡變了。
-import { describe, expect, it } from 'vitest'
-import { createPeleRenderer } from '../src/diagram'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { createPeleRenderer, loadDiagramEngine } from '../src/diagram'
+
+// pele 是延遲載入的；這裡的測試要同步拿到 SVG，先載好。
+beforeAll(() => loadDiagramEngine())
 
 const corpus: Record<string, string> = {
   flowchart: 'flowchart LR\n  A[開始] --> B{判斷}\n  B -->|是| C[結束]\n  B -->|否| A',

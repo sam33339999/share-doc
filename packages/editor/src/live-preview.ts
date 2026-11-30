@@ -4,8 +4,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
-import { highlightRefresh } from './code-blocks'
-import { highlighterVersion } from './code-highlight'
+import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { scanLayout } from './layout'
 import { mountRendered, renderMarkdown } from './render'
@@ -146,11 +145,13 @@ class ImageWidget extends WidgetType {
 }
 
 class MermaidWidget extends WidgetType {
+  /** 圖表引擎還沒載入時先畫佔位，載完要重畫。 */
+  readonly lazy = lazyVersion()
   constructor(readonly source: string, readonly renderer: DiagramRenderer) {
     super()
   }
   eq(o: MermaidWidget) {
-    return o.source === this.source
+    return o.source === this.source && o.lazy === this.lazy
   }
   toDOM(view: EditorView) {
     const box = document.createElement('div')
@@ -160,6 +161,8 @@ class MermaidWidget extends WidgetType {
     if (r.ok) {
       // pele 會跳脫文字、過濾連結和樣式；CSP 也禁止 inline script，雙重保護。
       box.innerHTML = r.svg
+    } else if (r.loading) {
+      box.classList.add('cm-sd-mermaid-loading')
     } else {
       box.classList.add('cm-sd-mermaid-error')
       const msg = document.createElement('pre')
@@ -185,13 +188,13 @@ class MermaidWidget extends WidgetType {
 const layoutCleanups = new WeakMap<HTMLElement, () => void>()
 
 class LayoutWidget extends WidgetType {
-  /** 建立時的上色版本：裡面的程式碼語言載完後要重畫。 */
-  readonly highlight = highlighterVersion()
+  /** 建立時的延遲載入版本：裡面的程式碼語言、圖表引擎載完後要重畫。 */
+  readonly lazy = lazyVersion()
   constructor(readonly source: string, readonly opts: LivePreviewOptions, readonly renderer: DiagramRenderer) {
     super()
   }
   eq(o: LayoutWidget) {
-    return o.source === this.source && o.highlight === this.highlight
+    return o.source === this.source && o.lazy === this.lazy
   }
   toDOM(view: EditorView) {
     const box = document.createElement('div')
@@ -434,7 +437,7 @@ function blockPreview(renderer: DiagramRenderer, opts: LivePreviewOptions) {
   return StateField.define<DecorationSet>({
     create: (state) => buildBlocks(state, renderer, opts),
     update: (value, tr) =>
-      tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus) || e.is(highlightRefresh))
+      tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus) || e.is(lazyRefresh))
         ? buildBlocks(tr.state, renderer, opts)
         : value,
     provide: (f) => EditorView.decorations.from(f),
@@ -506,6 +509,7 @@ export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
   const wikilinks = [{ autocomplete: wikilinkCompletion(opts) }]
   return [
     focusTracking,
+    lazyRefreshPlugin,
     inlinePreview(opts),
     blockPreview(opts.diagrams ?? defaultDiagramRenderer, opts),
     events(opts),

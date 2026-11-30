@@ -69,6 +69,8 @@ export const editorTheme = EditorView.theme({
     '--pele-font': 'var(--font-sans)',
   },
   '.cm-sd-mermaid svg': { maxWidth: '100%', height: 'auto' },
+  // 圖表引擎還在載入：先佔一塊高度，載完不會整頁跳動太多
+  '.cm-sd-mermaid-loading': { minHeight: '6rem', borderRadius: '6px', background: 'var(--muted)' },
   '.cm-sd-mermaid-error pre': {
     color: 'var(--destructive)',
     fontFamily: 'var(--font-mono)',

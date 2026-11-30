@@ -1,11 +1,9 @@
 // 編輯器裡的 ``` 程式碼區塊上色（原始碼、混合、分割模式都有），和預覽用同一套 Shiki 顏色。
 import { syntaxTree } from '@codemirror/language'
-import { StateEffect, type Extension, type Range } from '@codemirror/state'
+import type { Extension, Range } from '@codemirror/state'
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view'
-import { highlightTokens, onHighlighterUpdate, tokenStyle } from './code-highlight'
-
-/** 有新語言載入完成，需要重新上色（live preview 的版面容器也會跟著重畫）。 */
-export const highlightRefresh = StateEffect.define<null>()
+import { highlightTokens, tokenStyle } from './code-highlight'
+import { lazyRefresh, lazyRefreshPlugin } from './lazy'
 
 /** 上色結果的快取：同一段程式碼不用每次按鍵都重新 tokenize（只有正在編輯的那一塊會變）。 */
 const cache = new Map<string, { from: number; to: number; style: string }[]>()
@@ -54,33 +52,26 @@ function build(view: EditorView): DecorationSet {
 }
 
 export function codeBlockHighlighting(): Extension {
-  return ViewPlugin.fromClass(
-    class {
-      decorations: DecorationSet
-      unsubscribe: () => void
-      alive = true
-      constructor(view: EditorView) {
-        this.decorations = build(view)
-        // 語言載完時重畫；用 setTimeout 避開「在 update 裡 dispatch」
-        this.unsubscribe = onHighlighterUpdate(() =>
-          setTimeout(() => this.alive && view.dispatch({ effects: highlightRefresh.of(null) })),
-        )
-      }
-      update(u: ViewUpdate) {
-        if (
-          u.docChanged ||
-          u.viewportChanged ||
-          syntaxTree(u.startState) !== syntaxTree(u.state) ||
-          u.transactions.some((tr) => tr.effects.some((e) => e.is(highlightRefresh)))
-        ) {
-          this.decorations = build(u.view)
+  return [
+    lazyRefreshPlugin,
+    ViewPlugin.fromClass(
+      class {
+        decorations: DecorationSet
+        constructor(view: EditorView) {
+          this.decorations = build(view)
         }
-      }
-      destroy() {
-        this.alive = false
-        this.unsubscribe()
-      }
-    },
-    { decorations: (v) => v.decorations },
-  )
+        update(u: ViewUpdate) {
+          if (
+            u.docChanged ||
+            u.viewportChanged ||
+            syntaxTree(u.startState) !== syntaxTree(u.state) ||
+            u.transactions.some((tr) => tr.effects.some((e) => e.is(lazyRefresh)))
+          ) {
+            this.decorations = build(u.view)
+          }
+        }
+      },
+      { decorations: (v) => v.decorations },
+    ),
+  ]
 }

@@ -2,11 +2,15 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { loadDiagramEngine } from '../src/diagram'
 import { parseLayoutTree, scanLayout, serialize } from '../src/layout'
 import { blockAt, joinWithNext, rowInfo, setAlign, setRatios, splitRow } from '../src/layout-commands'
 import { livePreview, setPreviewFocus } from '../src/live-preview'
 import { mountRendered, renderMarkdown } from '../src/render'
+
+// pele 是延遲載入的；這裡的測試要同步拿到 SVG，先載好。
+beforeAll(() => loadDiagramEngine())
 
 const MERMAID = '```mermaid\nflowchart LR\n  A --> B\n```'
 
