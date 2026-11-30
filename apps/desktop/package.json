@@ -13,6 +13,7 @@
     "package": "electron-vite build && electron-builder --linux AppImage dir",
     "package:dir": "electron-vite build && electron-builder --dir",
     "package:mac": "electron-vite build && electron-builder --mac dir",
+    "package:mac:unsigned": "electron-vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dir && codesign --force --deep --sign - release/mac-arm64/share-doc.app",
     "test:packaged": "playwright test --config playwright.packaged.config.ts"
   },
   "dependencies": {

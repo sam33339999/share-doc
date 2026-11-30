@@ -19,6 +19,7 @@
     "package:desktop": "pnpm build && pnpm --filter @share-doc/desktop package",
     "package:mac": "pnpm build && pnpm --filter @share-doc/desktop package:mac",
     "start:mac": "open apps/desktop/release/mac*/share-doc.app",
+    "start:mac:unsigned": "pnpm build && pnpm --filter @share-doc/desktop package:mac:unsigned && pnpm start:mac",
     "test:packaged": "pnpm --filter @share-doc/desktop package:dir && pnpm --filter @share-doc/desktop test:packaged",
     "relay": "cargo run -p sd-relay --release --"
   },
