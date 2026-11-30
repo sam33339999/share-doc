@@ -12,6 +12,7 @@
     "test:e2e": "playwright test",
     "package": "electron-vite build && electron-builder --linux AppImage dir",
     "package:dir": "electron-vite build && electron-builder --dir",
+    "package:mac": "electron-vite build && electron-builder --mac dir",
     "test:packaged": "playwright test --config playwright.packaged.config.ts"
   },
   "dependencies": {

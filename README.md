@@ -35,6 +35,8 @@ pnpm build          # napi addon、各套件、Electron
 pnpm dev:desktop    # 開發模式啟動桌面版
 pnpm dev:web        # 開發模式啟動 Web 版
 pnpm package:desktop  # 產生安裝檔（Linux：AppImage）到 apps/desktop/release
+pnpm package:mac    # macOS：build 並打包成 apps/desktop/release/mac-arm64/share-doc.app（Intel 是 mac/）
+pnpm start:mac      # 開啟上面打包好的 .app
 pnpm gen:types      # 從 Rust 產生 host-api 的 TS 型別
 pnpm check          # 全部測試：Rust、型別檢查、單元／元件／契約測試、E2E、打包後冒煙測試
 ```
