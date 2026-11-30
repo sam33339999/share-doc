@@ -130,7 +130,8 @@ describe('slash 選單：選了之後', () => {
     expect(cursor(v)).toBe(2)
     await vi.waitFor(() => {
       expect(completionStatus(v.state)).toBe('active')
-      expect(currentCompletions(v.state).map((c) => c.label)).toEqual(['首頁', '筆記'])
+      // 順序由 CodeMirror 用 localeCompare 決定，會跟著系統語系變（zh-TW 依筆畫、en-US 依碼位），所以不比順序
+      expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['首頁', '筆記'].sort())
     })
   })
 })
