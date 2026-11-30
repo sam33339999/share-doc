@@ -78,3 +78,9 @@
 /* 混合模式裡的版面容器 */
 .cm-sd-layout { padding: 4px 32px; cursor: text; container-type: inline-size; }
 .cm-sd-layout:hover { outline: 1px dashed var(--border); outline-offset: -2px; border-radius: 6px; }
+
+/* :::block —— 把多個內容包成一組 */
+.sd-block { margin: 0.5em 0; }
+.sd-block > :first-child { margin-top: 0; }
+.sd-block > :last-child { margin-bottom: 0; }
+.cm-sd-layout .sd-block { outline: 1px dotted color-mix(in oklch, var(--border) 80%, transparent); outline-offset: 4px; border-radius: 4px; }

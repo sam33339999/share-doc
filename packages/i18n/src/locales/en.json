@@ -226,6 +226,12 @@
     "joinNext": "Place next to the following block",
     "splitRow": "Unstack columns",
     "ratios": "Column widths",
-    "noBlock": "No block here"
+    "noBlock": "No block here",
+    "block": "Group as block",
+    "unwrapBlock": "Ungroup block",
+    "selected": "{{count}} blocks selected",
+    "rowN": "Place side by side ({{count}} columns)",
+    "rowNeedsTwo": "Select at least 2 blocks to place side by side",
+    "rowSelection": "Place {{count}} selected blocks side by side"
   }
 }

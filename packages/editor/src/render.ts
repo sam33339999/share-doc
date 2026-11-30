@@ -81,6 +81,7 @@ function renderNodes(nodes: LayoutNode[], md: Md): string {
     .map((n) => {
       if (n.type === 'md') return md.render(n.text)
       if (n.type === 'align') return `<div class="sd-align sd-align-${n.align}" data-align="${n.align}">${renderNodes(n.children, md)}</div>`
+      if (n.type === 'block') return `<div class="sd-block">${renderNodes(n.children, md)}</div>`
       const cols = n.columns
         .map((c, i) => `<div class="sd-col" style="flex: ${n.ratios[i] ?? 1} 1 0">${renderNodes(c, md)}</div>`)
         .join('')

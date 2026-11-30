@@ -1,4 +1,7 @@
-import { blockAt, joinWithNext, MarkdownEditor, MarkdownPreview, rowInfo, setAlign, setRatios, sourceMode, splitRow } from '@share-doc/editor'
+import {
+  blockAt, blocksInRange, joinWithNext, layoutToolbar, MarkdownEditor, MarkdownPreview, rowFromRange, rowInfo, setAlign, setRatios,
+  sourceMode, splitRow, wrapRange,
+} from '@share-doc/editor'
 import { useT } from '@share-doc/i18n'
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuSub,
@@ -6,8 +9,8 @@ import {
 } from '@share-doc/ui-kit/components/context-menu'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import type { EditorView } from '@codemirror/view'
-import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PenLine, Rows2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PenLine, Rows2, SquareDashed, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as Y from 'yjs'
 import { useEditorOptions } from './NotePage'
 
@@ -77,43 +80,64 @@ function useText(text: Y.Text) {
 
 function LayoutMenu({ view, pos, children }: { view: EditorView | null; pos: number | null; children: React.ReactNode }) {
   const t = useT()
+  // 有選取範圍、而且右鍵點在選取範圍裡：指令作用在整個選取範圍
+  const sel = view?.state.selection.main
+  const range = view && sel && !sel.empty && pos !== null && pos >= sel.from && pos <= sel.to ? { from: sel.from, to: sel.to } : null
+  const selected = view && range ? blocksInRange(view.state, range.from, range.to) : []
   const block = view && pos !== null ? blockAt(view.state, pos) : null
-  const row = view && pos !== null ? rowInfo(view.state, pos) : null
+  const row = view && pos !== null && !range ? rowInfo(view.state, pos) : null
   const run = (f: (v: EditorView, p: number) => unknown) => () => {
     if (view && pos !== null) {
       f(view, pos)
       view.focus()
     }
   }
+  const align = (a: 'left' | 'center' | 'right') =>
+    run((v, p) => (range && selected.length > 1 ? wrapRange(v, range.from, range.to, a) : setAlign(v, p, a)))
   const presets = row ? (row.columns === 2 ? [[1, 1], [1, 2], [2, 1]] : row.columns === 3 ? [[1, 1, 1], [1, 2, 1], [2, 1, 1]] : [Array(row.columns).fill(1)]) : []
-  const aligned = block && block.kind !== 'block' && block.kind !== 'row'
+  const aligned = block && block.kind !== 'md' && block.kind !== 'row'
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-56" data-testid="layout-menu">
-        <ContextMenuLabel>{t('layout.title')}</ContextMenuLabel>
-        {!block ? (
+        <ContextMenuLabel>
+          {t('layout.title')}
+          {selected.length > 1 && <span className="ml-2 font-normal text-muted-foreground">{t('layout.selected', { count: selected.length })}</span>}
+        </ContextMenuLabel>
+        {!block && !selected.length ? (
           <ContextMenuItem disabled>{t('layout.noBlock')}</ContextMenuItem>
         ) : (
           <>
-            <ContextMenuItem onSelect={run((v, p) => setAlign(v, p, 'left'))} data-testid="layout-left">
+            <ContextMenuItem
+              onSelect={run((v, p) => (range ? wrapRange(v, range.from, range.to, 'block') : wrapRange(v, p, p, 'block')))}
+              data-testid="layout-block"
+            >
+              <SquareDashed /> {t('layout.block')}
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={align('left')} data-testid="layout-left">
               <AlignLeft /> {t('layout.alignLeft')}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={run((v, p) => setAlign(v, p, 'center'))} data-testid="layout-center">
+            <ContextMenuItem onSelect={align('center')} data-testid="layout-center">
               <AlignCenter /> {t('layout.alignCenter')}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={run((v, p) => setAlign(v, p, 'right'))} data-testid="layout-right">
+            <ContextMenuItem onSelect={align('right')} data-testid="layout-right">
               <AlignRight /> {t('layout.alignRight')}
             </ContextMenuItem>
-            {aligned && (
+            {aligned && !range && (
               <ContextMenuItem onSelect={run((v, p) => setAlign(v, p, null))} data-testid="layout-unalign">
-                <X /> {t('layout.alignNone')}
+                <X /> {block?.kind === 'block' ? t('layout.unwrapBlock') : t('layout.alignNone')}
               </ContextMenuItem>
             )}
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={run(joinWithNext)} data-testid="layout-join">
-              <Columns2 /> {t('layout.joinNext')}
-            </ContextMenuItem>
+            {selected.length > 1 ? (
+              <ContextMenuItem onSelect={run((v) => range && rowFromRange(v, range.from, range.to))} data-testid="layout-row-selection">
+                <Columns2 /> {t('layout.rowSelection', { count: selected.length })}
+              </ContextMenuItem>
+            ) : (
+              <ContextMenuItem onSelect={run(joinWithNext)} data-testid="layout-join">
+                <Columns2 /> {t('layout.joinNext')}
+              </ContextMenuItem>
+            )}
             {row && (
               <>
                 <ContextMenuItem onSelect={run(splitRow)} data-testid="layout-split">
@@ -147,6 +171,20 @@ export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
   editorRef?: React.Ref<HTMLDivElement>
 }) {
   const live = useEditorOptions()
+  const t = useT()
+  const toolbar = useMemo(
+    () =>
+      layoutToolbar({
+        selected: (count) => t('layout.selected', { count }),
+        block: t('layout.block'),
+        left: t('layout.alignLeft'),
+        center: t('layout.alignCenter'),
+        right: t('layout.alignRight'),
+        row: (count) => t('layout.rowN', { count }),
+        rowNeedsTwo: t('layout.rowNeedsTwo'),
+      }),
+    [t],
+  )
   const value = useText(text)
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)
@@ -162,7 +200,7 @@ export function ModalEditor({ docId, text, mode, placeholder, editorRef }: {
         <MarkdownEditor
           key={`${docId}:${mode}`}
           text={text}
-          extensions={mode === 'source' ? [sourceMode] : [live.extension]}
+          extensions={mode === 'source' ? [sourceMode, toolbar] : [live.extension, toolbar]}
           placeholder={placeholder}
           onView={setView}
         />

@@ -1,4 +1,5 @@
-// 版面容器：`:::center` / `:::left` / `:::right` 對齊，`:::row [比例…]` 並排（欄之間用 `|||` 分隔），`:::` 結束。
+// 版面容器：`:::center` / `:::left` / `:::right` 對齊，`:::row [比例…]` 並排（欄之間用 `|||` 分隔），
+// `:::block` 把多個段落、圖包成一組（並排時整組算一欄），`:::` 結束。
 // 存的是純 Markdown；在 GitHub 上會照字面顯示，內容不會遺失。
 //
 // 規則：
@@ -9,21 +10,24 @@
 
 export type Align = 'left' | 'center' | 'right'
 
+export type ContainerKind = Align | 'row' | 'block'
+
 export type LayoutNode =
   | { type: 'md'; text: string }
   | { type: 'align'; align: Align; children: LayoutNode[] }
+  | { type: 'block'; children: LayoutNode[] }
   | { type: 'row'; ratios: number[]; columns: LayoutNode[][] }
 
-const OPEN = /^:::[ \t]*(center|left|right|row)((?:[ \t]+\d+(?:\.\d+)?)*)[ \t]*$/
+const OPEN = /^:::[ \t]*(center|left|right|row|block)((?:[ \t]+\d+(?:\.\d+)?)*)[ \t]*$/
 const CLOSE = /^:::[ \t]*$/
 const SEP = /^\|\|\|[ \t]*$/
 const FENCE = /^(`{3,}|~{3,})/
 
-export function parseOpener(line: string): { kind: Align | 'row'; ratios: number[] } | null {
+export function parseOpener(line: string): { kind: ContainerKind; ratios: number[] } | null {
   const m = OPEN.exec(line)
   if (!m) return null
   const ratios = (m[2] ?? '').trim().split(/\s+/).filter(Boolean).map(Number).filter((n) => n > 0)
-  return { kind: m[1] as Align | 'row', ratios }
+  return { kind: m[1] as ContainerKind, ratios }
 }
 
 /** 一個最上層容器在文件裡的位置（給混合模式用）。 */
@@ -31,7 +35,7 @@ export interface LayoutRange {
   from: number
   /** 結尾 `:::` 那一行的行尾。 */
   to: number
-  kind: Align | 'row'
+  kind: ContainerKind
   /** 容器的完整原始碼（含開頭、結尾標記）。 */
   source: string
 }
@@ -55,7 +59,7 @@ function lines(text: string): Line[] {
 /** 找出所有「有結尾」的最上層容器。 */
 export function scanLayout(text: string): LayoutRange[] {
   const out: LayoutRange[] = []
-  const stack: { kind: Align | 'row'; from: number }[] = []
+  const stack: { kind: ContainerKind; from: number }[] = []
   let fence: string | null = null
   for (const l of lines(text)) {
     const f = FENCE.exec(l.text)
@@ -83,6 +87,7 @@ export function parseLayoutTree(text: string): LayoutNode[] {
   type Frame =
     | { type: 'root'; nodes: LayoutNode[]; buf: string[] }
     | { type: 'align'; align: Align; nodes: LayoutNode[]; buf: string[]; opener: string }
+    | { type: 'block'; nodes: LayoutNode[]; buf: string[]; opener: string }
     | { type: 'row'; ratios: number[]; columns: LayoutNode[][]; nodes: LayoutNode[]; buf: string[]; opener: string }
   const flush = (f: Frame) => {
     if (f.buf.length) {
@@ -113,7 +118,9 @@ export function parseLayoutTree(text: string): LayoutNode[] {
       stack.push(
         open.kind === 'row'
           ? { type: 'row', ratios: open.ratios, columns: [], nodes: [], buf: [], opener: line }
-          : { type: 'align', align: open.kind, nodes: [], buf: [], opener: line },
+          : open.kind === 'block'
+            ? { type: 'block', nodes: [], buf: [], opener: line }
+            : { type: 'align', align: open.kind, nodes: [], buf: [], opener: line },
       )
       continue
     }
@@ -130,7 +137,9 @@ export function parseLayoutTree(text: string): LayoutNode[] {
       const node: LayoutNode =
         cur.type === 'align'
           ? { type: 'align', align: cur.align, children: cur.nodes }
-          : { type: 'row', ratios: cur.ratios, columns: [...cur.columns, cur.nodes] }
+          : cur.type === 'block'
+            ? { type: 'block', children: cur.nodes }
+            : { type: 'row', ratios: cur.ratios, columns: [...cur.columns, cur.nodes] }
       flush(top())
       top().nodes.push(node)
       continue
@@ -157,6 +166,7 @@ export function serialize(nodes: LayoutNode[]): string {
     .map((n) => {
       if (n.type === 'md') return n.text
       if (n.type === 'align') return `:::${n.align}\n${serialize(n.children)}\n:::`
+      if (n.type === 'block') return `:::block\n${serialize(n.children)}\n:::`
       const head = n.ratios.length ? `:::row ${n.ratios.join(' ')}` : ':::row'
       return `${head}\n${n.columns.map(serialize).join('\n|||\n')}\n:::`
     })

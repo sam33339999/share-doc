@@ -226,6 +226,12 @@
     "joinNext": "和下一個區塊並排",
     "splitRow": "取消並排",
     "ratios": "欄寬",
-    "noBlock": "這裡沒有可以排版的區塊"
+    "noBlock": "這裡沒有可以排版的區塊",
+    "block": "包成區塊",
+    "unwrapBlock": "取消區塊",
+    "selected": "已選 {{count}} 個區塊",
+    "rowN": "並排成 {{count}} 欄",
+    "rowNeedsTwo": "至少要選 2 個區塊才能並排",
+    "rowSelection": "並排選取的 {{count}} 個區塊"
   }
 }

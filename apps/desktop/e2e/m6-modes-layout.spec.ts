@@ -130,3 +130,53 @@ test('版面：右鍵置中、並排、調整欄寬；預覽模式顯示同樣�
   await page.getByTestId('layout-split').click()
   expect(await docText(page)).not.toContain(':::row')
 })
+
+test('選取後的擺放工具列：包成區塊，再和 Mermaid 並排（整組算一欄）', async () => {
+  const { page } = s
+  await createNote(page, '區塊測試')
+  await setBody(page, `# 產品說明\n\n這是一段說明文字。\n\n${FLOW('輸入', '輸出')}`)
+
+  // 選取標題和說明（前三行）
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Shift+End')
+  const bar = page.getByTestId('layout-toolbar')
+  await expect(bar).toContainText('已選 2 個區塊')
+  await bar.getByTestId('toolbar-block').click()
+
+  // 全選：區塊 + Mermaid = 2 個區塊，並排
+  await page.keyboard.press('Control+a')
+  await expect(bar).toContainText('已選 2 個區塊')
+  await expect(bar.getByTestId('toolbar-row')).toHaveAttribute('title', '並排成 2 欄')
+  await bar.getByTestId('toolbar-row').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ArrowDown')
+
+  const text = await docText(page)
+  expect(text).toBe(`:::row\n:::block\n# 產品說明\n\n這是一段說明文字。\n:::\n|||\n${FLOW('輸入', '輸出')}\n:::`)
+  // 整篇只有這個容器，游標在哪都在容器裡；讓編輯器失去焦點，整篇就會渲染
+  await page.getByTestId('note-title').click()
+  const row = page.getByTestId('layout-block').first()
+  const cols = row.locator('.sd-row > .sd-col')
+  await expect(cols).toHaveCount(2)
+  await expect(cols.nth(0).locator('.sd-block h1')).toHaveText('產品說明')
+  await expect(cols.nth(0).locator('.sd-block')).toContainText('這是一段說明文字')
+  await expect(cols.nth(1).locator('svg')).toBeVisible()
+  const [a, b] = [(await cols.nth(0).boundingBox())!, (await cols.nth(1).boundingBox())!]
+  expect(Math.abs(a.y - b.y)).toBeLessThan(2)
+  expect(b.x).toBeGreaterThan(a.x + a.width - 1)
+})
+
+test('右鍵選單跟著選取範圍：選多個區塊時可以直接並排', async () => {
+  const { page } = s
+  await createNote(page, '右鍵並排')
+  await setBody(page, '第一段\n\n第二段\n\n第三段')
+  await page.keyboard.press('Control+a')
+  await page.locator('.cm-line', { hasText: '第二段' }).click({ button: 'right' })
+  const menu = page.getByTestId('layout-menu')
+  await expect(menu).toContainText('已選 3 個區塊')
+  await page.getByTestId('layout-row-selection').click()
+  await page.keyboard.press('Control+End')
+  expect(await docText(page)).toBe(':::row\n第一段\n|||\n第二段\n|||\n第三段\n:::')
+})
