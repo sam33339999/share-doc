@@ -3,6 +3,17 @@
 離線優先、可以多人即時共編的文件工具（Markdown + Notion 式 Database + 圖片 / GIF）。
 目前是 **MVP：只在本地使用（單機、個人用）**。
 
+## MVP 功能
+
+- **筆記**：Markdown 原始碼 + live preview、Mermaid 圖表（pele）、貼上或拖曳圖片、`[[連結]]` 與自動完成
+- **檔案樹**：資料夾、拖曳移動、改名、垃圾桶與還原、多個工作區、快速切換（Ctrl+P）
+- **資料庫**（Notion 式）：文字、數字、單選、多選、日期、核取方塊、網址、關聯、彙總、公式；
+  表格與看板檢視、篩選（AND / OR）、排序、分組；每一列可以點開寫正文
+- **GIF 時間軸**：拖曳時間軸跳轉、滑過預覽縮圖、逐格前進後退、調整速度
+- **全文搜尋**（Ctrl+Shift+F）：中英文都能搜，涵蓋筆記、資料庫與資料列
+- **匯出與匯入**：Markdown + frontmatter + assets 的資料夾（Web 版是 zip），可以完整還原，也能匯入一般的 Markdown 資料夾
+- 介面：繁體中文（i18n 架構已就緒）、深色與淺色主題
+
 - 機制設計：[docs/architecture.md](docs/architecture.md)
 - MVP 範圍：[docs/mvp.md](docs/mvp.md)
 - 授權：[AGPL-3.0](LICENSE)
@@ -18,7 +29,10 @@ fnm use
 pnpm install
 pnpm build          # napi addon、各套件、Electron
 pnpm dev:desktop    # 開發模式啟動桌面版
-pnpm check          # 全部測試：Rust、型別檢查、單元／契約測試、Electron E2E
+pnpm dev:web        # 開發模式啟動 Web 版
+pnpm package:desktop  # 產生安裝檔（Linux：AppImage）到 apps/desktop/release
+pnpm gen:types      # 從 Rust 產生 host-api 的 TS 型別
+pnpm check          # 全部測試：Rust、型別檢查、單元／元件／契約測試、E2E、打包後冒煙測試
 ```
 
 ## 專案結構
@@ -40,5 +54,9 @@ docs/        設計文件
 | Host API 契約測試（同一套測試跑在每個 Host 上） | Vitest | `packages/host-api/src/contract.ts` |
 | UI 元件 | Vitest | `packages/*/test` |
 | Electron E2E | Playwright `_electron` | `apps/desktop/e2e` |
+| Web E2E（Chromium、Firefox、WebKit） | Playwright | `apps/web/e2e` |
+| 打包後冒煙測試（Fuses、原生模組、存檔） | Playwright（CDP） | `apps/desktop/e2e-packaged` |
+| 輸入法等無法自動化的項目 | 手動 | `docs/manual-test-checklist.md` |
 
 沒有顯示器的 Linux（CI、SSH）上，E2E 會自動改用 `--ozone-platform=headless`。
+WebKit 在 Ubuntu 上需要系統函式庫（例如 `libavif16`），可以用 `pnpm --filter @share-doc/web exec playwright install-deps webkit` 安裝。

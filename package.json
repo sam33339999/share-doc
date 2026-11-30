@@ -12,10 +12,12 @@
     "typecheck": "turbo run typecheck",
     "test:rust": "cargo nextest run --workspace",
     "test:e2e": "pnpm build && pnpm --filter @share-doc/desktop test:e2e && pnpm --filter @share-doc/web test:e2e",
-    "check": "pnpm test:rust && pnpm build && pnpm typecheck && pnpm test && pnpm test:e2e",
+    "check": "pnpm test:rust && pnpm build && pnpm typecheck && pnpm test && pnpm test:e2e && pnpm test:packaged",
     "dev:desktop": "pnpm --filter @share-doc/desktop dev",
     "dev:web": "pnpm --filter @share-doc/web dev",
-    "gen:types": "cargo test -p sd-core --features ts export_bindings --quiet"
+    "gen:types": "cargo test -p sd-core --features ts export_bindings --quiet",
+    "package:desktop": "pnpm build && pnpm --filter @share-doc/desktop package",
+    "test:packaged": "pnpm --filter @share-doc/desktop package:dir && pnpm --filter @share-doc/desktop test:packaged"
   },
   "devDependencies": {
     "turbo": "2.11.13",

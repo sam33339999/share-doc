@@ -59,3 +59,9 @@ jobs:
 
       - name: Web E2E（Chromium、Firefox、WebKit）
         run: pnpm --filter @share-doc/web test:e2e
+
+      - name: 打包並對打包後的 App 做冒煙測試（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          pnpm --filter @share-doc/desktop package:dir
+          pnpm --filter @share-doc/desktop test:packaged

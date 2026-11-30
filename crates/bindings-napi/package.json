@@ -7,7 +7,11 @@
   "types": "index.d.ts",
   "napi": {
     "binaryName": "share-doc-native",
-    "targets": ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc"
+    ]
   },
   "scripts": {
     "build": "napi build --platform --release --no-const-enum",
@@ -18,5 +22,10 @@
     "@napi-rs/cli": "3.11.1",
     "yjs": "13.6.33",
     "vitest": "5.1.2"
-  }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "*.node"
+  ]
 }

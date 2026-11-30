@@ -1,6 +1,8 @@
 # share-doc MVP 範圍
 
 > 決定日期：2026-11-30。MVP = **只在本地使用（單機、個人用）**。機制設計見 [architecture.md](architecture.md)。
+>
+> **狀態：P0 已全部完成（M0–M5）。** 與原計畫不同的地方見文末「實作備註」。
 
 ## 原則
 - 多語系：從 M0 就搭好 i18n 架構，先做繁體中文，之後加英文。
@@ -53,3 +55,15 @@
 - GitHub 雙向同步。
 - DuckDB 分析和 Parquet 匯出（等做 server sync 時再評估）。
 - GIF 轉 MP4 / WebM。
+
+## 實作備註（P0 完成時）
+
+| 項目 | 原計畫 | 實際 | 之後 |
+|---|---|---|---|
+| 搜尋索引 | 存在 SQLite / IndexedDB | 放在記憶體，第一次搜尋時建立，之後增量更新 | 資料量變大時再持久化 |
+| GIF 衍生資料 | 存成附屬 blob | 需要時計算，快取在記憶體 | 做同步時再存，讓協作者不用重算 |
+| 路由 | TanStack Router | Zustand 狀態（單一視窗不需要 URL 路由） | 需要多視窗或深層連結時再加 |
+| 匯出範圍 | 整個 workspace | 不含垃圾桶裡的項目；formula、rollup 不寫入 | — |
+| 前端套件大小 | 需要時才載入頁面 | renderer 仍是單一 bundle（約 4MB） | 把 Database、GIF、pele 改成 `import()` 延遲載入 |
+| 輸入法 | 手動測試清單 | 清單已建立（`docs/manual-test-checklist.md`），**尚未手動執行** | 每個版本發布前執行 |
+| macOS / Windows 安裝檔 | — | 設定已寫好（dmg、nsis），只在 Linux 實際產生並測試 | CI 的 macOS / Windows 節點產生 |

@@ -1,0 +1,32 @@
+appId: dev.sharedoc.desktop
+productName: share-doc
+copyright: AGPL-3.0-only
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  # 原生模組只需要 index.js 和 .node，不要把 Rust 原始碼打包進去
+  - "!**/node_modules/@share-doc/native/{src,test,build.rs,Cargo.toml,turbo.json,tsconfig.json}"
+  - "!**/node_modules/@share-doc/native/{src,test}/**"
+# 原生模組不能放在 asar 裡載入，要解出來
+asarUnpack:
+  - "**/*.node"
+npmRebuild: false
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+linux:
+  target: [AppImage]
+  category: Office
+  executableName: share-doc
+mac:
+  target: [dmg]
+  category: public.app-category.productivity
+win:
+  target: [nsis]
