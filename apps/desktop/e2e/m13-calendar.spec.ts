@@ -17,25 +17,46 @@ const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`
 const day = (d: number) => `${month}-${pad(d)}`
 const cell = (page: Page, d: string) => page.locator(`[data-testid="calendar-day"][data-day="${d}"]`)
 
-/** dnd-kit 要先移動超過 5px 才會開始拖曳。 */
+/**
+ * 用滑鼠拖曳（dnd-kit 要先移動超過 5px 才會開始）。
+ * CI 上偶爾拖曳一開始就被取消（dnd-kit 遇到 pointercancel、resize 之類的事件會取消，trace 看不出是哪一個），
+ * 所以先確認真的開始拖曳了（卡片有 data-dragging）才往目標移動；沒開始就放開重來，最多三次。
+ */
 async function drag(page: Page, from: Locator, to: Locator) {
   // Radix 的對話框關閉後，body 的 pointer-events: none 要等動畫結束才拿掉；在那之前按下滑鼠不會開始拖曳
   await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
-  await to.scrollIntoViewIfNeeded()
-  await from.scrollIntoViewIfNeeded()
-  const a = (await from.boundingBox())!
+  const dragging = page.locator('[data-testid="calendar-event"][data-dragging]')
+  for (let attempt = 0; ; attempt++) {
+    await to.scrollIntoViewIfNeeded()
+    await from.scrollIntoViewIfNeeded()
+    const a = (await from.boundingBox())!
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(a.x + a.width / 2 + 10, a.y + a.height / 2 + 10, { steps: 5 })
+    const started = await dragging
+      .first()
+      .waitFor({ timeout: 1000 })
+      .then(() => true)
+      .catch(() => false)
+    if (started) break
+    await page.mouse.up()
+    if (attempt >= 2) throw new Error('拖曳一直沒有開始')
+    // 沒開始拖曳就放開 = 點了卡片，會打開 Row Page：關掉再重來
+    const rowPage = page.getByTestId('row-page')
+    if (await rowPage.isVisible()) {
+      await page.keyboard.press('Escape')
+      await expect(rowPage).toBeHidden()
+    }
+    await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
+    await page.waitForTimeout(200)
+  }
   const b = (await to.boundingBox())!
-  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(a.x + a.width / 2 + 10, a.y + a.height / 2 + 10, { steps: 5 })
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 })
   // 拖到邊緣時 dnd-kit 會自動捲動，目標可能已經移開：重新量位置，對準了再放開
   for (let i = 0; i < 10; i++) {
     await page.waitForTimeout(50)
     const now = (await to.boundingBox())!
-    const x = now.x + now.width / 2
-    const y = now.y + now.height / 2
-    await page.mouse.move(x, y, { steps: 2 })
+    await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2, { steps: 2 })
     await page.waitForTimeout(50)
     const again = (await to.boundingBox())!
     if (Math.abs(again.y - now.y) < 1) break

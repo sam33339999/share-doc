@@ -51,6 +51,7 @@ function EventCard({ rowId, title }: { rowId: string; title: string }) {
       }}
       data-testid="calendar-event"
       data-row-id={rowId}
+      data-dragging={isDragging || undefined}
       title={title}
       {...attributes}
       {...listeners}
