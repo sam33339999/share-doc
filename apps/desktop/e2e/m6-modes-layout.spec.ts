@@ -16,7 +16,7 @@ const FLOW = (a: string, b: string) => `\`\`\`mermaid\nflowchart LR\n  ${a} --> 
 /** 直接設定編輯器內容（避免打字時被自動補上的清單或括號干擾）。 */
 async function setBody(page: Page, text: string) {
   await editor(page).click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.press('Delete')
   await page.evaluate((t) => navigator.clipboard?.writeText?.(t).catch(() => {}), text)
   await editor(page).evaluate((el, t) => {
@@ -33,7 +33,7 @@ async function docText(page: Page) {
   const text = await editor(page).evaluate((el) => [...el.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'))
   await page.getByTestId('mode-hybrid').click()
   await page.locator('.cm-content').click({ position: { x: 5, y: 5 } }).catch(() => {})
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   return text
 }
 
@@ -41,7 +41,7 @@ test('三種模式：原始碼、混合、預覽；Ctrl+E 切換；重開後記�
   const { page } = s
   await createNote(page, '模式測試')
   await setBody(page, `# 標題\n\n${FLOW('甲', '乙')}\n\n最後一行`)
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
 
   // 混合（預設）：Mermaid 渲染成圖
   await expect(page.getByTestId('mode-hybrid')).toHaveAttribute('aria-checked', 'true')
@@ -77,13 +77,13 @@ test('版面：右鍵置中、並排、調整欄寬；預覽模式顯示同樣�
   const { page } = s
   await createNote(page, '版面測試')
   await setBody(page, `${FLOW('需求', '設計')}\n\n${FLOW('實作', '測試')}\n\n結尾`)
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   await expect(page.getByTestId('mermaid-preview')).toHaveCount(2)
 
   // 第一張圖置中
   await page.getByTestId('mermaid-preview').first().click({ button: 'right' })
   await page.getByTestId('layout-center').click()
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   expect(await docText(page)).toContain(':::center\n```mermaid')
   const centered = page.getByTestId('layout-block').first()
   await expect(centered.locator('.sd-align-center svg')).toBeVisible()
@@ -94,7 +94,7 @@ test('版面：右鍵置中、並排、調整欄寬；預覽模式顯示同樣�
   // 置中的區塊和下一張圖並排
   await centered.click({ button: 'right', position: { x: 5, y: 5 } })
   await page.getByTestId('layout-join').click()
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   expect(await docText(page)).toMatch(/^:::row\n:::center\n```mermaid[\s\S]*\n\|\|\|\n```mermaid[\s\S]*\n:::\n/)
   const row = page.getByTestId('layout-block').first()
   const cols = row.locator('.sd-row > .sd-col')
@@ -108,7 +108,7 @@ test('版面：右鍵置中、並排、調整欄寬；預覽模式顯示同樣�
   await row.click({ button: 'right', position: { x: 5, y: 5 } })
   await page.getByTestId('layout-ratios').click()
   await page.getByTestId('layout-ratio-1-2').click()
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   expect((await docText(page)).split('\n')[0]).toBe(':::row 1 2')
   await expect.poll(async () => {
     const a = (await row.locator('.sd-row > .sd-col').nth(0).boundingBox())!
@@ -125,7 +125,7 @@ test('版面：右鍵置中、並排、調整欄寬；預覽模式顯示同樣�
 
   // 取消並排
   await page.getByTestId('mode-hybrid').click()
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   await page.getByTestId('layout-block').first().click({ button: 'right', position: { x: 5, y: 5 } })
   await page.getByTestId('layout-split').click()
   expect(await docText(page)).not.toContain(':::row')
@@ -137,7 +137,7 @@ test('選取後的擺放工具列：包成區塊，再和 Mermaid 並排（整�
   await setBody(page, `# 產品說明\n\n這是一段說明文字。\n\n${FLOW('輸入', '輸出')}`)
 
   // 選取標題和說明（前三行）
-  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('ControlOrMeta+Home')
   await page.keyboard.press('Shift+ArrowDown')
   await page.keyboard.press('Shift+ArrowDown')
   await page.keyboard.press('Shift+End')
@@ -146,11 +146,11 @@ test('選取後的擺放工具列：包成區塊，再和 Mermaid 並排（整�
   await bar.getByTestId('toolbar-block').click()
 
   // 全選：區塊 + Mermaid = 2 個區塊，並排
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press('ControlOrMeta+a')
   await expect(bar).toContainText('已選 2 個區塊')
   await expect(bar.getByTestId('toolbar-row')).toHaveAttribute('title', '並排成 2 欄')
   await bar.getByTestId('toolbar-row').click()
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   await page.keyboard.press('ArrowDown')
 
   const text = await docText(page)
@@ -172,11 +172,11 @@ test('右鍵選單跟著選取範圍：選多個區塊時可以直接並排', as
   const { page } = s
   await createNote(page, '右鍵並排')
   await setBody(page, '第一段\n\n第二段\n\n第三段')
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press('ControlOrMeta+a')
   await page.locator('.cm-line', { hasText: '第二段' }).click({ button: 'right' })
   const menu = page.getByTestId('layout-menu')
   await expect(menu).toContainText('已選 3 個區塊')
   await page.getByTestId('layout-row-selection').click()
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   expect(await docText(page)).toBe(':::row\n第一段\n|||\n第二段\n|||\n第三段\n:::')
 })

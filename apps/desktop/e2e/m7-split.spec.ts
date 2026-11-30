@@ -52,7 +52,7 @@ test('分割模式：左邊原始碼、右邊即時預覽、拖曳分隔線、�
   await expect(preview.locator('h1')).toHaveText('標題')
   await expect(preview.getByTestId('preview-mermaid').locator('svg')).toBeVisible()
   // 即時更新
-  await page.keyboard.press('Control+End')
+  await page.keyboard.press('ControlOrMeta+End')
   await page.keyboard.type('\n新的一段 **粗體**')
   await expect(preview.locator('strong')).toHaveText('粗體')
 
@@ -83,7 +83,7 @@ test('分割模式：雙向捲動同步', async () => {
   await page.getByTestId('mode-split').click()
   const long = Array.from({ length: 150 }, (_, i) => `## 第 ${i + 1} 節\n\n第 ${i + 1} 節的內容，${'文字'.repeat(20 + (i % 5) * 15)}`).join('\n\n')
   await paste(leftEditor(page), long)
-  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('ControlOrMeta+Home')
   const preview = page.getByTestId('split-preview')
   await expect(preview.locator('h2')).toHaveCount(150)
 
