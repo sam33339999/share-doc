@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { addRow, initDatabase } from '../src/database'
 import {
-  applyTextChanges, findRowByTitle, isRowLinkTarget, linkRewrites, resolveLinkPath, rowLinkCandidates, rowsOf, scanWikiLinks,
+  applyTextChanges, findRowByTitle, formatGifFragment, parseGifFragment, isRowLinkTarget, linkRewrites, resolveLinkPath, rowLinkCandidates, rowsOf, scanWikiLinks,
   splitTarget,
 } from '../src/links'
 import { createNode, readTree, trashNode } from '../src/tree'
@@ -112,5 +112,30 @@ describe('資料列連結', () => {
     expect(isRowLinkTarget(readTree(ws), dbId, rowsOf(db), r2)).toBe(false)
     createNode(ws, { kind: 'note', title: '任務/寫報告' })
     expect(isRowLinkTarget(readTree(ws), dbId, rowsOf(db), r1)).toBe(false)
+  })
+})
+
+describe('GIF 時間點片段', () => {
+  it('解析 t、frame、seg 和名稱；不是時間點的片段回傳 null', () => {
+    expect(parseGifFragment('t=2.5')).toEqual({ name: null, t: 2.5 })
+    expect(parseGifFragment('frame=42')).toEqual({ name: null, frame: 42 })
+    expect(parseGifFragment('seg=3')).toEqual({ name: null, seg: 3 })
+    expect(parseGifFragment('demo.gif&t=1')).toEqual({ name: 'demo.gif', t: 1 })
+    expect(parseGifFragment('a%26b.gif&frame=2')).toEqual({ name: 'a&b.gif', frame: 2 })
+    expect(parseGifFragment('標題')).toBeNull()
+    expect(parseGifFragment('t=abc')).toBeNull()
+    expect(parseGifFragment('frame=0')).toBeNull()
+    expect(parseGifFragment('seg=1.5')).toBeNull()
+    expect(parseGifFragment(null)).toBeNull()
+  })
+
+  it('組出片段，名稱裡的特殊字元會編碼，解析回來一樣', () => {
+    expect(formatGifFragment({ name: null, t: 2.456 })).toBe('t=2.46')
+    expect(formatGifFragment({ name: 'demo.gif', t: 3 })).toBe('demo.gif&t=3')
+    const f = { name: 'a&b#c|d[1].gif', frame: 7 }
+    expect(formatGifFragment(f)).toBe('a%26b%23c%7Cd%5B1%5D.gif&frame=7')
+    expect(parseGifFragment(formatGifFragment(f))).toEqual(f)
+    // 編碼後放進 [[ ]] 也還是合法的連結
+    expect(scanWikiLinks(`[[筆記#${formatGifFragment(f)}]]`)).toHaveLength(1)
   })
 })

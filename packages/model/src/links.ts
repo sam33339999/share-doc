@@ -185,3 +185,56 @@ export function isRowLinkTarget(tree: Map<string, TreeNode>, dbId: string, rows:
   if (findByTitle(tree, rowLinkPath(db.title, row.title))) return false
   return findRowByTitle(rows, row.title)?.id === rowId
 }
+
+// ── GIF 時間點：`[[筆記#t=2.5]]`、`[[筆記#frame=42]]`、`[[筆記#seg=3]]`、`[[筆記#demo.gif&t=2.5]]` ──
+
+export interface GifFragment {
+  /** 指定哪一個 GIF（圖片的替代文字 / 檔名）；沒有時是那篇的第一個 GIF。 */
+  name: string | null
+  /** 秒。 */
+  t?: number
+  /** 第幾格（從 1 開始，跟播放器顯示的一樣）。 */
+  frame?: number
+  /** 第幾段（從 1 開始）。 */
+  seg?: number
+}
+
+/** 名稱裡跟片段語法衝突的字元（& # | [ ] =）用 %XX 表示。 */
+const encodeName = (s: string) => s.replace(/[%&#|[\]=]/g, (c) => encodeURIComponent(c))
+
+/** 解析 `#` 後面的片段；不是 GIF 時間點時回傳 null。 */
+export function parseGifFragment(fragment: string | null): GifFragment | null {
+  if (!fragment) return null
+  const out: GifFragment = { name: null }
+  let found = false
+  for (const part of fragment.split('&')) {
+    const m = /^(t|frame|seg)=(.*)$/.exec(part.trim())
+    if (!m) {
+      if (part.trim()) {
+        try {
+          out.name = decodeURIComponent(part.trim())
+        } catch {
+          out.name = part.trim()
+        }
+      }
+      continue
+    }
+    const v = Number(m[2])
+    if (!Number.isFinite(v) || v < 0) continue
+    if (m[1] === 't') out.t = v
+    else if (Number.isInteger(v) && v >= 1) out[m[1] as 'frame' | 'seg'] = v
+    else continue
+    found = true
+  }
+  return found ? out : null
+}
+
+/** 組出片段（不含 `#`）。秒數最多兩位小數。 */
+export function formatGifFragment(f: GifFragment): string {
+  const parts: string[] = []
+  if (f.name?.trim()) parts.push(encodeName(f.name.trim()))
+  if (f.t !== undefined) parts.push(`t=${Math.round(f.t * 100) / 100}`)
+  if (f.frame !== undefined) parts.push(`frame=${f.frame}`)
+  if (f.seg !== undefined) parts.push(`seg=${f.seg}`)
+  return parts.join('&')
+}

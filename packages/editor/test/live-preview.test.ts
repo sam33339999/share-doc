@@ -65,7 +65,7 @@ describe('live preview', () => {
     expect(lineText(v, 0)).toBe('看 官網 這裡')
     const link = v.contentDOM.querySelector<HTMLElement>('.cm-sd-link')!
     link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
-    expect(onOpenLink).toHaveBeenCalledWith('https://example.com', 'url')
+    expect(onOpenLink).toHaveBeenCalledWith('https://example.com', 'url', expect.any(HTMLElement))
   })
 
   it('[[wikilink]] 和別名', () => {
@@ -75,7 +75,7 @@ describe('live preview', () => {
     const links = v.contentDOM.querySelectorAll<HTMLElement>('.cm-sd-wikilink')
     expect([...links].map((l) => l.dataset.wikilink)).toEqual(['會議記錄', '專案計畫'])
     links[1]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
-    expect(onOpenLink).toHaveBeenCalledWith('專案計畫', 'wikilink')
+    expect(onOpenLink).toHaveBeenCalledWith('專案計畫', 'wikilink', expect.any(HTMLElement))
   })
 
   it('程式碼裡的 [[...]] 不算連結', () => {

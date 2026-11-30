@@ -58,6 +58,10 @@ export const SLASH_COMMANDS = [
   {
     id: 'rowlink', section: 'inline', keywords: 'row record database link', syntax: '[[資料庫/列]]', template: '[[${}]]', block: false, reopen: true,
   },
+  {
+    id: 'giftime', section: 'inline', keywords: 'gif time timestamp frame moment link', syntax: '[[筆記#t=秒]]', template: '[[${}#t=${}]]', block: false,
+    reopen: true,
+  },
   { id: 'link', section: 'inline', keywords: 'link url', syntax: '[ ]( )', template: '[${}](${})', block: false },
   { id: 'bold', section: 'inline', keywords: 'bold strong', syntax: '**', template: '**${}**', block: false },
   { id: 'italic', section: 'inline', keywords: 'italic emphasis', syntax: '*', template: '*${}*', block: false },
@@ -86,6 +90,7 @@ const ICONS: Record<SlashCommandId, string> = {
   group: '<path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/><path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/>',
   wikilink: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
   rowlink: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+  giftime: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   bold: '<path d="M6 12h9a4 4 0 010 8H7a1 1 0 01-1-1V5a1 1 0 011-1h7a4 4 0 010 8"/>',
   italic: '<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>',

@@ -112,7 +112,7 @@ export function renderMarkdown(text: string, diagrams: DiagramRenderer = default
 
 export interface MountOptions {
   mountMedia?: (el: HTMLElement, url: string, alt: string) => () => void
-  onOpenLink?: (target: string, kind: 'url' | 'wikilink') => void
+  onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
 }
 
 /** 把渲染好的 HTML 放進元素，掛上媒體元件並處理連結點擊。回傳清除函式。 */
@@ -134,8 +134,8 @@ export function mountRendered(el: HTMLElement, html: string, opts: MountOptions)
     const a = (e.target as HTMLElement).closest('a')
     if (!a) return
     e.preventDefault()
-    if (a.dataset.wikilink) opts.onOpenLink?.(a.dataset.wikilink, 'wikilink')
-    else if (a.getAttribute('href')) opts.onOpenLink?.(a.getAttribute('href')!, 'url')
+    if (a.dataset.wikilink) opts.onOpenLink?.(a.dataset.wikilink, 'wikilink', a)
+    else if (a.getAttribute('href')) opts.onOpenLink?.(a.getAttribute('href')!, 'url', a)
   }
   el.addEventListener('click', onClick)
   return () => {

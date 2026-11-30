@@ -146,6 +146,24 @@ describe('連到資料列（/ 選單）', () => {
   })
 })
 
+describe('GIF 時間點連結（/ 選單）', () => {
+  it('插入 [[#t=]]，游標在 [[ 後面，接著列出頁面；選了頁面不會多補 ]]，Tab 跳到秒數', async () => {
+    const v = make('/gif', 4, livePreview({ linkCandidates: () => [{ title: '示範', kind: 'note' }] }))
+    pick(v, 'giftime')
+    expect(v.state.doc.toString()).toBe('[[#t=]]')
+    expect(cursor(v)).toBe(2)
+    const { acceptCompletion } = await import('@codemirror/autocomplete')
+    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label)).toEqual(['示範']))
+    await vi.waitFor(() => {
+      acceptCompletion(v)
+      expect(v.state.doc.toString()).toBe('[[示範#t=]]')
+    })
+    const { nextSnippetField } = await import('@codemirror/autocomplete')
+    nextSnippetField(v)
+    expect(cursor(v)).toBe('[[示範#t='.length)
+  })
+})
+
 describe('和 live preview 並存', () => {
   it('同時掛 [[ 和 / 兩個來源不會衝突', () => {
     const v = make('[[', 2, livePreview({ linkCandidates: () => [{ title: '首頁', kind: 'note' }] }))

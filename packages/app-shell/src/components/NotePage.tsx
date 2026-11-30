@@ -1,14 +1,14 @@
 import { EditorView } from '@codemirror/view'
 import { fileDrop, livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId, type UploadFile } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
-import { ancestors, findByTitle, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
+import { ancestors, findByTitle, formatGifFragment, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useMemo, useRef } from 'react'
 import { Backlinks } from './Backlinks'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
 import { toast } from 'sonner'
 import { createBlobResolver } from '../blob-urls'
-import { createMediaMounter } from './MediaEmbed'
+import { createMediaMounter, type CopyGifLink } from './MediaEmbed'
 import { useHost, useYDoc } from '../host-context'
 import { loadRows, openWikiLink } from '../links'
 import { PresenceAvatars, useAwareness } from '../presence'
@@ -96,8 +96,18 @@ export function useEditorOptions() {
   latest.current = ws
   return useMemo(() => {
     const resolveBlob = createBlobResolver(host)
-    const mountMedia = createMediaMounter(host, resolveBlob)
-    const onOpenLink = (target: string, kind: 'url' | 'wikilink') => {
+    // GIF 播放器的「複製這個時間點的連結」：連結路徑來自外層的 data-link-path（筆記標題或「資料庫/列」）
+    const copyGifLink: CopyGifLink = (el, alt, pos) => {
+      const path = el.closest<HTMLElement>('[data-link-path]')?.dataset.linkPath?.trim()
+      if (!path) return void toast.error(tr('gif.needTitle'))
+      const link = `[[${path}#${formatGifFragment({ name: alt.trim() || null, t: pos.timeMs / 1000 })}]]`
+      navigator.clipboard.writeText(link).then(
+        () => toast(tr('gif.linkCopied', { link })),
+        (e) => toast.error(String(e)),
+      )
+    }
+    const mountMedia = createMediaMounter(host, resolveBlob, copyGifLink)
+    const onOpenLink = (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => {
         if (kind === 'url') {
           if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
           return
@@ -110,6 +120,7 @@ export function useEditorOptions() {
           open,
           openRow,
           onCreated: (title) => toast(tr('note.linkNotFound', { title })),
+          from,
         })
     }
     const uploadFile: UploadFile = async (file) => {
@@ -152,7 +163,7 @@ export function NotePage({ node }: { node: TreeNode }) {
   if (mode === 'split') {
     // 分割模式：標題列固定，下面左右兩欄各自捲動
     return (
-      <div className="flex h-full flex-col" data-region="note" data-testid="note-page">
+      <div className="flex h-full flex-col" data-region="note" data-testid="note-page" data-doc-id={node.id} data-link-path={node.title.trim()}>
         <TrashBanner node={node} />
         <div className="flex items-center gap-4 px-6 pt-3 pb-2">
           <div className="min-w-0 flex-1">
@@ -170,7 +181,7 @@ export function NotePage({ node }: { node: TreeNode }) {
     )
   }
   return (
-    <div className="flex h-full flex-col" data-region="note" data-testid="note-page">
+    <div className="flex h-full flex-col" data-region="note" data-testid="note-page" data-doc-id={node.id} data-link-path={node.title.trim()}>
       <TrashBanner node={node} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">

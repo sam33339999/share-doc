@@ -44,3 +44,34 @@ export class FrameCache<T> {
 }
 
 export const SPEEDS = [0.25, 0.5, 1, 1.5, 2] as const
+
+/** 第 index 格在第幾段（從 0 開始）；segments 是每段第一格的 index。 */
+export function segmentAt(segments: readonly number[], index: number): number {
+  let s = 0
+  for (let k = 0; k < segments.length; k++) if (segments[k]! <= index) s = k
+  return s
+}
+
+/** 播放器外面要求跳轉（`[[筆記#t=2.5]]` 等連結）：在播放器的根元素上 dispatch 這個事件。 */
+export const GIF_SEEK_EVENT = 'sd-gif-seek'
+
+export interface GifSeek {
+  /** 秒。 */
+  t?: number
+  /** 第幾格，從 1 開始。 */
+  frame?: number
+  /** 第幾段，從 1 開始。 */
+  seg?: number
+}
+
+/** 跳轉目標 → 格 index（超出範圍時夾在最後一格）。 */
+export function seekIndex(info: { frameCount: number; starts: readonly number[]; duration: number; segments?: readonly number[] }, s: GifSeek): number | null {
+  const last = info.frameCount - 1
+  if (s.frame !== undefined) return Math.min(Math.max(0, s.frame - 1), last)
+  if (s.seg !== undefined) {
+    const segs = info.segments?.length ? info.segments : [0]
+    return segs[Math.min(Math.max(0, s.seg - 1), segs.length - 1)]!
+  }
+  if (s.t !== undefined) return frameAt(info.starts, Math.min(s.t * 1000, Math.max(0, info.duration - 1)))
+  return null
+}

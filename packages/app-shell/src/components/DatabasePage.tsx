@@ -1,10 +1,11 @@
 import { DatabaseView } from '@share-doc/database-view'
 import { MarkdownEditor } from '@share-doc/editor'
 import { useT } from '@share-doc/i18n'
-import { isInTrash, type TreeNode } from '@share-doc/model'
+import { isInTrash, rowLinkPath, type TreeNode } from '@share-doc/model'
 import { useMemo } from 'react'
 import { useHost, useYDoc } from '../host-context'
 import { useRowRenameTracking } from '../link-maintenance'
+import { useDbRows } from '../links'
 import { useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
@@ -17,12 +18,18 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
   const awareness = useAwareness(rowId, doc)
   const { extension } = useEditorOptions()
   const slash = useSlashCommands()
+  const { tree } = useWorkspace()
+  const rows = useDbRows(dbId)
+  const dbTitle = tree.get(dbId)?.title.trim() ?? ''
+  const rowTitle = rows?.find((r) => r.id === rowId)?.title.trim() ?? ''
+  const linkPath = dbTitle && rowTitle ? rowLinkPath(dbTitle, rowTitle) : ''
   if (!doc || !awareness) return <div className="p-6 text-muted-foreground">{t('app.loading')}</div>
+  // data-doc-id / data-link-path：GIF 時間點連結（跳轉、複製連結）用
   return (
-    <>
+    <div data-doc-id={rowId} data-link-path={linkPath}>
       <MarkdownEditor key={rowId} text={doc.getText('body')} awareness={awareness} extensions={[extension, slash]} placeholder={t('note.bodyPlaceholder')} />
       <RowBacklinks dbId={dbId} rowId={rowId} />
-    </>
+    </div>
   )
 }
 

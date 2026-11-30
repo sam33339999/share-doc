@@ -227,7 +227,13 @@
     "prevFrame": "上一格",
     "nextFrame": "下一格",
     "frame": "第 {{index}} / {{total}} 格",
-    "speed": "播放速度"
+    "speed": "播放速度",
+    "prevSegment": "上一段",
+    "nextSegment": "下一段",
+    "segment": "第 {{index}} / {{total}} 段",
+    "copyLink": "複製這個時間點的連結",
+    "linkCopied": "已複製連結：{{link}}",
+    "needTitle": "這篇還沒有標題，先取個標題才能連結"
   },
   "search": {
     "title": "全文搜尋",
@@ -364,6 +370,7 @@
       "group": "區塊",
       "wikilink": "連到頁面",
       "rowlink": "連到資料列",
+      "giftime": "GIF 時間點連結",
       "link": "網址連結",
       "bold": "粗體",
       "italic": "斜體",

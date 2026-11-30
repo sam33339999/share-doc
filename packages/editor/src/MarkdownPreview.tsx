@@ -20,7 +20,7 @@ export function MarkdownPreview({ text, diagrams, className, mountMedia, onOpenL
     if (!ref.current) return
     return mountRendered(ref.current, renderMarkdown(text, diagrams), {
       mountMedia: opts.current.mountMedia,
-      onOpenLink: (t, k) => opts.current.onOpenLink?.(t, k),
+      onOpenLink: (t, k, from) => opts.current.onOpenLink?.(t, k, from),
     })
   }, [text, diagrams, lazy])
   return <div ref={ref} className={`sd-preview sd-reading ${className ?? ''}`} data-region="preview" data-testid="markdown-preview" />

@@ -19,8 +19,8 @@ export interface LivePreviewOptions {
    * 有提供時取代預設的 `<img>`。
    */
   mountMedia?: (el: HTMLElement, url: string, alt: string) => () => void
-  /** 點擊連結；`wikilink` 是 `[[標題]]`。 */
-  onOpenLink?: (target: string, kind: 'url' | 'wikilink') => void
+  /** 點擊連結；`wikilink` 是 `[[標題]]`。`from` 是被點的元素（`[[#t=2]]` 這種同一篇的連結要靠它找到是哪一篇）。 */
+  onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
   /** 貼上或拖曳檔案時呼叫，回傳要插入的 Markdown（null 代表不處理）。 */
   uploadFile?: (file: File) => Promise<string | null>
   /** `[[` 自動完成的候選：筆記和資料庫。 */
@@ -465,8 +465,8 @@ function events(opts: LivePreviewOptions) {
       const line = view.state.doc.lineAt(view.posAtDOM(el)).number
       if (activeLines(view.state).has(line) && !(e.ctrlKey || e.metaKey)) return false
       e.preventDefault()
-      if (el.dataset.wikilink) opts.onOpenLink(el.dataset.wikilink, 'wikilink')
-      else if (el.dataset.href) opts.onOpenLink(el.dataset.href, 'url')
+      if (el.dataset.wikilink) opts.onOpenLink(el.dataset.wikilink, 'wikilink', el)
+      else if (el.dataset.href) opts.onOpenLink(el.dataset.href, 'url', el)
       return true
     },
   })
@@ -483,7 +483,9 @@ function wikilinkCompletion(opts: LivePreviewOptions) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     const m = ctx.matchBefore(/\[\[[^[\]\n|#]*$/)
     if (!m || !opts.linkCandidates) return null
-    const closing = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2) === ']]'
+    // 後面已經有 ]]（或 #片段]]，例如 / 選單插入的 [[#t=]]）時不再補 ]]
+    const after = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2)
+    const closing = after === ']]' || after.startsWith('#')
     const close = (title: string) => (closing ? title : `${title}]]`)
     const query = m.text.slice(2)
     const candidates = opts.linkCandidates()

@@ -227,7 +227,13 @@
     "prevFrame": "Previous frame",
     "nextFrame": "Next frame",
     "frame": "Frame {{index}} / {{total}}",
-    "speed": "Speed"
+    "speed": "Speed",
+    "prevSegment": "Previous segment",
+    "nextSegment": "Next segment",
+    "segment": "Segment {{index}} / {{total}}",
+    "copyLink": "Copy link to this moment",
+    "linkCopied": "Link copied: {{link}}",
+    "needTitle": "Give this page a title first to link to it"
   },
   "search": {
     "title": "Full-text search",
@@ -364,6 +370,7 @@
       "group": "Block",
       "wikilink": "Link to page",
       "rowlink": "Link to row",
+      "giftime": "Link to GIF moment",
       "link": "Web link",
       "bold": "Bold",
       "italic": "Italic",

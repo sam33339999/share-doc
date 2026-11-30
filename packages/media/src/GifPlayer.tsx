@@ -1,9 +1,9 @@
 import type { GifInfo, GifThumbsMeta } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { formatTime, FrameCache, frameAt, SPEEDS } from './timeline'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Link, Pause, Play } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { formatTime, FrameCache, frameAt, GIF_SEEK_EVENT, seekIndex, segmentAt, SPEEDS, type GifSeek } from './timeline'
 
 /** 播放器需要的資料來源（由 Host 提供；解碼在 Rust 端）。 */
 export interface GifSource {
@@ -15,7 +15,19 @@ export interface GifSource {
 const THUMB_HEIGHT = 72
 const THUMB_MAX = 48
 
-export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource; alt?: string; autoPlay?: boolean }) {
+export interface GifPlayerProps {
+  source: GifSource
+  alt?: string
+  autoPlay?: boolean
+  /** 「複製這個時間點的連結」；沒有提供就不顯示按鈕。 */
+  onCopyLink?: (pos: { timeMs: number; frame: number }) => void
+}
+
+/**
+ * GIF 播放器：時間軸、縮圖預覽、逐格、速度、自動切出來的段落。
+ * 外面可以在根元素（`[data-gif-player]`）上 dispatch {@link GIF_SEEK_EVENT} 跳到某個時間點（會暫停）。
+ */
+export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlayerProps) {
   const t = useT()
   const [info, setInfo] = useState<GifInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -32,6 +44,9 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
   /** 已經畫在 canvas 上的是第幾格。 */
   const [shown, setShown] = useState(-1)
   const loops = useRef(0)
+  const root = useRef<HTMLDivElement>(null)
+  /** 還沒載入 info 時收到的跳轉要求。 */
+  const pendingSeek = useRef<GifSeek | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -111,6 +126,33 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
     return () => clearTimeout(timer)
   }, [info, playing, index, shown, speed])
 
+  // 外面要求跳轉（連結）：暫停在那個位置
+  useEffect(() => {
+    const el = root.current
+    if (!el) return
+    const onSeek = (e: Event) => {
+      const s = (e as CustomEvent<GifSeek>).detail
+      if (!info) {
+        pendingSeek.current = s
+        return
+      }
+      const i = seekIndex(info, s)
+      if (i === null) return
+      setPlaying(false)
+      setIndex(i)
+    }
+    el.addEventListener(GIF_SEEK_EVENT, onSeek)
+    return () => el.removeEventListener(GIF_SEEK_EVENT, onSeek)
+  })
+  useEffect(() => {
+    if (!info || !pendingSeek.current) return
+    const i = seekIndex(info, pendingSeek.current)
+    pendingSeek.current = null
+    if (i === null) return
+    setPlaying(false)
+    setIndex(i)
+  }, [info])
+
   const track = useRef<HTMLDivElement>(null)
   const timeFromPointer = (clientX: number) => {
     const r = track.current!.getBoundingClientRect()
@@ -135,8 +177,21 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
     ctx.drawImage(thumbCanvas.current, slot * thumbs.thumbWidth, 0, thumbs.thumbWidth, thumbs.thumbHeight, 0, 0, thumbs.thumbWidth, thumbs.thumbHeight)
   }, [hover, thumbs, info])
 
-  if (error) return <span className="cm-sd-image-missing text-sm text-destructive">⚠ {alt || 'GIF'}：{error}</span>
-  if (!info) return <span className="text-sm text-muted-foreground">{t('app.loading')}</span>
+  // 根元素一開始就要在（載入中也能收到跳轉要求）
+  const shell = (children: ReactNode, className?: string) => (
+    <div ref={root} className={className} data-gif-player="" data-gif-name={alt ?? ''}>
+      {children}
+    </div>
+  )
+  if (error) return shell(<span className="cm-sd-image-missing text-sm text-destructive">⚠ {alt || 'GIF'}：{error}</span>, 'inline-block')
+  if (!info) return shell(<span className="text-sm text-muted-foreground">{t('app.loading')}</span>, 'inline-block')
+
+  const segments = info.segments?.length ? info.segments : [0]
+  const seg = segmentAt(segments, index)
+  const toSegment = (k: number) => {
+    setPlaying(false)
+    setIndex(segments[(k + segments.length) % segments.length]!)
+  }
 
   const now = info.starts[index] ?? 0
   const pct = info.duration ? (now / info.duration) * 100 : 0
@@ -149,10 +204,11 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
     }
   }
 
-  return (
+  return shell(
     <div
       className="sd-gif-player my-2 inline-flex max-w-full flex-col overflow-hidden rounded-lg border bg-card select-none"
       data-testid="gif-player"
+      data-segments={segments.length}
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key === ' ') {
@@ -198,6 +254,14 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
         >
           <div className="absolute inset-x-0 top-1.5 h-1 rounded bg-muted" />
           <div className="absolute top-1.5 left-0 h-1 rounded bg-primary" style={{ width: `${pct}%` }} />
+          {segments.slice(1).map((f) => (
+            <div
+              key={f}
+              className="absolute top-0.5 h-3 w-0.5 -translate-x-1/2 rounded bg-foreground/50"
+              style={{ left: `${((info.starts[f] ?? 0) / info.duration) * 100}%` }}
+              data-testid="gif-seg-mark"
+            />
+          ))}
           <div className="absolute top-0.5 size-3 -translate-x-1/2 rounded-full border-2 border-primary bg-background" style={{ left: `${pct}%` }} />
           {hover && (
             <div className="pointer-events-none absolute bottom-6 z-10 -translate-x-1/2 rounded border bg-popover p-1 shadow" style={{ left: hover.x }} data-testid="gif-thumb-preview">
@@ -216,14 +280,40 @@ export function GifPlayer({ source, alt, autoPlay = true }: { source: GifSource;
           <button className="rounded p-1 hover:bg-muted" onClick={() => step(1)} aria-label={t('gif.nextFrame')} data-testid="gif-next">
             <ChevronRight className="size-4" />
           </button>
+          {segments.length > 1 && (
+            <>
+              <button className="rounded p-1 hover:bg-muted" onClick={() => toSegment(index === segments[seg] ? seg - 1 : seg)} aria-label={t('gif.prevSegment')} data-testid="gif-prev-seg">
+                <ChevronsLeft className="size-4" />
+              </button>
+              <button className="rounded p-1 hover:bg-muted" onClick={() => toSegment(seg + 1)} aria-label={t('gif.nextSegment')} data-testid="gif-next-seg">
+                <ChevronsRight className="size-4" />
+              </button>
+            </>
+          )}
           <span className="tabular-nums" data-testid="gif-time">
             {formatTime(now)} / {formatTime(info.duration)}
           </span>
           <span className="ml-1 tabular-nums" data-testid="gif-frame-label">
             {t('gif.frame', { index: index + 1, total: info.frameCount })}
           </span>
+          {segments.length > 1 && (
+            <span className="ml-1 tabular-nums" data-testid="gif-seg-label">
+              {t('gif.segment', { index: seg + 1, total: segments.length })}
+            </span>
+          )}
+          {onCopyLink && (
+            <button
+              className="ml-auto rounded p-1 hover:bg-muted"
+              onClick={() => onCopyLink({ timeMs: now, frame: index + 1 })}
+              aria-label={t('gif.copyLink')}
+              title={t('gif.copyLink')}
+              data-testid="gif-copy-link"
+            >
+              <Link className="size-4" />
+            </button>
+          )}
           <select
-            className={cn('ml-auto rounded bg-transparent px-1 py-0.5 hover:bg-muted')}
+            className={cn('rounded bg-transparent px-1 py-0.5 hover:bg-muted', !onCopyLink && 'ml-auto')}
             value={speed}
             onChange={(e) => setSpeed(Number(e.target.value))}
             aria-label={t('gif.speed')}

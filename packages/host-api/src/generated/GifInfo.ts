@@ -12,4 +12,8 @@ starts: Array<number>, duration: number,
 /**
  * 重播次數；None 代表無限重播。
  */
-loopCount?: number, };
+loopCount?: number, 
+/**
+ * 自動切出來的段落：每段第一格的 index（第一個一定是 0）。
+ */
+segments: Array<number>, };

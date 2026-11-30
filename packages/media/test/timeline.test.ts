@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatTime, FrameCache, frameAt } from '../src/timeline'
+import { formatTime, FrameCache, frameAt, seekIndex, segmentAt } from '../src/timeline'
 
 describe('時間軸', () => {
   const starts = [0, 50, 150, 350]
@@ -25,5 +25,22 @@ describe('時間軸', () => {
     expect(c.get(2)).toBeUndefined()
     expect(c.get(1)).toBe('a')
     expect(c.size).toBe(2)
+  })
+})
+
+describe('段落和跳轉', () => {
+  const info = { frameCount: 5, starts: [0, 100, 200, 300, 400], duration: 500, segments: [0, 3] }
+  it('segmentAt', () => {
+    expect([0, 1, 2, 3, 4].map((i) => segmentAt(info.segments, i))).toEqual([0, 0, 0, 1, 1])
+  })
+  it('seekIndex：秒、格（從 1 開始）、段（從 1 開始），超出範圍夾住', () => {
+    expect(seekIndex(info, { t: 0.25 })).toBe(2)
+    expect(seekIndex(info, { t: 99 })).toBe(4)
+    expect(seekIndex(info, { frame: 1 })).toBe(0)
+    expect(seekIndex(info, { frame: 99 })).toBe(4)
+    expect(seekIndex(info, { seg: 2 })).toBe(3)
+    expect(seekIndex(info, { seg: 9 })).toBe(3)
+    expect(seekIndex({ ...info, segments: [] }, { seg: 2 })).toBe(0)
+    expect(seekIndex(info, {})).toBeNull()
   })
 })

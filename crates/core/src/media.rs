@@ -4,6 +4,9 @@
 //! 完整的 RGBA 畫布當跳轉點。跳到第 i 格時，從最近的跳轉點往後疊加，最多疊 KEYFRAME_EVERY - 1 格。
 //! 播放時是一格接一格要：記住上一次畫到哪裡（cursor），下一格只要再疊一格。
 //!
+//! 自動切段落：建立跳轉點時本來就會從頭畫過一遍，順便記下每一格縮小後的亮度（[`SIG_SIDE`]²個取樣點），
+//! 再用「畫面變化很大（換場景）」和「停留很久（停頓）」找出段落的開頭（[`segment_starts`]）。
+//!
 //! [`Gif`] 和 [`GifSlot`] 都可以跨執行緒使用：桌面版在 libuv 的背景執行緒解碼、畫格，不卡住 main process。
 
 use std::collections::VecDeque;
@@ -38,6 +41,81 @@ pub struct GifInfo {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_count: Option<u32>,
+    /// 自動切出來的段落：每段第一格的 index（第一個一定是 0）。
+    pub segments: Vec<u32>,
+}
+
+/// 每一格縮成 SIG_SIDE × SIG_SIDE 個亮度取樣點，用來比較畫面變化。
+pub const SIG_SIDE: usize = 16;
+/// 段落數上限。
+pub const MAX_SEGMENTS: usize = 30;
+
+/// 第 i 格「畫完之後」的亮度取樣（透明的地方當成 0）。
+fn signature(canvas: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(SIG_SIDE * SIG_SIDE);
+    for gy in 0..SIG_SIDE {
+        let y = (gy * 2 + 1) * height / (SIG_SIDE * 2);
+        for gx in 0..SIG_SIDE {
+            let x = (gx * 2 + 1) * width / (SIG_SIDE * 2);
+            let o = (y.min(height - 1) * width + x.min(width - 1)) * 4;
+            let [r, g, b, a] = [canvas[o] as u32, canvas[o + 1] as u32, canvas[o + 2] as u32, canvas[o + 3] as u32];
+            out.push(((r * 299 + g * 587 + b * 114) / 1000 * a / 255) as u8);
+        }
+    }
+    out
+}
+
+fn median(v: &[f32]) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    s[s.len() / 2]
+}
+
+/// 找出段落的開頭（格 index，第一個是 0）。
+///
+/// - 換場景：跟前一格的平均亮度差 ≥ max(20, 3 × 中位數)
+/// - 停頓：前一格停留 ≥ max(1 秒, 4 × 停留時間的中位數)，下一格就是新段落
+/// - 段落至少 max(0.5 秒, 總長 / 40)；太多時留分數最高的，最多 [`MAX_SEGMENTS`] 段
+pub fn segment_starts(sigs: &[Vec<u8>], delays: &[u32], starts: &[u32]) -> Vec<u32> {
+    let n = sigs.len().min(delays.len()).min(starts.len());
+    if n < 2 {
+        return vec![0];
+    }
+    let duration = starts[n - 1] + delays[n - 1];
+    let diffs: Vec<f32> = (1..n)
+        .map(|i| {
+            let (a, b) = (&sigs[i - 1], &sigs[i]);
+            a.iter().zip(b).map(|(x, y)| (*x as f32 - *y as f32).abs()).sum::<f32>() / a.len().max(1) as f32
+        })
+        .collect();
+    let scene_threshold = (median(&diffs) * 3.0).max(20.0);
+    let pause_threshold = (median(&delays[..n].iter().map(|&d| d as f32).collect::<Vec<_>>()) * 4.0).max(1000.0);
+    let mut candidates: Vec<(usize, f32)> = (1..n)
+        .filter_map(|i| {
+            let scene = diffs[i - 1] / scene_threshold;
+            let pause = if delays[i - 1] as f32 >= pause_threshold { 1.5 } else { 0.0 };
+            let score = scene.max(pause);
+            (score >= 1.0).then_some((i, score))
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let min_gap = 500u32.max(duration / 40);
+    let mut picked: Vec<usize> = Vec::new();
+    for (i, _) in candidates {
+        if picked.len() + 1 >= MAX_SEGMENTS {
+            break;
+        }
+        let t = starts[i];
+        let far = |a: u32, b: u32| a.abs_diff(b) >= min_gap;
+        if far(t, 0) && far(duration, t) && picked.iter().all(|&j| far(t, starts[j])) {
+            picked.push(i);
+        }
+    }
+    picked.sort_unstable();
+    std::iter::once(0).chain(picked.into_iter().map(|i| i as u32)).collect()
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -131,6 +209,7 @@ impl Gif {
             starts,
             duration: t,
             loop_count,
+            segments: vec![0],
         };
         let mut gif = Gif { width, height, global_palette, frames, keyframes: vec![], info, cursor: Mutex::new(None) };
         gif.build_keyframes();
@@ -178,9 +257,15 @@ impl Gif {
     /// 畫第 i 格；`want` 時回傳畫完之後（disposal 之前）的畫面。canvas 會變成「畫第 i+1 格之前」的狀態。
     /// 只在需要時複製畫布（大張 GIF 一張畫布就有好幾 MB）。
     fn step(&self, canvas: &mut Vec<u8>, i: usize, want: bool) -> Option<Vec<u8>> {
+        self.step_inspect(canvas, i, want, |_| {})
+    }
+
+    /// 跟 [`Gif::step`] 一樣，畫完（disposal 之前）先讓 `inspect` 看一下畫面。
+    fn step_inspect(&self, canvas: &mut Vec<u8>, i: usize, want: bool, inspect: impl FnOnce(&[u8])) -> Option<Vec<u8>> {
         let f = &self.frames[i];
         let saved = (f.dispose == DisposalMethod::Previous).then(|| canvas.clone());
         self.draw(canvas, f);
+        inspect(canvas);
         let out = want.then(|| canvas.clone());
         match f.dispose {
             DisposalMethod::Background => self.clear_rect(canvas, f),
@@ -193,13 +278,16 @@ impl Gif {
     fn build_keyframes(&mut self) {
         let mut canvas = vec![0u8; self.width * self.height * 4];
         let mut keys = Vec::new();
+        let mut sigs = Vec::with_capacity(self.frames.len());
+        let (w, h) = (self.width, self.height);
         for i in 0..self.frames.len() {
             if i % KEYFRAME_EVERY == 0 {
                 keys.push(canvas.clone());
             }
-            self.step(&mut canvas, i, false);
+            self.step_inspect(&mut canvas, i, false, |c| sigs.push(signature(c, w, h)));
         }
         self.keyframes = keys;
+        self.info.segments = segment_starts(&sigs, &self.info.delays, &self.info.starts);
     }
 
     /// 第 index 格的完整畫面（RGBA，width × height × 4）。
@@ -379,6 +467,65 @@ pub(crate) mod tests {
     const RED: [u8; 4] = [255, 0, 0, 255];
     const GREEN: [u8; 4] = [0, 255, 0, 255];
     const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+    fn sig(v: u8) -> Vec<u8> {
+        vec![v; SIG_SIDE * SIG_SIDE]
+    }
+
+    #[test]
+    fn segments_from_scene_changes_and_pauses() {
+        // 20 格、每格 100ms：0–7 暗、8–19 亮（換場景在第 8 格）；第 14 格停 2 秒（第 15 格是新段落）
+        let sigs: Vec<_> = (0..20).map(|i| sig(if i < 8 { 10 } else { 200 })).collect();
+        let mut delays = vec![100u32; 20];
+        delays[14] = 2000;
+        let starts: Vec<u32> = delays.iter().scan(0, |t, d| { let s = *t; *t += d; Some(s) }).collect();
+        assert_eq!(segment_starts(&sigs, &delays, &starts), vec![0, 8, 15]);
+    }
+
+    #[test]
+    fn segments_ignore_small_changes_and_too_close_boundaries() {
+        // 平緩變化（每格 +1）不算；兩個換場景只差 0.2 秒時只留一個
+        let sigs: Vec<_> = (0..30u8).map(|i| sig(if (10..12).contains(&i) { 250 } else { i })).collect();
+        let delays = vec![100u32; 30];
+        let starts: Vec<u32> = (0..30).map(|i| i * 100).collect();
+        let s = segment_starts(&sigs, &delays, &starts);
+        assert_eq!(s.len(), 2, "{s:?}");
+        assert_eq!(s[0], 0);
+        assert!(s[1] == 10 || s[1] == 12);
+        // 只有一格、或完全沒變化：只有一段
+        assert_eq!(segment_starts(&[sig(1)], &[100], &[0]), vec![0]);
+        assert_eq!(segment_starts(&vec![sig(5); 10], &[100; 10], &(0..10).map(|i| i * 100).collect::<Vec<_>>()), vec![0]);
+    }
+
+    #[test]
+    fn segments_are_capped() {
+        // 每 600ms 換一次場景，總共 100 段：最多留 MAX_SEGMENTS 段
+        let n = 100 * 6;
+        let sigs: Vec<_> = (0..n).map(|i| sig(if (i / 6) % 2 == 0 { 0 } else { 255 })).collect();
+        let delays = vec![100u32; n];
+        let starts: Vec<u32> = (0..n as u32).map(|i| i * 100).collect();
+        let s = segment_starts(&sigs, &delays, &starts);
+        assert!(s.len() <= MAX_SEGMENTS && s.len() > 1, "{}", s.len());
+        assert!(s.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// E2E 用的 apps/desktop/e2e/fixtures/scenes.gif：三個場景、各 10 格。
+    #[test]
+    fn e2e_scenes_fixture_has_three_segments() {
+        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/desktop/e2e/fixtures/scenes.gif")).unwrap();
+        let g = Gif::decode(&data).unwrap();
+        assert_eq!(g.info().frame_count, 30);
+        assert_eq!(g.info().segments, vec![0, 10, 20]);
+    }
+
+    #[test]
+    fn decoded_gif_has_segments() {
+        // 紅 ×6、藍 ×6（每格 100ms）：第 6 格換場景
+        let mut frames = vec![(0, 0, 4, 4, 1, 10, DisposalMethod::Keep); 6];
+        frames.extend(vec![(0, 0, 4, 4, 3, 10, DisposalMethod::Keep); 6]);
+        let g = Gif::decode(&make_gif(4, 4, &frames)).unwrap();
+        assert_eq!(g.info().segments, vec![0, 6]);
+    }
 
     #[test]
     fn delays_and_timeline() {
