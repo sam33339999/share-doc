@@ -41,6 +41,13 @@ CREATE TABLE IF NOT EXISTS e2ee_index (
   meta BLOB,
   PRIMARY KEY (room, doc)
 );
+CREATE TABLE IF NOT EXISTS device_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public BLOB NOT NULL,
+  sealed BLOB,
+  created INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS e2ee_links (
   room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   doc TEXT NOT NULL,
@@ -116,6 +123,9 @@ pub(crate) fn drop_token_key(conn: &Connection, user_id: &str, token_id: &str) -
     conn.execute("UPDATE user_keys SET current = 0 WHERE user_id = ?1 AND public = ?2", params![user_id, public]).map_err(db_err)?;
     Ok(())
 }
+
+/// 新裝置的核准請求多久沒處理就失效。
+const DEVICE_REQUEST_TTL_MS: i64 = 10 * 60 * 1000;
 
 fn b64(b: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(b)
@@ -586,6 +596,76 @@ impl Accounts {
             out.push(GuestInfo { user_id: id, public: public.map(|p| b64(&p)), grants, has });
         }
         Ok(out)
+    }
+
+    /// 新裝置要求核准（沒有恢復碼時）：登記一把臨時公鑰。同一個帳號最多 5 個還沒處理的請求，10 分鐘後失效。
+    pub fn request_device(&self, user: &User, public: &str) -> R<String> {
+        let public = unb64(public, "公鑰")?;
+        check_public(&public)?;
+        let conn = self.db();
+        conn.execute("DELETE FROM device_requests WHERE created < ?1", [now_ms() - DEVICE_REQUEST_TTL_MS]).map_err(db_err)?;
+        let n: i64 = conn.query_row("SELECT count(*) FROM device_requests WHERE user_id = ?1 AND sealed IS NULL", [&user.id], |r| r.get(0)).map_err(db_err)?;
+        if n >= 5 {
+            return Err(AuthError::new("rate-limited", "還沒處理的裝置請求太多了，請稍後再試"));
+        }
+        let id = hex::encode(crate::auth::random_id_bytes());
+        conn.execute("INSERT INTO device_requests (id, user_id, public, sealed, created) VALUES (?1, ?2, ?3, NULL, ?4)", params![id, user.id, public, now_ms()]).map_err(db_err)?;
+        Ok(id)
+    }
+
+    /// 等著核准的裝置（已經解鎖的裝置看）。
+    pub fn device_requests(&self, user: &User) -> R<Vec<serde_json::Value>> {
+        let conn = self.db();
+        let mut st = conn
+            .prepare("SELECT id, public, created FROM device_requests WHERE user_id = ?1 AND sealed IS NULL AND created >= ?2 ORDER BY created")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map(params![user.id, now_ms() - DEVICE_REQUEST_TTL_MS], |r| {
+                Ok(serde_json::json!({ "id": r.get::<_, String>(0)?, "public": b64(&r.get::<_, Vec<u8>>(1)?), "created": r.get::<_, i64>(2)? }))
+            })
+            .map_err(db_err)?
+            .collect::<Result<_, _>>()
+            .map_err(db_err)?;
+        Ok(rows)
+    }
+
+    /// 核准：已經解鎖的裝置把帳號私鑰包給新裝置的臨時公鑰。
+    pub fn approve_device(&self, user: &User, id: &str, sealed: &str) -> R<()> {
+        let sealed = unb64(sealed, "金鑰")?;
+        if sealed.len() > 1024 {
+            return Err(AuthError::new("bad-key", "金鑰包太大"));
+        }
+        let n = self
+            .db()
+            .execute("UPDATE device_requests SET sealed = ?3 WHERE id = ?1 AND user_id = ?2 AND sealed IS NULL", params![id, user.id, sealed])
+            .map_err(db_err)?;
+        if n == 0 {
+            return Err(AuthError::new("not-found", "這個請求不在了（可能已經過期）"));
+        }
+        Ok(())
+    }
+
+    /// 新裝置查詢：核准了就回傳包好的私鑰（拿過一次就刪掉）。
+    pub fn device_result(&self, user: &User, id: &str) -> R<Option<String>> {
+        let conn = self.db();
+        let row: Option<Option<Vec<u8>>> = conn
+            .query_row("SELECT sealed FROM device_requests WHERE id = ?1 AND user_id = ?2 AND created >= ?3", params![id, user.id, now_ms() - DEVICE_REQUEST_TTL_MS], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        match row {
+            None => Err(AuthError::new("not-found", "這個請求不在了（可能被拒絕或已經過期）")),
+            Some(None) => Ok(None),
+            Some(Some(s)) => {
+                conn.execute("DELETE FROM device_requests WHERE id = ?1", [id]).map_err(db_err)?;
+                Ok(Some(b64(&s)))
+            }
+        }
+    }
+
+    /// 拒絕（舊裝置）或取消（新裝置）。
+    pub fn cancel_device(&self, user: &User, id: &str) -> R<()> {
+        self.db().execute("DELETE FROM device_requests WHERE id = ?1 AND user_id = ?2", [id, &user.id]).map_err(db_err)?;
+        Ok(())
     }
 
     /// 登記分享連結的公鑰（E2EE；擁有者，要先開好連結）。公鑰從網址 `#k=` 後面的連結金鑰算出來，伺服器拿不到連結金鑰。

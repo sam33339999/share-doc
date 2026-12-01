@@ -546,6 +546,14 @@
     "enableNoShare": "加密的工作區暫時不能分享單頁給訪客（有單篇分享的話要先取消）。",
     "enableGitHub": "匯出到 GitHub 的內容是不加密的。",
     "enableSure": "我了解，開啟後不能關掉",
-    "mcpKey": "這個工作區開啟了端對端加密：MCP server 還需要這把金鑰（設定成環境變數 SHARE_DOC_KEY），只會顯示這一次。"
+    "mcpKey": "這個工作區開啟了端對端加密：MCP server 還需要這把金鑰（設定成環境變數 SHARE_DOC_KEY），只會顯示這一次。",
+    "requestDevice": "用另一台裝置核准",
+    "requestDeviceTitle": "用另一台裝置核准",
+    "requestDeviceDescription": "在已經設定好金鑰的裝置上打開「同步設定」，確認那邊顯示的號碼跟下面一樣，再按「核准」。",
+    "waitingApproval": "等待核准…",
+    "deviceRequestsHint": "有新裝置要求核准。確認新裝置上顯示的號碼一樣再按「核准」（不一樣的話按「拒絕」）。",
+    "approve": "核准",
+    "reject": "拒絕",
+    "deviceApproved": "已經核准，新裝置會自動拿到金鑰"
   }
 }

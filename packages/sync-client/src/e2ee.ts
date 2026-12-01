@@ -56,6 +56,12 @@ export interface E2eeCrypto {
   sealSnapshot(room: string, me: string, account: string, workspaceKey: string, doc: string, state: Uint8Array): Uint8Array
   blobRelayIdWith(workspaceKey: string, plainId: string): string
   sealBlobDataWith(workspaceKey: string, plainId: string, data: Uint8Array): Uint8Array
+  /** 新裝置要求核准：[臨時私鑰, 臨時公鑰, 6 位數驗證碼]。 */
+  newDeviceRequest(): [secret: string, pub: string, code: string]
+  /** 舊裝置顯示的驗證碼。 */
+  deviceCode(pub: string): string
+  /** 新裝置：打開舊裝置包給臨時公鑰的帳號私鑰。 */
+  openDeviceApproval(secret: string, sealed: string): string
   /** 新的分享連結金鑰：[放進網址 #k= 的連結金鑰, 連結的公鑰]。 */
   newLinkKey(): [fragment: string, pub: string]
   /** 把包給分享連結的金鑰（`[{item, wrapped}]` 的 JSON）改包給自己的公鑰。 */
@@ -190,6 +196,55 @@ export class E2eeAccounts {
     }
     if (pub !== current.public) throw new SyncError('bad-recovery-code', '恢復碼和這個帳號目前的金鑰對不上')
     await this.store.set(accountKeyName(relayOrigin(url), user.id), secret)
+  }
+
+  /** 新裝置的臨時私鑰（請求 ID → 私鑰），只在記憶體。 */
+  private requests = new Map<string, string>()
+
+  /** 新裝置（沒有恢復碼）：要求已經解鎖的裝置核准，回傳請求 ID 和要比對的 6 位數驗證碼。 */
+  async requestDevice(url: string): Promise<{ id: string; code: string }> {
+    const mine = await this.myKeys(url)
+    if (!mine.keys.some((k) => k.label === 'account' && k.current)) throw new SyncError('e2ee-not-configured', '這個帳號還沒有設定端對端加密')
+    const [secret, pub, code] = this.crypto.newDeviceRequest()
+    const { id } = fail(await this.accounts.call<{ id: string }>(url, 'POST', '/api/keys/requests', { public: pub }))
+    this.requests.set(id, secret)
+    return { id, code }
+  }
+
+  /** 新裝置：核准了沒？核准了就解開、確認是這個帳號目前的金鑰、存起來，回傳 true。 */
+  async checkDevice(url: string, id: string): Promise<boolean> {
+    const secret = this.requests.get(id)
+    if (!secret) throw new SyncError('not-found', '這個請求不在了，請重新要求')
+    const r = fail(await this.accounts.call<{ sealed: string | null }>(url, 'GET', `/api/keys/requests/${encodeURIComponent(id)}`))
+    if (!r.sealed) return false
+    this.requests.delete(id)
+    const account = this.crypto.openDeviceApproval(secret, r.sealed)
+    const current = (await this.myKeys(url)).keys.find((k) => k.label === 'account' && k.current)
+    if (!current || this.crypto.publicOf(account) !== current.public) throw new SyncError('bad-key', '收到的金鑰跟這個帳號目前的金鑰對不上')
+    const user = await this.me(url)
+    await this.store.set(accountKeyName(relayOrigin(url), user.id), account)
+    return true
+  }
+
+  /** 已經解鎖的裝置：等著核准的新裝置（和它們的驗證碼）。 */
+  async deviceRequests(url: string): Promise<{ id: string; code: string; created: number }[]> {
+    const list = fail(await this.accounts.call<{ id: string; public: string; created: number }[]>(url, 'GET', '/api/keys/requests'))
+    return list.map((r) => ({ id: r.id, code: this.crypto.deviceCode(r.public), created: r.created }))
+  }
+
+  /** 已經解鎖的裝置：核准（把帳號私鑰包給新裝置的臨時公鑰）。要先確認兩邊的驗證碼一樣。 */
+  async approveDevice(url: string, id: string): Promise<void> {
+    const mine = await this.secret(url)
+    if (!mine) throw new SyncError('e2ee-locked', '這台裝置也還沒有金鑰')
+    const list = fail(await this.accounts.call<{ id: string; public: string }[]>(url, 'GET', '/api/keys/requests'))
+    const req = list.find((r) => r.id === id)
+    if (!req) throw new SyncError('not-found', '這個請求不在了（可能已經過期）')
+    fail(await this.accounts.call(url, 'PUT', `/api/keys/requests/${encodeURIComponent(id)}`, { sealed: this.crypto.wrapKey(req.public, mine.secret) }))
+  }
+
+  async rejectDevice(url: string, id: string): Promise<void> {
+    this.requests.delete(id)
+    fail(await this.accounts.call(url, 'DELETE', `/api/keys/requests/${encodeURIComponent(id)}`))
   }
 
   /**

@@ -163,3 +163,51 @@ test('加密工作區的分享連結帶金鑰：擁有者的 App 關掉了，拿
   await expect(editor(b.page)).toContainText('給訪客看的內容')
   await expect(treeItem(b.page, '私人筆記')).toHaveCount(0)
 })
+
+test('新裝置不用恢復碼：舊裝置看到一樣的驗證碼，按核准', async () => {
+  test.setTimeout(120_000)
+  const me = newAccount('我')
+  await createNote(a.page, '筆記', '兩台裝置都要看得到')
+  await settle(a.page)
+  await startSync(a.page, relay.url, me)
+  await syncStatus(a.page).click()
+  const section = a.page.getByTestId('sync-dialog').getByTestId('e2ee-section')
+  await section.getByTestId('e2ee-setup').click()
+  const recovery = a.page.getByTestId('e2ee-recovery-dialog')
+  await recovery.getByTestId('e2ee-recovery-saved').click()
+  await recovery.getByTestId('e2ee-recovery-done').click()
+  await section.getByTestId('e2ee-enable').click()
+  await a.page.getByTestId('e2ee-enable-sure').click()
+  await a.page.getByTestId('e2ee-enable-confirm').click()
+  await expect(section).toHaveAttribute('data-e2ee', '1', { timeout: 20_000 })
+  await closeDialogs(a.page)
+
+  // B：同一個帳號的新裝置，要求核准
+  await b.page.getByTestId('workspace-switcher').click()
+  await b.page.getByTestId('join-workspace').click()
+  const join = b.page.getByTestId('join-dialog')
+  await join.getByTestId('join-url').fill(relay.url)
+  await signIn(join, me, 'login')
+  await join.getByTestId('join-room-option').first().click()
+  await join.getByTestId('join-name').fill('新裝置')
+  await join.getByTestId('join-submit').click()
+  await expect(join).toBeHidden()
+  await syncStatus(b.page).click()
+  await b.page.getByTestId('sync-dialog').getByTestId('e2ee-request-device').click()
+  const code = (await b.page.getByTestId('e2ee-device-my-code').textContent())!
+  expect(code).toMatch(/^\d{6}$/)
+
+  // A：同步設定裡出現同一個號碼，核准
+  await syncStatus(a.page).click()
+  const req = a.page.getByTestId('e2ee-device-request')
+  await expect(req.getByTestId('e2ee-device-code')).toHaveText(code, { timeout: 10_000 })
+  await req.getByTestId('e2ee-device-approve').click()
+  await expect(req).toHaveCount(0, { timeout: 10_000 })
+
+  // B：自動拿到金鑰、連上
+  await expect(b.page.getByTestId('e2ee-device-dialog')).toBeHidden({ timeout: 15_000 })
+  await expect(b.page.getByTestId('sync-dialog').getByTestId('e2ee-section')).toHaveAttribute('data-e2ee', '1', { timeout: 20_000 })
+  await closeDialogs(b.page)
+  await treeItem(b.page, '筆記').click()
+  await expect(editor(b.page)).toContainText('兩台裝置都要看得到')
+})

@@ -546,6 +546,14 @@
     "enableNoShare": "Encrypted workspaces can't share single pages with guests yet (remove existing page shares first).",
     "enableGitHub": "Exports to GitHub are not encrypted.",
     "enableSure": "I understand this can't be turned off",
-    "mcpKey": "This account uses end-to-end encryption: the MCP server also needs this key (set it as SHARE_DOC_KEY). It is shown only once."
+    "mcpKey": "This account uses end-to-end encryption: the MCP server also needs this key (set it as SHARE_DOC_KEY). It is shown only once.",
+    "requestDevice": "Approve from another device",
+    "requestDeviceTitle": "Approve from another device",
+    "requestDeviceDescription": "On a device that already has your key, open “Sync settings”, check that it shows the same number as below, then click “Approve”.",
+    "waitingApproval": "Waiting for approval…",
+    "deviceRequestsHint": "A new device is asking for approval. Check that it shows the same number before clicking “Approve” (click “Reject” if it doesn't).",
+    "approve": "Approve",
+    "reject": "Reject",
+    "deviceApproved": "Approved; the new device gets the key automatically"
   }
 }

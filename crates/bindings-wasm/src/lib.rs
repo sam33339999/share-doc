@@ -395,6 +395,22 @@ pub fn e2ee_seal_snapshot(room: &str, me: &str, account: &str, workspace_key: &s
     engine::seal_snapshot(room, me, account, workspace_key, doc, state).map_err(js_err)
 }
 
+#[wasm_bindgen(js_name = cryptoNewDeviceRequest)]
+pub fn crypto_new_device_request() -> Vec<String> {
+    let (s, p, c) = engine::new_device_request();
+    vec![s, p, c]
+}
+
+#[wasm_bindgen(js_name = cryptoDeviceCode)]
+pub fn crypto_device_code(public: &str) -> Result<String, JsError> {
+    engine::device_code(public).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = cryptoOpenDeviceApproval)]
+pub fn crypto_open_device_approval(secret: &str, sealed: &str) -> Result<String, JsError> {
+    engine::open_device_approval(secret, sealed).map_err(js_err)
+}
+
 #[wasm_bindgen(js_name = cryptoNewLinkKey)]
 pub fn crypto_new_link_key() -> Vec<String> {
     let (f, p) = engine::new_link_key();

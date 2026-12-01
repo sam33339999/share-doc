@@ -7,8 +7,8 @@ import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Label } from '@share-doc/ui-kit/components/label'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
-import { Copy, KeyRound, Loader2, Lock, LockOpen } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { Copy, KeyRound, Loader2, Lock, LockOpen, Smartphone } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
 
@@ -18,6 +18,7 @@ export function E2eeSection({ config, status }: { config: SyncConfig; status: Sy
   const [account, setAccount] = useState<E2eeAccountStatus | null>(null)
   const [code, setCode] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
+  const [approving, setApproving] = useState(false)
   const [enabling, setEnabling] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -84,6 +85,12 @@ export function E2eeSection({ config, status }: { config: SyncConfig; status: Sy
             {t('e2ee.restore')}
           </Button>
         )}
+        {account?.configured && !account.unlocked && (
+          <Button size="sm" variant="outline" onClick={() => setApproving(true)} data-testid="e2ee-request-device">
+            <Smartphone />
+            {t('e2ee.requestDevice')}
+          </Button>
+        )}
         {canEnable && account?.unlocked && (
           <Button size="sm" onClick={() => setEnabling(true)} data-testid="e2ee-enable">
             <Lock />
@@ -91,7 +98,18 @@ export function E2eeSection({ config, status }: { config: SyncConfig; status: Sy
           </Button>
         )}
       </div>
+      {account?.unlocked && <DeviceRequests url={config.url} />}
       <RecoveryCodeDialog code={code} onClose={() => setCode(null)} />
+      <DeviceRequestDialog
+        open={approving}
+        url={config.url}
+        onClose={() => setApproving(false)}
+        onDone={async () => {
+          setApproving(false)
+          toast.success(t('e2ee.restored'))
+          await load()
+        }}
+      />
       <RestoreDialog
         open={restoring}
         onClose={() => setRestoring(false)}
@@ -109,6 +127,123 @@ export function E2eeSection({ config, status }: { config: SyncConfig; status: Sy
       />
       <EnableDialog open={enabling} onClose={() => setEnabling(false)} />
     </div>
+  )
+}
+
+/** 已經解鎖的裝置：等著核准的新裝置（每 3 秒查一次）。要使用者確認兩邊的驗證碼一樣。 */
+function DeviceRequests({ url }: { url: string }) {
+  const t = useT()
+  const { host } = useHost()
+  const [list, setList] = useState<{ id: string; code: string }[]>([])
+  const refresh = useCallback(async () => {
+    const r = await host.e2eeDeviceRequests(url)
+    if (r.ok) setList(r.data)
+  }, [host, url])
+  useEffect(() => {
+    void refresh()
+    const timer = setInterval(() => void refresh(), 3000)
+    return () => clearInterval(timer)
+  }, [refresh])
+  if (!list.length) return null
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md border border-primary/40 bg-primary/5 px-3 py-2" data-testid="e2ee-device-requests">
+      <p className="text-sm">{t('e2ee.deviceRequestsHint')}</p>
+      {list.map((r) => (
+        <div key={r.id} className="flex items-center gap-2" data-testid="e2ee-device-request">
+          <span className="flex-1 font-mono text-lg tracking-widest" data-testid="e2ee-device-code">
+            {r.code}
+          </span>
+          <Button
+            size="sm"
+            onClick={() =>
+              void host.e2eeApproveDevice(url, r.id).then((x) => {
+                if (x.ok) toast.success(t('e2ee.deviceApproved'))
+                else toast.error(x.message)
+                void refresh()
+              })
+            }
+            data-testid="e2ee-device-approve"
+          >
+            {t('e2ee.approve')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => void host.e2eeRejectDevice(url, r.id).then(() => refresh())} data-testid="e2ee-device-reject">
+            {t('e2ee.reject')}
+          </Button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** 新裝置：要求已經解鎖的裝置核准，顯示驗證碼，每 2 秒查一次。 */
+function DeviceRequestDialog({ open, url, onClose, onDone }: { open: boolean; url: string; onClose: () => void; onDone: () => void }) {
+  const t = useT()
+  const { host } = useHost()
+  const [req, setReq] = useState<{ id: string; code: string } | null>(null)
+  const [error, setError] = useState('')
+  const done = useRef(onDone)
+  done.current = onDone
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    let id: string | null = null
+    setReq(null)
+    setError('')
+    void host.e2eeRequestDevice(url).then((r) => {
+      if (!alive) return
+      if (!r.ok) return setError(r.message)
+      id = r.data.id
+      setReq(r.data)
+    })
+    const timer = setInterval(() => {
+      if (!id) return
+      void host.e2eeCheckDevice(url, id).then((r) => {
+        if (!alive) return
+        if (r.ok && r.data) {
+          alive = false
+          id = null
+          done.current()
+        } else if (!r.ok) {
+          id = null
+          setError(r.message)
+        }
+      })
+    }, 2000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+      if (id) void host.e2eeRejectDevice(url, id) // 關掉對話框 = 取消請求
+    }
+  }, [open, host, url])
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md" data-testid="e2ee-device-dialog">
+        <DialogHeader>
+          <DialogTitle>{t('e2ee.requestDeviceTitle')}</DialogTitle>
+          <DialogDescription>{t('e2ee.requestDeviceDescription')}</DialogDescription>
+        </DialogHeader>
+        {req && (
+          <p className="text-center font-mono text-3xl tracking-[0.3em]" data-testid="e2ee-device-my-code">
+            {req.code}
+          </p>
+        )}
+        {error ? (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />
+            {t('e2ee.waitingApproval')}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

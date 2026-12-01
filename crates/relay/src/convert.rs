@@ -36,6 +36,8 @@ pub fn routes() -> Router<Arc<Relay>> {
     Router::new()
         .route("/api/keys", get(my_keys).put(set_account_key))
         .route("/api/keys/tokens/{id}", put(set_token_key))
+        .route("/api/keys/requests", get(device_requests).post(request_device))
+        .route("/api/keys/requests/{id}", get(device_result).put(approve_device).delete(cancel_device))
         .route("/api/rooms/{room}/e2ee", get(room_keys))
         .route("/api/rooms/{room}/e2ee/wrap", post(wrap_keys))
         .route("/api/rooms/{room}/e2ee/rotate", post(rotate))
@@ -96,6 +98,36 @@ struct AccountKeyBody {
 
 async fn set_account_key(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(b): Json<AccountKeyBody>) -> Response {
     authed(relay, &headers, move |r, user| r.accounts.set_account_key(&user, &b.public, &b.backup).map(|_| json!({}))).await
+}
+
+#[derive(Deserialize)]
+struct DeviceRequestBody {
+    public: String,
+}
+
+async fn request_device(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(b): Json<DeviceRequestBody>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.request_device(&user, &b.public).map(|id| json!({ "id": id }))).await
+}
+
+async fn device_requests(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.device_requests(&user)).await
+}
+
+#[derive(Deserialize)]
+struct ApproveBody {
+    sealed: String,
+}
+
+async fn approve_device(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<String>, Json(b): Json<ApproveBody>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.approve_device(&user, &id, &b.sealed).map(|_| json!({}))).await
+}
+
+async fn device_result(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.device_result(&user, &id).map(|s| json!({ "sealed": s }))).await
+}
+
+async fn cancel_device(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.cancel_device(&user, &id).map(|_| json!({}))).await
 }
 
 #[derive(Deserialize)]

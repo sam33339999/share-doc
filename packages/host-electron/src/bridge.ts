@@ -99,6 +99,16 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       return backend.e2eeLinkKey(str(args[0], 'docId'))
     case 'e2eeAddLink':
       return backend.e2eeAddLink(str(args[0], 'url'), str(args[1], 'room'), str(args[2], 'code'), str(args[3], 'key'))
+    case 'e2eeRequestDevice':
+      return backend.e2eeRequestDevice(str(args[0], 'url'))
+    case 'e2eeCheckDevice':
+      return backend.e2eeCheckDevice(str(args[0], 'url'), str(args[1], 'id'))
+    case 'e2eeDeviceRequests':
+      return backend.e2eeDeviceRequests(str(args[0], 'url'))
+    case 'e2eeApproveDevice':
+      return backend.e2eeApproveDevice(str(args[0], 'url'), str(args[1], 'id'))
+    case 'e2eeRejectDevice':
+      return backend.e2eeRejectDevice(str(args[0], 'url'), str(args[1], 'id'))
     case 'deleteWorkspace':
       return backend.deleteWorkspace(str(args[0], 'id'))
     case 'leaveWorkspace':

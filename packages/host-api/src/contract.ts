@@ -718,6 +718,51 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       for (const d of [a, g]) await d.host.setSyncConfig(null)
     }, 60_000)
 
+    it('端對端加密：新裝置不用恢復碼，由已經解鎖的裝置核准（兩邊的驗證碼一樣）；拒絕的拿不到', async () => {
+      const url = relayUrl()
+      const a = await device()
+      await addNote(a.reg, 'n1', '要給新裝置的內容')
+      await a.connect()
+      await a.online()
+      expect((await a.host.e2eeSetup(url)).ok).toBe(true)
+      await a.online()
+      expect((await a.host.e2eeEnable()).ok).toBe(true)
+      await until(() => a.statuses.at(-1)?.e2ee === 1 && a.statuses.at(-1)?.state === 'online', 'A 用 E2EE 連上', 15000)
+
+      const c = await device({ room: a.ws.id, account: a.account })
+      await c.connect()
+      await until(() => c.statuses.at(-1)?.code === 'e2ee-locked', 'C 沒有金鑰')
+      // 先拒絕一次
+      const first = await c.host.e2eeRequestDevice(url)
+      if (!first.ok) throw new Error(first.message)
+      const seen = await a.host.e2eeDeviceRequests(url)
+      expect(seen.ok && seen.data.map((r) => r.code)).toEqual([first.data.code])
+      expect((await a.host.e2eeRejectDevice(url, first.data.id)).ok).toBe(true)
+      expect((await c.host.e2eeCheckDevice(url, first.data.id)).ok).toBe(false)
+
+      // 再要求一次，核准
+      const req = await c.host.e2eeRequestDevice(url)
+      if (!req.ok) throw new Error(req.message)
+      expect((await c.host.e2eeCheckDevice(url, req.data.id))).toEqual({ ok: true, data: false })
+      const list = await a.host.e2eeDeviceRequests(url)
+      const mine = list.ok ? list.data.find((r) => r.id === req.data.id) : undefined
+      expect(mine?.code).toBe(req.data.code)
+      expect((await a.host.e2eeApproveDevice(url, req.data.id)).ok).toBe(true)
+      expect(await c.host.e2eeCheckDevice(url, req.data.id)).toEqual({ ok: true, data: true })
+      const st = await c.host.e2eeStatus(url)
+      expect(st.ok && st.data.unlocked).toBe(true)
+      await until(() => c.statuses.at(-1)?.state === 'online' && c.statuses.at(-1)?.e2ee === 1, 'C 用核准的金鑰連上', 15000)
+      await until(async () => (await text(c.reg, 'n1')) === '要給新裝置的內容', 'C 收到內容')
+
+      // 別的帳號看不到這個帳號的請求
+      const other = await device()
+      expect((await other.host.e2eeSetup(url)).ok).toBe(true)
+      const req2 = await c.host.e2eeRequestDevice(url)
+      const theirs = await other.host.e2eeDeviceRequests(url)
+      expect(req2.ok && theirs.ok && theirs.data).toEqual([])
+      for (const d of [a, c, other]) await d.host.setSyncConfig(null)
+    }, 60_000)
+
     it('端對端加密的分享連結帶金鑰：擁有者離線，拿到連結的人也能馬上看；關掉連結要換金鑰', async () => {
       const url = relayUrl()
       const a = await device()

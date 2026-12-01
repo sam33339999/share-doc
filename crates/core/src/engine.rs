@@ -464,6 +464,31 @@ pub fn seal_snapshot(room: &str, me: &str, account: &str, workspace_key: &str, d
     Ok(Message::Snapshot { doc: doc.to_owned(), upto: 1, sealed: s.seal_snapshot(doc, state)? }.encode())
 }
 
+/// 新裝置要求舊裝置核准：臨時的金鑰對，回傳（私鑰, 公鑰, 驗證碼），都是 base64（驗證碼是 6 位數字）。
+pub fn new_device_request() -> (String, String, String) {
+    let keys = AccountKeys::generate();
+    let public = keys.public();
+    (b64(&keys.to_bytes()), b64(&public.to_bytes()), device_code_of(&public))
+}
+
+fn device_code_of(public: &PublicKeys) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(public.to_bytes());
+    let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) % 1_000_000;
+    format!("{n:06}")
+}
+
+/// 舊裝置顯示的驗證碼（跟新裝置上的比對，Relay 換掉公鑰的話會不一樣）。
+pub fn device_code(public: &str) -> Result<String> {
+    Ok(device_code_of(&PublicKeys::from_bytes(&unb64(public)?)?))
+}
+
+/// 新裝置：打開舊裝置包給臨時公鑰的帳號私鑰。
+pub fn open_device_approval(request_secret: &str, sealed: &str) -> Result<String> {
+    let keys = AccountKeys::from_bytes(&unb64(request_secret)?)?;
+    Ok(b64(&keys.open(&unb64(sealed)?)?))
+}
+
 /// 新的分享連結金鑰：回傳（放進網址 `#k=` 的 base64url, 連結的公鑰 base64）。
 pub fn new_link_key() -> (String, String) {
     use base64::Engine;
@@ -566,6 +591,15 @@ mod tests {
         let opened = AccountKeys::from_bytes(&unb64(&gs).unwrap()).unwrap().open(&unb64(mine[0]["wrapped"].as_str().unwrap()).unwrap()).unwrap();
         assert_eq!(b64(&opened), wk);
         assert!(rewrap_link_items(&new_link_key().0, &items, &g.public).is_err(), "別的連結金鑰打不開");
+
+        // 舊裝置核准新裝置：把帳號私鑰包給臨時公鑰，驗證碼兩邊一樣
+        let (req_secret, req_public, code) = new_device_request();
+        assert_eq!(code.len(), 6);
+        assert_eq!(device_code(&req_public).unwrap(), code);
+        assert_ne!(device_code(&new_device_request().1).unwrap(), "", "每次不一樣的金鑰");
+        let sealed = wrap_key(&req_public, &secret).unwrap();
+        assert_eq!(open_device_approval(&req_secret, &sealed).unwrap(), secret);
+        assert!(open_device_approval(&new_device_request().0, &sealed).is_err());
 
         // 只能檢視：Access 先到、session 後建立也要生效
         let mut ws = Workspace::open(Box::new(MemoryStore::new()));

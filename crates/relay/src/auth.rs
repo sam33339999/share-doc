@@ -186,6 +186,10 @@ fn new_token() -> String {
     format!("sd_{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes::<32>()))
 }
 
+pub(crate) fn random_id_bytes() -> [u8; 16] {
+    random_bytes::<16>()
+}
+
 fn new_id() -> String {
     hex::encode(random_bytes::<12>())
 }

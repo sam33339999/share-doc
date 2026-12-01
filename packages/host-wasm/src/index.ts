@@ -9,7 +9,7 @@ import {
   type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
-  cryptoFingerprint, cryptoNewAccount, cryptoNewLinkKey, cryptoRewrapLinkItems, e2eeOpenGuestUpload, e2eeSealGuestUpload, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
+  cryptoDeviceCode, cryptoFingerprint, cryptoNewAccount, cryptoNewDeviceRequest, cryptoNewLinkKey, cryptoOpenDeviceApproval, cryptoRewrapLinkItems, e2eeOpenGuestUpload, e2eeSealGuestUpload, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
   isValidDocId, planImport, WasmWorkspace,
 } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
@@ -28,6 +28,9 @@ const wasmCrypto: E2eeCrypto = {
   sealSnapshot: (room, me, account, wk, doc, state) => e2eeSealSnapshot(room, me, account, wk, doc, state),
   blobRelayIdWith: (wk, id) => e2eeBlobRelayIdWith(wk, id),
   sealBlobDataWith: (wk, id, data) => e2eeSealBlobDataWith(wk, id, data),
+  newDeviceRequest: () => cryptoNewDeviceRequest() as [string, string, string],
+  deviceCode: (pub) => cryptoDeviceCode(pub),
+  openDeviceApproval: (secret, sealed) => cryptoOpenDeviceApproval(secret, sealed),
   newLinkKey: () => cryptoNewLinkKey() as [string, string],
   rewrapLinkItems: (fragment, items, target) => cryptoRewrapLinkItems(fragment, items, target),
   sealGuestUpload: (inbox, id, data) => {
@@ -777,6 +780,23 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       return r
     },
     e2eeTokenKey: (url, tokenId) => result(() => e2eeAccounts.tokenKey(url, tokenId)),
+    e2eeRequestDevice: (url) => result(() => e2eeAccounts.requestDevice(url)),
+    async e2eeCheckDevice(url, id) {
+      const r = await result(() => e2eeAccounts.checkDevice(url, id))
+      if (r.ok && r.data) await restartSyncFor(url)
+      return r
+    },
+    e2eeDeviceRequests: (url) => result(() => e2eeAccounts.deviceRequests(url)),
+    e2eeApproveDevice: (url, id) =>
+      result(async () => {
+        await e2eeAccounts.approveDevice(url, id)
+        return null
+      }),
+    e2eeRejectDevice: (url, id) =>
+      result(async () => {
+        await e2eeAccounts.rejectDevice(url, id)
+        return null
+      }),
     async e2eeEnable() {
       const w = await ws()
       const config = (await listWorkspaces()).find((x) => x.id === w.id)?.sync

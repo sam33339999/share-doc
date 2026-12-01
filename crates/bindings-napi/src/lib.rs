@@ -512,6 +512,23 @@ pub fn e2ee_seal_snapshot(room: String, me: String, account: String, workspace_k
     Ok(engine::seal_snapshot(&room, &me, &account, &workspace_key, &doc, &state).map_err(to_napi)?.into())
 }
 
+/// 新裝置要求核准：[臨時私鑰, 臨時公鑰, 6 位數驗證碼]。
+#[napi(js_name = "cryptoNewDeviceRequest")]
+pub fn crypto_new_device_request() -> Vec<String> {
+    let (s, p, c) = engine::new_device_request();
+    vec![s, p, c]
+}
+
+#[napi(js_name = "cryptoDeviceCode")]
+pub fn crypto_device_code(public: String) -> Result<String> {
+    engine::device_code(&public).map_err(to_napi)
+}
+
+#[napi(js_name = "cryptoOpenDeviceApproval")]
+pub fn crypto_open_device_approval(secret: String, sealed: String) -> Result<String> {
+    engine::open_device_approval(&secret, &sealed).map_err(to_napi)
+}
+
 /// 新的分享連結金鑰：[放進網址 #k= 的連結金鑰, 連結的公鑰]。
 #[napi(js_name = "cryptoNewLinkKey")]
 pub fn crypto_new_link_key() -> Vec<String> {

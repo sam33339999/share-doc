@@ -117,6 +117,14 @@ export interface Host {
   e2eeLinkKey(docId: string): Promise<RelayResult<string>>
   /** 接受了帶金鑰的分享連結（網址 `#k=` 後面的連結金鑰）：記下來，同步到那個工作區時用它拿金鑰。 */
   e2eeAddLink(url: string, room: string, code: string, key: string): Promise<void>
+  /** 新裝置（沒有恢復碼）：要求已經解鎖的裝置核准，回傳請求 ID 和要在兩邊比對的 6 位數驗證碼。 */
+  e2eeRequestDevice(url: string): Promise<RelayResult<{ id: string; code: string }>>
+  /** 新裝置：核准了沒（核准了就存好金鑰、重新連線，回傳 true）。 */
+  e2eeCheckDevice(url: string, id: string): Promise<RelayResult<boolean>>
+  /** 已經解鎖的裝置：等著核准的新裝置和驗證碼。 */
+  e2eeDeviceRequests(url: string): Promise<RelayResult<{ id: string; code: string; created: number }[]>>
+  e2eeApproveDevice(url: string, id: string): Promise<RelayResult<null>>
+  e2eeRejectDevice(url: string, id: string): Promise<RelayResult<null>>
   /** 給個人存取 token（MCP）一把金鑰，回傳私鑰（MCP 的 SHARE_DOC_KEY）。 */
   e2eeTokenKey(url: string, tokenId: string): Promise<RelayResult<string>>
 

@@ -31,6 +31,9 @@ export const nativeCrypto: E2eeCrypto = {
   sealSnapshot: (room, me, account, wk, doc, state) => new Uint8Array(native.e2eeSealSnapshot(room, me, account, wk, doc, buf(state))),
   blobRelayIdWith: (wk, id) => native.e2eeBlobRelayIdWith(wk, id),
   sealBlobDataWith: (wk, id, data) => new Uint8Array(native.e2eeSealBlobDataWith(wk, id, buf(data))),
+  newDeviceRequest: () => native.cryptoNewDeviceRequest() as [string, string, string],
+  deviceCode: (pub) => native.cryptoDeviceCode(pub),
+  openDeviceApproval: (secret, sealed) => native.cryptoOpenDeviceApproval(secret, sealed),
   newLinkKey: () => native.cryptoNewLinkKey() as [string, string],
   rewrapLinkItems: (fragment, items, target) => native.cryptoRewrapLinkItems(fragment, items, target),
   sealGuestUpload: (inbox, id, data) => {
@@ -471,6 +474,34 @@ export class DesktopBackend {
       this.stopSync()
       this.startSync()
     }
+  }
+
+  e2eeRequestDevice(url: string) {
+    return this.result(() => this.e2eeAccounts.requestDevice(url))
+  }
+
+  async e2eeCheckDevice(url: string, id: string): Promise<RelayResult<boolean>> {
+    const r = await this.result(() => this.e2eeAccounts.checkDevice(url, id))
+    if (r.ok && r.data) this.restartSyncFor(url)
+    return r
+  }
+
+  e2eeDeviceRequests(url: string) {
+    return this.result(() => this.e2eeAccounts.deviceRequests(url))
+  }
+
+  e2eeApproveDevice(url: string, id: string) {
+    return this.result(async () => {
+      await this.e2eeAccounts.approveDevice(url, id)
+      return null
+    })
+  }
+
+  e2eeRejectDevice(url: string, id: string) {
+    return this.result(async () => {
+      await this.e2eeAccounts.rejectDevice(url, id)
+      return null
+    })
   }
 
   /** 給個人存取 token（MCP）一把金鑰，回傳私鑰（MCP 的 SHARE_DOC_KEY）。 */
