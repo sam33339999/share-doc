@@ -108,6 +108,8 @@ export interface SyncStatus {
   /**
    * 錯誤的種類（state = error 時）：auth = 沒登入或登入失效、forbidden = 不是這個工作區的成員、
    * version = App 或 Relay 的版本太舊。UI 依此決定要不要顯示登入。
+   * E2EE：e2ee-locked = 這台裝置還沒有帳號金鑰（要設定或用恢復碼還原）、
+   * e2ee-no-key = 還沒有人把工作區金鑰給你（等其他成員上線）。
    */
   code?: string
   /** 連上之後，自己在這個工作區的角色（Relay 送的 Access）。viewer 只能檢視。訪客（只有單篇權限）沒有。 */
@@ -118,6 +120,18 @@ export interface SyncStatus {
   docs?: Record<string, Role>
   /** 每收到一次 Access 加一（訪客看得到的頁面標題改了也會再送一次），用來知道要重新抓清單。 */
   accessRev?: number
+  /** 端對端加密的工作區：目前的金鑰世代（明文的工作區沒有）。 */
+  e2ee?: number
+}
+
+/** 這台 Relay 上自己的端對端加密（E2EE）狀態。 */
+export interface E2eeAccountStatus {
+  /** Relay 上有帳號金鑰（在某台裝置設定過）。 */
+  configured: boolean
+  /** 這台裝置有對應的私鑰。 */
+  unlocked: boolean
+  /** 帳號公鑰的指紋（給人比對兩台裝置是不是同一把）。 */
+  fingerprint?: string
 }
 
 /** 訪客側欄的一個頁面（`GET /api/rooms/{room}/shared`）。parent 不在清單裡時是空字串。 */

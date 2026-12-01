@@ -4,16 +4,34 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus,
+  type Backlink, type E2eeAccountStatus, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
-import { BlobSync, RelayAccounts, SyncClient, withTimeout, type Method, type SyncEngine } from '@share-doc/sync-client'
+import {
+  BlobSync, convertToE2ee, E2eeAccounts, E2eeSession, RelayAccounts, SyncClient, withTimeout,
+  type BlobCipher, type E2eeCrypto, type E2eeEngine, type Method, type SyncEngine,
+} from '@share-doc/sync-client'
 import { MirrorWriter } from './mirror'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
 import native from '@share-doc/native'
 type NativeWorkspace = InstanceType<typeof native.NativeWorkspace>
+
+const buf = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength)
+
+/** E2EE 的金鑰函式（Rust）。 */
+export const nativeCrypto: E2eeCrypto = {
+  newAccount: () => JSON.parse(native.cryptoNewAccount()),
+  restoreAccount: (backup, code) => native.cryptoRestoreAccount(backup, code) as [string, string],
+  publicOf: (secret) => native.cryptoPublicOf(secret),
+  fingerprint: (pub) => native.cryptoFingerprint(pub),
+  newWorkspaceKey: () => native.cryptoNewWorkspaceKey(),
+  wrapKey: (pub, key) => native.cryptoWrapKey(pub, key),
+  sealSnapshot: (room, me, account, wk, doc, state) => new Uint8Array(native.e2eeSealSnapshot(room, me, account, wk, doc, buf(state))),
+  blobRelayIdWith: (wk, id) => native.e2eeBlobRelayIdWith(wk, id),
+  sealBlobDataWith: (wk, id, data) => new Uint8Array(native.e2eeSealBlobDataWith(wk, id, buf(data))),
+}
 
 /** 存 token 之類的機密。Electron 用 safeStorage（系統鑰匙圈）加密；測試用記憶體。 */
 export interface SecretStore {
@@ -41,6 +59,8 @@ export interface BackendOptions {
   githubApi?: string
   /** 自動推送：停止編輯多久之後推（毫秒）。 */
   githubDelay?: number
+  /** E2EE 用這把私鑰（MCP 的 token 金鑰，SHARE_DOC_KEY），不用帳號金鑰。 */
+  e2eeKey?: string
 }
 
 interface Registry {
@@ -59,10 +79,14 @@ export class DesktopBackend {
   private syncState: SyncStatus = { state: 'off' }
   private statusListeners = new Set<(s: SyncStatus) => void>()
   private awarenessListeners = new Set<(payload: Uint8Array) => void>()
+  private e2ee: E2eeSession | null = null
+  private persistTimer: ReturnType<typeof setTimeout> | null = null
 
   private readonly secrets: SecretStore
   /** Relay 的帳號；token 跟 GitHub token 一樣存在 SecretStore（系統鑰匙圈加密）。 */
   private readonly accounts: RelayAccounts
+  /** E2EE 的帳號金鑰；私鑰也存在 SecretStore。 */
+  private readonly e2eeAccounts: E2eeAccounts
 
   constructor(
     private readonly root: string,
@@ -73,6 +97,7 @@ export class DesktopBackend {
       get: (origin) => this.secrets.get(relayTokenKey(origin)),
       set: (origin, token) => this.secrets.set(relayTokenKey(origin), token),
     })
+    this.e2eeAccounts = new E2eeAccounts(this.accounts, nativeCrypto, this.secrets)
     // 登入、登出這台 Relay：目前的工作區用新的 token 重新連線
     this.accounts.onChange((origin) => {
       const c = this.getSyncConfig()
@@ -304,6 +329,77 @@ export class DesktopBackend {
     return this.accounts.call<T>(url, method, path, body)
   }
 
+  // ── E2EE（設計見 docs/architecture.md 第 6 節） ──
+
+  /** 把 SyncError 之類的錯誤變成 RelayResult（UI 顯示訊息）。 */
+  private async result<T>(f: () => Promise<T>): Promise<RelayResult<T>> {
+    try {
+      return { ok: true, data: await f() }
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? 'e2ee'
+      return { ok: false, code, message: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /** 金鑰設定好、還原了：目前的工作區如果同步到這台 Relay，重新連線。 */
+  private restartSyncFor(url: string) {
+    const c = this.getSyncConfig()
+    if (c && this.current && relayOrigin(c.url) === relayOrigin(url)) {
+      this.stopSync()
+      this.startSync()
+    }
+  }
+
+  e2eeStatus(url: string): Promise<RelayResult<E2eeAccountStatus>> {
+    return this.result(() => this.e2eeAccounts.status(url))
+  }
+
+  /** 設定帳號金鑰，回傳恢復碼（只有這一次看得到）。 */
+  async e2eeSetup(url: string): Promise<RelayResult<{ recoveryCode: string; fingerprint: string }>> {
+    const r = await this.result(() => this.e2eeAccounts.setup(url))
+    if (r.ok) this.restartSyncFor(url)
+    return r
+  }
+
+  async e2eeRestore(url: string, code: string): Promise<RelayResult<null>> {
+    const r = await this.result(async () => {
+      await this.e2eeAccounts.restore(url, code)
+      return null
+    })
+    if (r.ok) this.restartSyncFor(url)
+    return r
+  }
+
+  /** 給個人存取 token（MCP）一把金鑰，回傳私鑰（MCP 的 SHARE_DOC_KEY）。 */
+  e2eeTokenKey(url: string, tokenId: string): Promise<RelayResult<string>> {
+    return this.result(() => this.e2eeAccounts.tokenKey(url, tokenId))
+  }
+
+  /** 把目前的工作區轉成 E2EE（擁有者；單向）。轉完 Relay 會斷線，自動用新的方式重連。 */
+  async e2eeEnable(): Promise<RelayResult<null>> {
+    const config = this.getSyncConfig()
+    if (!config || !this.current) return { ok: false, code: 'not-synced', message: '這個工作區還沒有同步到 Relay' }
+    const ws = this.current.ws
+    return this.result(async () => {
+      await convertToE2ee({
+        config,
+        accounts: this.accounts,
+        e2eeAccounts: this.e2eeAccounts,
+        crypto: nativeCrypto,
+        source: {
+          docs: () => ws.listDocs(),
+          loadDoc: (id) => new Uint8Array(ws.loadDoc(id)),
+          blobs: () => ws.referencedBlobs().filter((id) => ws.hasBlob(id)),
+          getBlob: (id) => {
+            const b = ws.getBlob(id)
+            return b ? { mime: b.mime, data: new Uint8Array(b.data) } : null
+          },
+        },
+      })
+      return null
+    })
+  }
+
   syncStatus(): SyncStatus {
     return this.syncState
   }
@@ -332,18 +428,24 @@ export class DesktopBackend {
     const config = this.getSyncConfig()
     if (!config || !this.current) return
     const ws = this.current.ws
-    const buf = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength)
+    const dir = this.workspaceDir(this.current.id)
     const engine: SyncEngine = {
       hello: (room, client) => new Uint8Array(ws.syncHello(room, client)),
       auth: (token) => new Uint8Array(ws.syncAuth(token)),
       manifest: () => new Uint8Array(ws.syncManifest()),
-      encodeUpdate: (docId, update) => new Uint8Array(ws.syncEncodeUpdate(docId, buf(update))),
+      encodeUpdate: (docId, update) => {
+        const m = ws.syncEncodeUpdate(docId, buf(update))
+        return m ? new Uint8Array(m) : null
+      },
       encodeAwareness: (payload) => new Uint8Array(ws.syncEncodeAwareness(buf(payload))),
+      disconnected: () => ws.syncDisconnected(),
       receive(data) {
         const r = ws.syncReceive(buf(data))
         switch (r.kind) {
           case 'welcome':
             return { kind: 'welcome', version: r.version ?? 0 }
+          case 'mode':
+            return { kind: 'mode', generation: r.generation ?? 0 }
           case 'error':
             return { kind: 'error', code: r.code ?? '', message: r.message ?? '' }
           case 'awareness':
@@ -359,11 +461,48 @@ export class DesktopBackend {
         }
       },
     }
+    const e2eeEngine: E2eeEngine = {
+      start: (room, me, account, state, keys) => ws.e2eeStart(room, me, account, buf(state), keys),
+      stop: () => ws.e2eeStop(),
+      pull: () => new Uint8Array(ws.e2eePull()),
+      takeState: () => {
+        const s = ws.e2eeTakeState()
+        return s ? new Uint8Array(s) : null
+      },
+      generations: () => ws.e2eeGenerations(),
+      workspaceKey: (g) => ws.e2eeWorkspaceKey(g) ?? null,
+      blobRelayId: (id) => ws.e2eeBlobRelayId(id),
+      sealBlob: (id, data) => new Uint8Array(ws.e2eeSealBlob(id, buf(data))),
+      openBlob: (id, sealed) => new Uint8Array(ws.e2eeOpenBlob(id, buf(sealed))),
+    }
+    // E2EE 的同步狀態（收到第幾筆、哪些文件有沒送出的修改）存在工作區資料夾
+    const statePath = join(dir, 'e2ee-state.json')
+    const e2ee = new E2eeSession({
+      config,
+      accounts: this.accounts,
+      e2eeAccounts: this.e2eeAccounts,
+      engine: e2eeEngine,
+      crypto: nativeCrypto,
+      loadState: () => (existsSync(statePath) ? new Uint8Array(readFileSync(statePath)) : null),
+      saveState: (state) => {
+        writeFileSync(`${statePath}.tmp`, state)
+        renameSync(`${statePath}.tmp`, statePath)
+      },
+      secret: this.opts.e2eeKey ? () => this.opts.e2eeKey ?? null : undefined,
+    })
+    this.e2ee = e2ee
+    const cipher: BlobCipher = {
+      relayId: (id) => e2eeEngine.blobRelayId(id),
+      seal: (id, data) => e2eeEngine.sealBlob(id, data),
+      open: (id, sealed) => e2eeEngine.openBlob(id, sealed),
+    }
     this.sync = new SyncClient({
       config,
       engine,
       client: 'desktop',
       token: () => this.accounts.token(config.url),
+      e2ee: () => e2ee.start(),
+      onActivity: () => this.schedulePersist(),
       onApplied: (docId, update) => {
         this.emitUpdate(docId, update)
         this.mirror?.schedule()
@@ -390,11 +529,34 @@ export class DesktopBackend {
       },
       referenced: () => ws.referencedBlobs(),
       unused: () => ws.unusedBlobs(),
-    }, { token: () => this.accounts.token(config.url) })
+    }, { token: () => this.accounts.token(config.url), cipher: () => (this.syncState.e2ee ? cipher : null) })
     this.sync.start()
   }
 
+  /** E2EE 的同步狀態：有變動後一秒內存檔。 */
+  private schedulePersist() {
+    if (this.persistTimer || !this.e2ee) return
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null
+      try {
+        this.e2ee?.persist()
+      } catch (e) {
+        console.warn('[e2ee] 存同步狀態失敗', e)
+      }
+    }, 1000)
+    this.persistTimer.unref?.()
+  }
+
   private stopSync() {
+    if (this.persistTimer) clearTimeout(this.persistTimer)
+    this.persistTimer = null
+    try {
+      this.e2ee?.persist()
+    } catch (e) {
+      console.warn('[e2ee] 存同步狀態失敗', e)
+    }
+    this.current?.ws.e2eeStop()
+    this.e2ee = null
     this.sync?.stop()
     this.sync = null
     this.blobs?.dispose()
@@ -430,6 +592,11 @@ export class DesktopBackend {
       try {
         const r = this.collectUnusedBlobs()
         if (r.deleted.length) console.info(`[blob] 清掉 ${r.deleted.length} 個沒人用的檔案（${(r.freed / 1048576).toFixed(1)} MB）`)
+        // E2EE：Relay 看不到誰在用，可以編輯的人清掉本地的同時也刪 Relay 上的
+        const role = this.syncState.role
+        if (r.deleted.length && this.syncState.e2ee && (role === 'owner' || role === 'editor')) {
+          this.blobs?.deleteRemote(r.deleted).catch((e) => console.warn('[blob] 刪除 Relay 上的 blob 失敗', e))
+        }
       } catch (e) {
         console.warn('[blob] 清理失敗', e)
       }

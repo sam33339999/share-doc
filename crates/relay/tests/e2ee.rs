@@ -1,0 +1,330 @@
+//! E2EE 工作區的整合測試：從明文轉換、兩個客戶端只透過密文同步、舊版客戶端被拒絕、換金鑰、加密過的 blob。
+
+use std::time::Duration;
+
+use base64::Engine;
+use futures_util::{SinkExt, StreamExt};
+use sd_core::crypto::{self, AccountKeys};
+use sd_core::e2ee::Session;
+use sd_core::schema::{new_doc, note_body, NOTE_BODY};
+use sd_core::sync::{auth, hello, Message};
+use sd_core::{MemoryStore, Workspace};
+use sd_relay::auth::Registration;
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message as Ws;
+use yrs::updates::decoder::Decode;
+use yrs::{ReadTxn, Text, Transact};
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+fn b64(b: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(b)
+}
+fn unb64(s: &str) -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD.decode(s).unwrap()
+}
+
+async fn start(data: &std::path::Path) -> (String, tokio::sync::oneshot::Sender<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/sync", listener.local_addr().unwrap());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let relay = sd_relay::Relay::new(data.to_path_buf(), Registration::Open).unwrap();
+    tokio::spawn(async move {
+        sd_relay::serve(listener, relay, async {
+            let _ = stopped.await;
+        })
+        .await
+        .unwrap();
+    });
+    (url, stop)
+}
+
+async fn http(url: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, Vec<u8>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let host = url.trim_start_matches("ws://").trim_end_matches("/sync").to_owned();
+    let mut s = tokio::net::TcpStream::connect(&host).await.unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    let mut out = vec![];
+    s.read_to_end(&mut out).await.unwrap();
+    let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&out[..split]).to_string();
+    let status: u16 = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let mut body = out[split + 4..].to_vec();
+    if head.to_lowercase().contains("transfer-encoding: chunked") {
+        let mut plain = vec![];
+        let mut rest = &body[..];
+        loop {
+            let nl = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+            let n = usize::from_str_radix(std::str::from_utf8(&rest[..nl]).unwrap().trim(), 16).unwrap();
+            if n == 0 {
+                break;
+            }
+            plain.extend_from_slice(&rest[nl + 2..nl + 2 + n]);
+            rest = &rest[nl + 2 + n + 2..];
+        }
+        body = plain;
+    }
+    (status, body)
+}
+
+async fn api(url: &str, method: &str, path: &str, token: &str, body: &str) -> (u16, serde_json::Value) {
+    let auth = format!("Bearer {token}");
+    let (st, out) = http(url, method, path, &[("Content-Type", "application/json"), ("Authorization", &auth)], body.as_bytes()).await;
+    (st, serde_json::from_slice(&out).unwrap_or(serde_json::Value::Null))
+}
+
+async fn raw(url: &str, method: &str, path: &str, token: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    let auth = format!("Bearer {token}");
+    http(url, method, path, &[("Authorization", &auth)], body).await
+}
+
+/// 註冊，回傳 (token, 使用者 ID)。
+async fn signup(url: &str, email: &str) -> (String, String) {
+    let body = format!("{{\"email\":\"{email}\",\"password\":\"password1\",\"name\":\"{email}\"}}");
+    let (st, out) = http(url, "POST", "/api/register", &[("Content-Type", "application/json")], body.as_bytes()).await;
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&out));
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    (v["token"].as_str().unwrap().to_owned(), v["user"]["id"].as_str().unwrap().to_owned())
+}
+
+fn mem() -> Workspace {
+    Workspace::open(Box::new(MemoryStore::new()))
+}
+
+fn type_into(w: &mut Workspace, id: &str, text: &str) -> Vec<u8> {
+    let d = new_doc();
+    let state = w.load_doc(id).unwrap();
+    d.transact_mut().apply_update(yrs::Update::decode_v1(&state).unwrap()).unwrap();
+    let sv = d.transact().state_vector();
+    let t = d.get_or_insert_text(NOTE_BODY);
+    {
+        let mut txn = d.transact_mut();
+        let len = t.len(&txn);
+        t.insert(&mut txn, len, text);
+    }
+    let u = d.transact().encode_state_as_update_v1(&sv);
+    w.apply_update(id, &u).unwrap();
+    u
+}
+
+struct Client {
+    ws: Workspace,
+    s: Session,
+    socket: Socket,
+}
+
+impl Client {
+    async fn send(&mut self, m: Message) {
+        self.socket.send(Ws::binary(m.encode())).await.unwrap();
+    }
+
+    async fn recv(&mut self) -> Message {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), self.socket.next()).await.expect("逾時").unwrap().unwrap() {
+                Ws::Binary(b) => return Message::decode(&b).unwrap(),
+                _ => continue,
+            }
+        }
+    }
+
+    /// 處理收到的訊息直到一段時間沒有新的。
+    async fn pump(&mut self) {
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout(Duration::from_millis(300), self.socket.next()).await {
+            let Ws::Binary(b) = frame else { continue };
+            let m = Message::decode(&b).unwrap();
+            if let Message::Error { code, message } = &m {
+                panic!("{code}: {message}");
+            }
+            let o = self.s.receive(&mut self.ws, m).unwrap();
+            for r in o.replies {
+                self.send(r).await;
+            }
+        }
+    }
+
+    async fn type_text(&mut self, doc: &str, text: &str) {
+        let u = type_into(&mut self.ws, doc, text);
+        if let Some(m) = self.s.local(doc, &u).unwrap() {
+            self.send(m).await;
+        }
+    }
+
+    fn body(&mut self, doc: &str) -> String {
+        note_body(self.ws.doc(doc).unwrap())
+    }
+}
+
+/// 用 v3 連上 E2EE 的 room：拿金鑰、Pull。
+async fn connect(url: &str, room: &str, token: &str, me: &str, keys: &AccountKeys, ws: Workspace) -> Client {
+    let (_, info) = api(url, "GET", &format!("/api/rooms/{room}/e2ee"), token, "").await;
+    let mut s = Session::new(room, me, AccountKeys::from_bytes(&keys.to_bytes()).unwrap(), b"");
+    for w in info["mine"].as_array().unwrap() {
+        s.open_workspace_key(w["generation"].as_u64().unwrap() as u32, &unb64(w["wrapped"].as_str().unwrap())).unwrap();
+    }
+    for sg in info["signers"].as_array().unwrap() {
+        s.add_signer(sg["userId"].as_str().unwrap(), crypto::PublicKeys::from_bytes(&unb64(sg["public"].as_str().unwrap())).unwrap());
+    }
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    socket.send(Ws::binary(hello(room, "test").encode())).await.unwrap();
+    socket.send(Ws::binary(auth(token).encode())).await.unwrap();
+    let mut c = Client { ws, s, socket };
+    assert!(matches!(c.recv().await, Message::Welcome { version: 3, .. }));
+    let role = match c.recv().await {
+        Message::Access { role, .. } => role,
+        other => panic!("{other:?}"),
+    };
+    c.s.set_can_write(role != "viewer");
+    let generation = match c.recv().await {
+        Message::Mode { generation } => generation,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(generation, c.s.generation());
+    let pull = c.s.pull(&mut c.ws).unwrap();
+    c.send(pull).await;
+    c.pump().await;
+    c
+}
+
+async fn set_keys(url: &str, token: &str) -> AccountKeys {
+    let k = AccountKeys::generate();
+    let body = serde_json::json!({ "public": b64(&k.public().to_bytes()), "backup": b64(b"backup") }).to_string();
+    assert_eq!(api(url, "PUT", "/api/keys", token, &body).await.0, 200);
+    k
+}
+
+#[tokio::test]
+async fn convert_then_sync_only_ciphertext() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop) = start(dir.path()).await;
+    let (ta, ida) = signup(&url, "a@example.com").await;
+    let (tb, idb) = signup(&url, "b@example.com").await;
+
+    // 明文的 room：a 建立，b 是 editor，有一篇筆記和一張圖
+    let png = b"\x89PNG secret".to_vec();
+    let plain_id = sd_core::blob::blob_id(&png);
+    assert_eq!(raw(&url, "PUT", &format!("/blob/r1/{plain_id}"), &ta, &png).await.0, 204, "第一個存取的人認領 room");
+    let (_, inv) = api(&url, "POST", "/api/rooms/r1/invites", &ta, r#"{"role":"editor"}"#).await;
+    let code = inv["code"].as_str().unwrap().to_owned();
+    assert_eq!(api(&url, "POST", &format!("/api/invites/{code}/accept"), &tb, "").await.0, 200);
+
+    let mut a_ws = mem();
+    type_into(&mut a_ws, "n1", "明文時寫的。");
+    let ka = set_keys(&url, &ta).await;
+    let kb = set_keys(&url, &tb).await;
+
+    // ── 轉換 ──
+    let wk = crypto::generate_key();
+    assert_eq!(api(&url, "POST", "/api/rooms/r1/e2ee/begin", &tb, "").await.0, 403, "只有擁有者");
+    assert_eq!(api(&url, "POST", "/api/rooms/r1/e2ee/begin", &ta, "").await.0, 200);
+    let mut tmp = Session::new("r1", &ida, AccountKeys::from_bytes(&ka.to_bytes()).unwrap(), b"");
+    tmp.add_workspace_key(1, wk);
+    let state = a_ws.load_doc("n1").unwrap();
+    let snap = Message::Snapshot { doc: "n1".into(), upto: 1, sealed: tmp.seal_snapshot("n1", &state).unwrap() };
+    assert_eq!(raw(&url, "PUT", "/api/rooms/r1/e2ee/staging/docs/n1", &ta, &snap.encode()).await.0, 200);
+    assert_eq!(raw(&url, "PUT", "/api/rooms/r1/e2ee/staging/docs/n2", &ta, &snap.encode()).await.0, 400, "文件 ID 要相符");
+    let relay_blob = sd_core::e2ee::blob_relay_id(&wk, &plain_id);
+    let sealed_blob = sd_core::e2ee::seal_blob(&wk, 1, &plain_id, &png);
+    assert_eq!(raw(&url, "PUT", &format!("/api/rooms/r1/e2ee/staging/blobs/{relay_blob}"), &ta, &sealed_blob).await.0, 200);
+    let (_, staged) = api(&url, "GET", "/api/rooms/r1/e2ee/staging", &ta, "").await;
+    assert_eq!(staged["docs"], serde_json::json!(["n1"]));
+    let wraps = serde_json::json!({ "keys": [
+        { "userId": ida, "public": b64(&ka.public().to_bytes()), "wrapped": b64(&crypto::seal(&ka.public(), &wk)) },
+        { "userId": idb, "public": b64(&kb.public().to_bytes()), "wrapped": b64(&crypto::seal(&kb.public(), &wk)) },
+    ]})
+    .to_string();
+    let (st, out) = api(&url, "POST", "/api/rooms/r1/e2ee/commit", &ta, &wraps).await;
+    assert_eq!(st, 200, "{out}");
+    assert!(!dir.path().join("r1.db").exists(), "明文的正本要刪掉");
+    assert!(dir.path().join("r1.e2ee.db").exists());
+    assert_eq!(api(&url, "POST", "/api/rooms/r1/e2ee/begin", &ta, "").await.0, 400, "不能再轉一次");
+    assert_eq!(api(&url, "POST", "/api/rooms/r1/docs/n1/link", &ta, r#"{"role":"viewer"}"#).await.0, 400, "E2EE 的工作區還不能分享單頁");
+
+    // ── 舊版（v2）客戶端被拒絕 ──
+    let (mut old, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    old.send(Ws::binary(Message::Hello { min: 2, max: 2, room: "r1".into(), client: "old".into() }.encode())).await.unwrap();
+    old.send(Ws::binary(auth(&ta).encode())).await.unwrap();
+    let Some(Ok(Ws::Binary(b))) = old.next().await else { panic!() };
+    assert!(matches!(Message::decode(&b).unwrap(), Message::Error { code, .. } if code == "version"));
+
+    // ── 兩個客戶端只透過密文同步 ──
+    let mut a = connect(&url, "r1", &ta, &ida, &ka, mem()).await;
+    assert_eq!(a.body("n1"), "明文時寫的。", "從轉換時的快照拿到內容");
+    let mut b = connect(&url, "r1", &tb, &idb, &kb, mem()).await;
+    a.type_text("n1", "加密後 a 寫的。").await;
+    b.pump().await;
+    assert_eq!(b.body("n1"), "明文時寫的。加密後 a 寫的。");
+    b.type_text("n2", "b 的新筆記").await;
+    a.pump().await;
+    assert_eq!(a.body("n2"), "b 的新筆記");
+    // 明文的訊息不收
+    a.send(Message::Update { doc: "n1".into(), update: vec![0, 0] }).await;
+    assert!(matches!(a.recv().await, Message::Error { code, .. } if code == "bad-message"));
+
+    // 伺服器的檔案裡沒有明文
+    let mut db = std::fs::read(dir.path().join("r1.e2ee.db")).unwrap();
+    db.extend(std::fs::read(dir.path().join("r1.e2ee.db-wal")).unwrap_or_default());
+    for needle in ["明文時寫的", "加密後", "b 的新筆記", "PNG secret"] {
+        let n = needle.as_bytes();
+        assert!(!db.windows(n.len()).any(|w| w == n), "伺服器上看得到「{needle}」");
+    }
+
+    // 加密過的 blob：ID 由客戶端決定；只有 E2EE 的 room 能用 DELETE
+    let (st, got) = raw(&url, "GET", &format!("/blob/r1/{relay_blob}"), &tb, b"").await;
+    assert_eq!(st, 200);
+    assert_eq!(sd_core::e2ee::open_blob(|g| (g == 1).then_some(wk), &plain_id, &got).unwrap(), png);
+    assert_eq!(raw(&url, "DELETE", &format!("/blob/r1/{relay_blob}"), &tb, b"").await.0, 204);
+    assert_eq!(raw(&url, "GET", &format!("/blob/r1/{relay_blob}"), &tb, b"").await.0, 404);
+
+    // ── 移除 b、換金鑰：連線中的人被斷開，舊世代的紀錄不再收 ──
+    assert_eq!(api(&url, "DELETE", &format!("/api/rooms/r1/members/{idb}"), &ta, "").await.0, 200);
+    let (_, info) = api(&url, "GET", "/api/rooms/r1/e2ee", &ta, "").await;
+    assert_eq!(info["rotate"], true);
+    let wk2 = crypto::generate_key();
+    let body = serde_json::json!({ "generation": 2, "keys": [{ "userId": ida, "public": b64(&ka.public().to_bytes()), "wrapped": b64(&crypto::seal(&ka.public(), &wk2)) }] }).to_string();
+    let (st, out) = api(&url, "POST", "/api/rooms/r1/e2ee/rotate", &ta, &body).await;
+    assert_eq!(st, 200, "{out}");
+    loop {
+        match a.recv().await {
+            Message::Error { code, .. } => {
+                assert_eq!(code, "rekey");
+                break;
+            }
+            _ => continue,
+        }
+    }
+    // 舊的 session 還拿著第 1 代：送出被拒絕
+    let u = type_into(&mut a.ws, "n1", "x");
+    let old_push = a.s.local("n1", &u).unwrap().unwrap();
+    let mut a2 = connect(&url, "r1", &ta, &ida, &ka, a.ws).await;
+    assert_eq!(a2.s.generation(), 2);
+    a2.send(old_push).await;
+    assert!(matches!(a2.recv().await, Message::Error { code, .. } if code == "stale-key"));
+    a2.type_text("n1", "第二代").await;
+    a2.pump().await;
+    assert!(a2.body("n1").ends_with("第二代"));
+}
+
+#[tokio::test]
+async fn v2_client_still_works_on_plaintext_rooms() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop) = start(dir.path()).await;
+    let (ta, _) = signup(&url, "a@example.com").await;
+    let (mut s, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    s.send(Ws::binary(Message::Hello { min: 2, max: 2, room: "plain".into(), client: "v0.13".into() }.encode())).await.unwrap();
+    s.send(Ws::binary(auth(&ta).encode())).await.unwrap();
+    let mut frames = vec![];
+    while let Ok(Some(Ok(Ws::Binary(b)))) = tokio::time::timeout(Duration::from_millis(300), s.next()).await {
+        frames.push(b.to_vec());
+    }
+    let msgs: Vec<Message> = frames.iter().map(|b| Message::decode(b).unwrap()).collect();
+    assert!(matches!(msgs[0], Message::Welcome { version: 2, .. }), "{msgs:?}");
+    assert!(matches!(msgs[1], Message::Access { .. }));
+    assert_eq!(msgs.len(), 2, "v2 的客戶端不會收到 Mode");
+    assert!(frames.iter().all(|b| b[2] == 2), "v2 的客戶端只看得懂版本 byte 是 2 的訊息");
+}

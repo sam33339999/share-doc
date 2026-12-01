@@ -281,6 +281,7 @@ async fn shared_nodes(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(
 
 /// 要分享的節點一定要在檔案樹裡（不能拿任意 ID 去分享）。
 fn require_node(r: &Relay, room: &str, doc: &str) -> Result<(), AuthError> {
+    r.accounts.forbid_guests(room)?;
     match r.node(room, doc) {
         Some(_) => Ok(()),
         None => Err(AuthError { code: "not-found", message: "找不到這一頁".into() }),

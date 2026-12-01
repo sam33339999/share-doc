@@ -15,11 +15,15 @@
 //!   收完時驗證 SHA-256，才存進 room。傳到一半的暫存在 `<data>/uploads/`，一天沒動就刪掉
 //! - 沒人用的 blob 定期清掉（[`Relay::gc_all`]，規則見 `sd_core::gc`：連續 30 天沒有任何筆記、資料列引用才刪）
 //!
-//! 還沒有 E2EE：伺服器看得到內容。
+//! - E2EE 的 room（`rooms.generation > 0`，見 [`keys`]）存在 `<data>/<room>.e2ee.db`：只有密文紀錄和加密過的 blob，
+//!   連線走協定 v3 的 Pull / Push（[`sd_core::e2ee::SealedRoom`]），伺服器看不到內容、也不清 blob（由客戶端用 DELETE 刪）。
+//!   從明文轉換見 [`convert`]。
 
 pub mod access;
 pub mod api;
 pub mod auth;
+pub mod convert;
+pub mod keys;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -41,8 +45,9 @@ use sd_core::blob::{blob_id, is_valid_blob_id};
 use futures_util::{SinkExt, StreamExt};
 use sd_core::sync::{negotiate, Message};
 use sd_core::workspace::is_valid_doc_id;
+use sd_core::e2ee::SealedRoom;
 use sd_core::Workspace;
-use sd_storage::SqliteStore;
+use sd_storage::{SqliteSealedStore, SqliteStore};
 use access::Access;
 use auth::{Accounts, Change, Registration, Role, User};
 use tokio::net::TcpListener;
@@ -69,8 +74,58 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 type Broadcast = (u64, Option<String>, Arc<Vec<u8>>);
 
 struct Room {
-    ws: Mutex<Workspace>,
+    data: Mutex<RoomData>,
     tx: broadcast::Sender<Broadcast>,
+}
+
+/// room 的正本：明文（伺服器有完整的 Workspace）或 E2EE（只有密文）。
+#[allow(clippy::large_enum_variant)] // 每個 room 只有一份，不值得多一層 Box
+pub(crate) enum RoomData {
+    Plain(Workspace),
+    Sealed(SealedRoom),
+}
+
+impl Room {
+    fn lock(&self) -> std::sync::MutexGuard<'_, RoomData> {
+        self.data.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+fn not_plain() -> sd_core::Error {
+    sd_core::Error::Invalid("端對端加密的工作區，伺服器看不到內容".into())
+}
+
+impl RoomData {
+    fn list_blobs(&mut self) -> sd_core::Result<Vec<String>> {
+        match self {
+            RoomData::Plain(ws) => ws.list_blobs(),
+            RoomData::Sealed(r) => r.store.list_blobs(),
+        }
+    }
+    fn get_blob(&mut self, id: &str) -> sd_core::Result<Option<(String, Vec<u8>)>> {
+        match self {
+            RoomData::Plain(ws) => ws.get_blob(id),
+            RoomData::Sealed(r) => Ok(r.store.get_blob(id)?.map(|d| ("application/octet-stream".to_owned(), d))),
+        }
+    }
+    fn has_blob(&mut self, id: &str) -> sd_core::Result<bool> {
+        match self {
+            RoomData::Plain(ws) => ws.has_blob(id),
+            RoomData::Sealed(r) => r.store.has_blob(id),
+        }
+    }
+    /// 明文：ID 必須是內容的 SHA-256。E2EE：ID 由客戶端決定（加密過的內容沒辦法驗證）。
+    fn put_blob(&mut self, id: &str, data: &[u8], mime: &str) -> Result<(), String> {
+        match self {
+            RoomData::Plain(ws) => {
+                if blob_id(data) != id {
+                    return Err("內容跟 blob ID（SHA-256）不符".into());
+                }
+                ws.put_blob(data, mime).map(|_| ()).map_err(|e| e.to_string())
+            }
+            RoomData::Sealed(r) => r.store.put_blob(id, data).map_err(|e| e.to_string()),
+        }
+    }
 }
 
 /// 給 WebSocket 連線的通知：權限改了。
@@ -97,6 +152,10 @@ pub struct Relay {
     conns: Mutex<HashMap<u64, Conn>>,
     /// 正在處理的分段上傳（`room/id`）：同一個 blob 同時只讓一個請求寫。
     uploading: Mutex<HashSet<String>>,
+    /// 每個明文 room 收到幾次修改（轉換成 E2EE 時，用來確認轉換期間沒有人改過）。
+    writes: Mutex<HashMap<String, u64>>,
+    /// 正在轉換成 E2EE 的 room：開始時的修改次數。
+    converting: Mutex<HashMap<String, u64>>,
 }
 
 impl Relay {
@@ -110,18 +169,20 @@ impl Relay {
             next_conn: AtomicU64::new(1),
             conns: Mutex::new(HashMap::new()),
             uploading: Mutex::new(HashSet::new()),
+            writes: Mutex::new(HashMap::new()),
+            converting: Mutex::new(HashMap::new()),
         }))
     }
 
     /// 讀 room 的檔案樹做一件事（給 API 用：檢查要分享的節點存在、算訪客看得到的頁面）。
     pub(crate) fn with_tree<T>(&self, room: &str, f: impl FnOnce(&mut Workspace) -> T) -> Result<T, String> {
         let r = self.room(room)?;
-        let out = {
-            let mut ws = r.ws.lock().unwrap_or_else(|p| p.into_inner());
-            f(&mut ws)
+        let out = match &mut *r.lock() {
+            RoomData::Plain(ws) => Ok(f(ws)),
+            RoomData::Sealed(_) => Err(not_plain().to_string()),
         };
         self.release(room, &r);
-        Ok(out)
+        out
     }
 
     /// 檔案樹裡的某個節點（kind, title）。
@@ -146,6 +207,7 @@ impl Relay {
                     // 被移除時如果還有分享給他的頁面，就變成訪客；都沒有了 Recompute 會斷線
                     Change::Role { room, user_id, .. } if *room == conn.room && *user_id == conn.user_id => Control::Recompute,
                     Change::Grants { room } if *room == conn.room => Control::Recompute,
+                    Change::Rekey { room } if *room == conn.room => Control::Close { code: "rekey", message: "工作區的金鑰換了，重新連線" },
                     Change::Token { hash } if *hash == conn.token_hash => Control::Close { code: "auth", message: "已經登出，請重新登入" },
                     _ => continue,
                 };
@@ -160,11 +222,57 @@ impl Relay {
             return Ok(r.clone());
         }
         std::fs::create_dir_all(&self.data).map_err(|e| format!("無法建立資料夾：{e}"))?;
-        let store = SqliteStore::open(self.data.join(format!("{id}.db"))).map_err(|e| e.to_string())?;
+        let data = if self.accounts.generation(id).map_err(|e| e.message)? > 0 {
+            RoomData::Sealed(SealedRoom::new(Box::new(SqliteSealedStore::open(self.sealed_path(id)).map_err(|e| e.to_string())?)))
+        } else {
+            RoomData::Plain(Workspace::open(Box::new(SqliteStore::open(self.data.join(format!("{id}.db"))).map_err(|e| e.to_string())?)))
+        };
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
-        let room = Arc::new(Room { ws: Mutex::new(Workspace::open(Box::new(store))), tx });
+        let room = Arc::new(Room { data: Mutex::new(data), tx });
         rooms.insert(id.to_owned(), room.clone());
         Ok(room)
+    }
+
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        &self.data
+    }
+
+    pub(crate) fn converting(&self, room: &str, since: Option<u64>) {
+        let mut m = self.converting.lock().unwrap_or_else(|p| p.into_inner());
+        match since {
+            Some(n) => m.insert(room.to_owned(), n),
+            None => m.remove(room),
+        };
+    }
+
+    pub(crate) fn converting_since(&self, room: &str) -> Option<u64> {
+        self.converting.lock().unwrap_or_else(|p| p.into_inner()).get(room).copied()
+    }
+
+    fn wrote(&self, room: &str) {
+        *self.writes.lock().unwrap_or_else(|p| p.into_inner()).entry(room.to_owned()).or_default() += 1;
+    }
+
+    pub(crate) fn writes(&self, room: &str) -> u64 {
+        self.writes.lock().unwrap_or_else(|p| p.into_inner()).get(room).copied().unwrap_or(0)
+    }
+
+    /// 把 room 從記憶體拿掉（轉換成 E2EE 之後，下次用到時重新打開成新的格式）。
+    pub(crate) fn evict(&self, id: &str) {
+        self.rooms.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+    }
+
+    /// 斷開某個 room 的所有連線（不是錯誤：客戶端會重連）。
+    pub(crate) fn kick(&self, room: &str, code: &'static str, message: &'static str) {
+        for c in self.conns.lock().unwrap_or_else(|p| p.into_inner()).values() {
+            if c.room == room {
+                let _ = c.ctl.send(Control::Close { code, message });
+            }
+        }
+    }
+
+    pub(crate) fn sealed_path(&self, id: &str) -> PathBuf {
+        self.data.join(format!("{id}.e2ee.db"))
     }
 
     /// 沒有人在用的時候，把 room 從記憶體卸下（資料已經在 SQLite 裡）。
@@ -199,9 +307,17 @@ impl Relay {
     pub fn gc_all(&self, now_ms: i64, grace_ms: i64) -> Vec<(String, Result<sd_core::gc::BlobGcReport, String>)> {
         let mut out = vec![];
         for id in self.room_ids() {
+            // 已經轉成 E2EE 的 room：明文的檔案是轉換時沒刪掉的（例如 Windows 上還開著），現在刪
+            if self.accounts.generation(&id).unwrap_or(0) > 0 {
+                convert::remove_plain_files(&self.data, &id);
+                continue;
+            }
             let r = match self.room(&id) {
                 Ok(room) => {
-                    let res = room.ws.lock().unwrap_or_else(|p| p.into_inner()).gc_blobs(now_ms, grace_ms).map_err(|e| e.to_string());
+                    let res = match &mut *room.lock() {
+                        RoomData::Plain(ws) => ws.gc_blobs(now_ms, grace_ms).map_err(|e| e.to_string()),
+                        RoomData::Sealed(_) => Err(not_plain().to_string()),
+                    };
                     self.release(&id, &room);
                     res
                 }
@@ -265,9 +381,10 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/sync", get(upgrade))
         .route("/blob/{room}", get(list_blobs))
-        .route("/blob/{room}/{id}", get(get_blob).put(put_blob))
+        .route("/blob/{room}/{id}", get(get_blob).put(put_blob).delete(delete_blob))
         .route("/blob/{room}/{id}/upload", get(upload_status).merge(put(put_chunk).layer(DefaultBodyLimit::max(MAX_CHUNK))))
         .merge(api::routes())
+        .merge(convert::routes())
         .layer(DefaultBodyLimit::max(MAX_PUT))
         .layer(axum::middleware::from_fn(cors))
         .with_state(relay)
@@ -317,15 +434,12 @@ fn room_access(relay: &Relay, headers: &HeaderMap, room: &str, need: Role) -> Re
 }
 
 /// 對某個 room 的正本做一件事（沒有 WebSocket 連線時，做完就從記憶體卸下）。
-fn with_room<T>(relay: &Relay, room: &str, f: impl FnOnce(&mut Workspace) -> sd_core::Result<T>) -> Result<T, Response> {
+fn with_room<T>(relay: &Relay, room: &str, f: impl FnOnce(&mut RoomData) -> sd_core::Result<T>) -> Result<T, Response> {
     if !is_valid_doc_id(room) {
         return Err(bad(StatusCode::BAD_REQUEST, "room ID 只能有英數字、-、_、:"));
     }
     let r = relay.room(room).map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let out = {
-        let mut ws = r.ws.lock().unwrap_or_else(|p| p.into_inner());
-        f(&mut ws)
-    };
+    let out = f(&mut r.lock());
     relay.release(room, &r);
     out.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
@@ -365,12 +479,28 @@ async fn put_blob(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(Strin
     if let Err(r) = room_access(&relay, &headers, &room, Role::Editor) {
         return r;
     }
-    if blob_id(&body) != id {
-        return bad(StatusCode::BAD_REQUEST, "內容跟 blob ID（SHA-256）不符");
-    }
     let mime = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).filter(|m| m.len() <= 100 && !m.is_empty()).unwrap_or("application/octet-stream").to_owned();
-    match with_room(&relay, &room, |ws| ws.put_blob(&body, &mime)) {
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+    match with_room(&relay, &room, |d| Ok(d.put_blob(&id, &body, &mime))) {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => bad(StatusCode::BAD_REQUEST, e),
+        Err(r) => r,
+    }
+}
+
+/// 刪掉一個 blob（只有 E2EE 的 room：伺服器看不到誰在用，由客戶端判斷沒人用了再刪）。
+async fn delete_blob(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>, headers: HeaderMap) -> Response {
+    if let Err(r) = check_ids(&room, &id) {
+        return r;
+    }
+    if let Err(r) = room_access(&relay, &headers, &room, Role::Editor) {
+        return r;
+    }
+    match with_room(&relay, &room, |d| match d {
+        RoomData::Sealed(r) => r.store.delete_blob(&id).map(Some),
+        RoomData::Plain(_) => Ok(None),
+    }) {
+        Ok(Some(_)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(None) => bad(StatusCode::METHOD_NOT_ALLOWED, "明文的工作區由伺服器自己清掉沒人用的 blob"),
         Err(r) => r,
     }
 }
@@ -472,11 +602,9 @@ fn write_chunk(relay: &Relay, room: &str, id: &str, offset: u64, size: u64, mime
         Ok(d) => d,
         Err(e) => return io(e),
     };
-    if blob_id(&data) != id {
-        return bad(StatusCode::BAD_REQUEST, "內容跟 blob ID（SHA-256）不符，請重新上傳");
-    }
-    match with_room(relay, room, |ws| ws.put_blob(&data, mime)) {
-        Ok(_) => upload_json(StatusCode::OK, size, true),
+    match with_room(relay, room, |d| Ok(d.put_blob(id, &data, mime))) {
+        Ok(Ok(())) => upload_json(StatusCode::OK, size, true),
+        Ok(Err(e)) => bad(StatusCode::BAD_REQUEST, format!("{e}，請重新上傳")),
         Err(r) => r,
     }
 }
@@ -547,9 +675,14 @@ type Sink = futures_util::stream::SplitSink<WebSocket, WsMessage>;
 /// 重新計算能存取的文件。變了就送新的 Access；新看得到的文件送完整內容（例如分享的資料夾底下多了一篇）。
 /// 回傳 false = 什麼都看不到了，連線要結束。
 async fn refresh(sink: &mut Sink, room: &Room, access: &mut Access, role: Option<Role>, grants: &[(String, Role)]) -> Result<bool, String> {
-    let (next, fresh) = {
-        let mut ws = room.ws.lock().unwrap_or_else(|p| p.into_inner());
-        let next = Access::compute(&mut ws, role, grants);
+    let (next, fresh) = 'compute: {
+        let mut data = room.lock();
+        let ws = match &mut *data {
+            RoomData::Plain(ws) => ws,
+            // E2EE：沒有訪客，只看工作區角色
+            RoomData::Sealed(_) => break 'compute (role.map(Access::member).unwrap_or_default(), vec![]),
+        };
+        let next = Access::compute(ws, role, grants);
         let mut fresh = vec![];
         if next.guest() {
             for doc in next.docs.keys().filter(|d| !access.can_read(d)) {
@@ -584,6 +717,38 @@ async fn refresh(sink: &mut Sink, room: &Room, access: &mut Access, role: Option
         sink.send(WsMessage::Binary(m.encode().into())).await.map_err(|e| e.to_string())?;
     }
     Ok(true)
+}
+
+/// E2EE room 收到的一則訊息：回傳（要回給這條連線的, 要轉播的（文件 ID, 編碼好的訊息））或錯誤（code, 訊息）。
+#[allow(clippy::type_complexity)]
+fn sealed_message(room: &Room, access: &Access, user: &User, generation: u32, msg: Message) -> Result<(Vec<Vec<u8>>, Option<(String, Vec<u8>)>), (&'static str, String)> {
+    let mut data = room.lock();
+    let RoomData::Sealed(r) = &mut *data else { unreachable!() };
+    let rejected = |e: sd_core::Error| ("rejected", e.to_string());
+    match msg {
+        Message::Pull { docs } => {
+            let out = r.pull(&docs, |d| access.can_read(d)).map_err(rejected)?;
+            Ok((out.iter().map(Message::encode).collect(), None))
+        }
+        Message::Push { doc, id, sealed } => {
+            if !access.can_write(&doc) {
+                return Err(if access.can_read(&doc) { ("read-only", "你只能檢視這份文件，修改沒有儲存".into()) } else { ("forbidden-doc", "你沒有這份文件的權限".into()) });
+            }
+            let (seq, pending) = r.push(&doc, sealed, &user.id, generation).map_err(|e| ("stale-key", e.to_string()))?;
+            let entry = r.store.entries_after(&doc, seq - 1).map_err(rejected)?;
+            let ack = Message::Ack { id, doc: doc.clone(), seq, pending }.encode();
+            let entries = Message::Entries { doc: doc.clone(), snapshot: None, entries: entry, pending }.encode();
+            Ok((vec![ack], Some((doc, entries))))
+        }
+        Message::Snapshot { doc, upto, sealed } => {
+            if !access.can_write(&doc) {
+                return Err(("read-only", "你只能檢視這份文件".into()));
+            }
+            r.snapshot(&doc, upto, sealed, &user.id, generation).map_err(rejected)?;
+            Ok((vec![], None))
+        }
+        _ => Err(("bad-message", "端對端加密的工作區要用 Pull / Push（協定 v3）".into())),
+    }
 }
 
 /// 等下一則 binary 訊息（給握手用）。
@@ -637,10 +802,17 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
     };
 
     let room = relay.room(&room_id)?;
-    // 能存取哪些文件（單篇權限）：連上時算一次，檔案樹、資料庫、權限改變時重算
-    let mut access = {
-        let mut ws = room.ws.lock().unwrap_or_else(|p| p.into_inner());
-        Access::compute(&mut ws, role, &grants)
+    let generation = relay.accounts.generation(&room_id).unwrap_or(0);
+    let sealed = matches!(*room.lock(), RoomData::Sealed(_));
+    if sealed && version < 3 {
+        let _ = sink.send(error("version", "這個工作區已經開啟端對端加密，請更新 App")).await;
+        relay.release(&room_id, &room);
+        return Err("E2EE 的 room 需要協定 v3".into());
+    }
+    // 能存取哪些文件（單篇權限）：連上時算一次，檔案樹、資料庫、權限改變時重算。E2EE 的 room 沒有訪客
+    let mut access = match &mut *room.lock() {
+        RoomData::Plain(ws) => Access::compute(ws, role, &grants),
+        RoomData::Sealed(_) => role.map(Access::member).unwrap_or_default(),
     };
     if access.is_empty() {
         let _ = sink.send(error("forbidden", "分享給你的頁面已經不在了")).await;
@@ -656,7 +828,11 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
     let mut rx = room.tx.subscribe();
     let welcome = async {
         sink.send(WsMessage::Binary(Message::Welcome { version, room: room_id.clone() }.encode().into())).await?;
-        sink.send(WsMessage::Binary(access.message().encode().into())).await
+        sink.send(WsMessage::Binary(access.message().encode().into())).await?;
+        if version >= 3 {
+            sink.send(WsMessage::Binary(Message::Mode { generation }.encode().into())).await?;
+        }
+        Ok::<(), axum::Error>(())
     };
     if let Err(e) = welcome.await {
         relay.conns.lock().unwrap_or_else(|p| p.into_inner()).remove(&me);
@@ -689,6 +865,31 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                         }
                         continue;
                     }
+                    _ if sealed => {
+                        match sealed_message(&room, &access, &user, generation, msg) {
+                            Ok((replies, broadcast)) => {
+                                if let Some((doc, data)) = broadcast {
+                                    let _ = room.tx.send((me, Some(doc), Arc::new(data)));
+                                }
+                                let mut failed = None;
+                                for r in replies {
+                                    if let Err(e) = sink.send(WsMessage::Binary(r.into())).await {
+                                        failed = Some(e.to_string());
+                                        break;
+                                    }
+                                }
+                                if let Some(e) = failed {
+                                    break Err(e);
+                                }
+                            }
+                            Err((code, message)) => {
+                                if let Err(e) = sink.send(error(code, message)).await {
+                                    break Err(e.to_string());
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     Message::SyncStep1 { doc, .. } if !access.can_read(doc) => continue,
                     Message::Update { doc, .. } | Message::SyncStep2 { doc, .. } if !access.can_write(doc) => {
                         // 只能檢視（或根本看不到）：不套用、不轉播
@@ -701,10 +902,13 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                     _ => {}
                 }
                 // 正本的修改在鎖裡同步完成（SQLite 寫入很短），不跨 await
-                let outcome = {
-                    let mut ws = room.ws.lock().unwrap_or_else(|p| p.into_inner());
-                    ws.sync_handle(msg)
+                let outcome = match &mut *room.lock() {
+                    RoomData::Plain(ws) => ws.sync_handle(msg),
+                    RoomData::Sealed(_) => unreachable!("E2EE 的訊息在上面處理"),
                 };
+                if outcome.as_ref().is_ok_and(|o| !o.applied.is_empty()) {
+                    relay.wrote(&room_id);
+                }
                 match outcome {
                     Ok(o) => {
                         let affected = o.applied.iter().any(|(d, _)| access.affected_by(d));

@@ -66,6 +66,8 @@ impl Client {
             Message::Access { role, docs } => (role, docs),
             other => panic!("預期 Access，收到 {other:?}"),
         };
+        // v3：接著是工作區的模式（這些測試都是明文的工作區）
+        assert_eq!(c.recv().await, Message::Mode { generation: 0 });
         let manifest = c.ws.sync_manifest().unwrap();
         c.send(manifest).await;
         (c, role, docs)

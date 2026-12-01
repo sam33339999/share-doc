@@ -5,6 +5,9 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 use sd_core::{Error, Result, Store};
 
+pub mod sealed;
+pub use sealed::SqliteSealedStore;
+
 pub struct SqliteStore {
     conn: Connection,
 }

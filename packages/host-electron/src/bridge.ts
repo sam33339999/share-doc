@@ -95,6 +95,16 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(m)) throw new TypeError(`不支援的 method：${m}`)
       return backend.relayCall(str(args[0], 'url'), m as 'GET', str(args[2], 'path'), args[3])
     }
+    case 'e2eeStatus':
+      return backend.e2eeStatus(str(args[0], 'url'))
+    case 'e2eeSetup':
+      return backend.e2eeSetup(str(args[0], 'url'))
+    case 'e2eeRestore':
+      return backend.e2eeRestore(str(args[0], 'url'), str(args[1], 'code'))
+    case 'e2eeEnable':
+      return backend.e2eeEnable()
+    case 'e2eeTokenKey':
+      return backend.e2eeTokenKey(str(args[0], 'url'), str(args[1], 'tokenId'))
     case 'sendAwareness':
       return backend.sendAwareness(bytes(args[0], 'payload'))
     case 'backlinks':

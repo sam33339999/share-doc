@@ -2,6 +2,7 @@
 //! JS 開啟 workspace 時用 `hydrate` 載入資料；`applyUpdate` 成功後，JS 再把 update 寫進 IndexedDB。
 
 use js_sys::{Array, Uint8Array};
+use sd_core::engine::{self, SyncEngine};
 use sd_core::{NullStore, Workspace};
 use wasm_bindgen::prelude::*;
 
@@ -12,13 +13,15 @@ fn js_err(e: sd_core::Error) -> JsError {
 #[wasm_bindgen]
 pub struct WasmWorkspace {
     inner: Workspace,
+    /// 同步引擎（E2EE 的 session）。
+    engine: SyncEngine,
 }
 
 #[wasm_bindgen]
 impl WasmWorkspace {
     #[wasm_bindgen(constructor)]
     pub fn new() -> WasmWorkspace {
-        WasmWorkspace { inner: Workspace::open(Box::new(NullStore)) }
+        WasmWorkspace { inner: Workspace::open(Box::new(NullStore)), engine: SyncEngine::new() }
     }
 
     /// 載入 IndexedDB 裡的快照和 update（Uint8Array 陣列），不會觸發持久化。
@@ -117,7 +120,7 @@ impl WasmWorkspace {
 
     #[wasm_bindgen(js_name = syncManifest)]
     pub fn sync_manifest(&mut self) -> Result<Vec<u8>, JsError> {
-        Ok(self.inner.sync_manifest().map_err(js_err)?.encode())
+        self.engine.manifest(&mut self.inner).map_err(js_err)
     }
 
     /// 處理伺服器送來的訊息。回傳 { kind, version?, code?, message?, payload?, replies: Uint8Array[], applied: [docId, Uint8Array][] }；
@@ -131,7 +134,11 @@ impl WasmWorkspace {
         };
         let replies = Array::new();
         let applied = Array::new();
-        match self.inner.sync_receive(data).map_err(js_err)? {
+        match self.engine.receive(&mut self.inner, data).map_err(js_err)? {
+            Received::Mode { generation } => {
+                set("kind", &"mode".into());
+                set("generation", &JsValue::from(generation));
+            }
             Received::Welcome { version } => {
                 set("kind", &"welcome".into());
                 set("version", &JsValue::from(version));
@@ -175,15 +182,70 @@ impl WasmWorkspace {
         Ok(o)
     }
 
+    /// 本地的修改要送出的訊息。E2EE 還不能送時回傳 undefined（但會記住有沒送出的修改，離線時也要呼叫）。
     #[wasm_bindgen(js_name = syncEncodeUpdate)]
-    pub fn sync_encode_update(&self, doc_id: &str, update: &[u8]) -> Vec<u8> {
-        sd_core::sync::Message::Update { doc: doc_id.to_owned(), update: update.to_vec() }.encode()
+    pub fn sync_encode_update(&mut self, doc_id: &str, update: &[u8]) -> Result<Option<Vec<u8>>, JsError> {
+        self.engine.encode_update(doc_id, update).map_err(js_err)
     }
 
-    /// 游標、在線狀態：payload 由 JS 編碼（Relay 不解讀，直接轉播給同一個 room 的其他連線）。
+    /// 游標、在線狀態：payload 由 JS 編碼（E2EE 時文件 ID 之後的部分會加密）。
     #[wasm_bindgen(js_name = syncEncodeAwareness)]
-    pub fn sync_encode_awareness(&self, payload: &[u8]) -> Vec<u8> {
-        sd_core::sync::Message::Awareness { payload: payload.to_vec() }.encode()
+    pub fn sync_encode_awareness(&mut self, payload: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.engine.encode_awareness(payload).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = syncDisconnected)]
+    pub fn sync_disconnected(&mut self) {
+        self.engine.disconnected();
+    }
+
+    // ── E2EE（金鑰都是 base64） ──
+
+    /// 開始 E2EE 的同步（參數見 napi 的同名函式）。回傳目前的世代。
+    #[wasm_bindgen(js_name = e2eeStart)]
+    pub fn e2ee_start(&mut self, room: &str, me: &str, account: &str, state: &[u8], keys: &str) -> Result<u32, JsError> {
+        let account = engine::unb64(account).map_err(js_err)?;
+        self.engine.start_e2ee(room, me, &account, state, keys).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = e2eeStop)]
+    pub fn e2ee_stop(&mut self) {
+        self.engine.stop_e2ee();
+    }
+
+    #[wasm_bindgen(js_name = e2eePull)]
+    pub fn e2ee_pull(&mut self) -> Result<Vec<u8>, JsError> {
+        self.engine.pull(&mut self.inner).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = e2eeTakeState)]
+    pub fn e2ee_take_state(&mut self) -> Option<Vec<u8>> {
+        self.engine.take_state()
+    }
+
+    #[wasm_bindgen(js_name = e2eeGenerations)]
+    pub fn e2ee_generations(&self) -> Vec<u32> {
+        self.engine.generations()
+    }
+
+    #[wasm_bindgen(js_name = e2eeWorkspaceKey)]
+    pub fn e2ee_workspace_key(&self, generation: u32) -> Option<String> {
+        self.engine.workspace_key(generation).map(|k| engine::b64(&k))
+    }
+
+    #[wasm_bindgen(js_name = e2eeBlobRelayId)]
+    pub fn e2ee_blob_relay_id(&self, plain_id: &str) -> Result<String, JsError> {
+        self.engine.blob_relay_id(plain_id).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = e2eeSealBlob)]
+    pub fn e2ee_seal_blob(&self, plain_id: &str, data: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.engine.seal_blob(plain_id, data).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = e2eeOpenBlob)]
+    pub fn e2ee_open_blob(&self, plain_id: &str, sealed: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.engine.open_blob(plain_id, sealed).map_err(js_err)
     }
 
     /// 匯出：回傳 [files: [path, Uint8Array][], assets: [blobId, path][]]。`mimes` 是 {blobId: mime} 的 JSON。
@@ -260,4 +322,54 @@ pub fn plan_import(files: Array) -> Result<Array, JsError> {
     out.push(&blobs);
     out.push(&JsValue::from_str(&report.to_string()));
     Ok(out)
+}
+
+// ── E2EE 的金鑰管理（不需要 workspace；金鑰都是 base64） ──
+
+/// 新的帳號金鑰：{ secret, public, recoveryCode, backup, fingerprint } 的 JSON。
+#[wasm_bindgen(js_name = cryptoNewAccount)]
+pub fn crypto_new_account() -> String {
+    serde_json::to_string(&engine::new_account()).expect("JSON 編碼不會失敗")
+}
+
+/// 用恢復碼解開備份，回傳 [私鑰, 公鑰]。
+#[wasm_bindgen(js_name = cryptoRestoreAccount)]
+pub fn crypto_restore_account(backup: &str, code: &str) -> Result<Vec<String>, JsError> {
+    let (s, p) = engine::restore_account(backup, code).map_err(js_err)?;
+    Ok(vec![s, p])
+}
+
+#[wasm_bindgen(js_name = cryptoPublicOf)]
+pub fn crypto_public_of(secret: &str) -> Result<String, JsError> {
+    engine::public_of(secret).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = cryptoFingerprint)]
+pub fn crypto_fingerprint(public: &str) -> Result<String, JsError> {
+    engine::fingerprint(public).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = cryptoNewWorkspaceKey)]
+pub fn crypto_new_workspace_key() -> String {
+    engine::new_workspace_key()
+}
+
+#[wasm_bindgen(js_name = cryptoWrapKey)]
+pub fn crypto_wrap_key(public: &str, key: &str) -> Result<String, JsError> {
+    engine::wrap_key(public, key).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = e2eeSealSnapshot)]
+pub fn e2ee_seal_snapshot(room: &str, me: &str, account: &str, workspace_key: &str, doc: &str, state: &[u8]) -> Result<Vec<u8>, JsError> {
+    engine::seal_snapshot(room, me, account, workspace_key, doc, state).map_err(js_err)
+}
+
+#[wasm_bindgen(js_name = e2eeBlobRelayIdWith)]
+pub fn e2ee_blob_relay_id_with(workspace_key: &str, plain_id: &str) -> Result<String, JsError> {
+    Ok(engine::seal_blob_with(workspace_key, plain_id, &[]).map_err(js_err)?.0)
+}
+
+#[wasm_bindgen(js_name = e2eeSealBlobDataWith)]
+pub fn e2ee_seal_blob_data_with(workspace_key: &str, plain_id: &str, data: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(engine::seal_blob_with(workspace_key, plain_id, data).map_err(js_err)?.1)
 }

@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
+use sd_core::engine::{self, SyncEngine};
 use sd_core::Workspace;
 use sd_storage::SqliteStore;
 
@@ -73,6 +74,8 @@ pub struct JsSyncReceived {
     pub role: Option<String>,
     /// kind = "access"：單篇層級的權限。
     pub docs: Option<Vec<JsDocAccess>>,
+    /// kind = "mode"：0 = 明文，其他 = E2EE 的金鑰世代（協定 v3）。
+    pub generation: Option<u32>,
 }
 
 #[napi(object)]
@@ -134,6 +137,8 @@ impl Task for GifTask {
 #[napi]
 pub struct NativeWorkspace {
     inner: Mutex<Workspace>,
+    /// 同步引擎（E2EE 的 session）。要同時鎖兩個時，先鎖 engine 再鎖 inner。
+    engine: Mutex<SyncEngine>,
 }
 
 #[napi]
@@ -142,18 +147,22 @@ impl NativeWorkspace {
     #[napi(factory)]
     pub fn open(path: String) -> Result<Self> {
         let store = SqliteStore::open(path).map_err(to_napi)?;
-        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))) })
+        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))), engine: Mutex::new(SyncEngine::new()) })
     }
 
     /// 只存在記憶體裡的 workspace（測試用）。
     #[napi(factory)]
     pub fn open_in_memory() -> Result<Self> {
         let store = SqliteStore::open_in_memory().map_err(to_napi)?;
-        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))) })
+        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))), engine: Mutex::new(SyncEngine::new()) })
     }
 
     fn ws(&self) -> std::sync::MutexGuard<'_, Workspace> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn engine(&self) -> std::sync::MutexGuard<'_, SyncEngine> {
+        self.engine.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     #[napi]
@@ -247,18 +256,25 @@ impl NativeWorkspace {
         sd_core::sync::auth(&token).encode().into()
     }
 
-    /// 所有文件的 state vector（收到 Welcome 之後送出）。
+    /// 所有文件的 state vector（明文：收到 Welcome / Mode 之後送出）。
     #[napi]
     pub fn sync_manifest(&self) -> Result<Buffer> {
-        Ok(self.ws().sync_manifest().map_err(to_napi)?.encode().into())
+        let mut e = self.engine();
+        Ok(e.manifest(&mut self.ws()).map_err(to_napi)?.into())
     }
 
     /// 處理伺服器送來的訊息；套用的 update 已經寫進 SQLite。
     #[napi]
     pub fn sync_receive(&self, data: Buffer) -> Result<JsSyncReceived> {
         use sd_core::sync::Received;
-        let mut r = JsSyncReceived { kind: String::new(), version: None, code: None, message: None, payload: None, replies: vec![], applied: vec![], role: None, docs: None };
-        match self.ws().sync_receive(&data).map_err(to_napi)? {
+        let mut r = JsSyncReceived { kind: String::new(), version: None, code: None, message: None, payload: None, replies: vec![], applied: vec![], role: None, docs: None, generation: None };
+        let mut e = self.engine();
+        let received = e.receive(&mut self.ws(), &data).map_err(to_napi)?;
+        match received {
+            Received::Mode { generation } => {
+                r.kind = "mode".into();
+                r.generation = Some(generation);
+            }
             Received::Welcome { version } => {
                 r.kind = "welcome".into();
                 r.version = Some(version as u32);
@@ -286,16 +302,79 @@ impl NativeWorkspace {
         Ok(r)
     }
 
-    /// 把本地的 update 包成要送出的訊息。
+    /// 把本地的 update 包成要送出的訊息。E2EE 還不能送（還沒 Pull 完、只能檢視）時回傳 null，但會記住有沒送出的修改，
+    /// 所以離線時也要呼叫。
     #[napi]
-    pub fn sync_encode_update(&self, doc_id: String, update: Buffer) -> Buffer {
-        sd_core::sync::Message::Update { doc: doc_id, update: update.to_vec() }.encode().into()
+    pub fn sync_encode_update(&self, doc_id: String, update: Buffer) -> Result<Option<Buffer>> {
+        Ok(self.engine().encode_update(&doc_id, &update).map_err(to_napi)?.map(Into::into))
     }
 
-    /// 游標、在線狀態：payload 由 JS 編碼（Relay 不解讀，直接轉播給同一個 room 的其他連線）。
+    /// 游標、在線狀態：payload 由 JS 編碼（E2EE 時文件 ID 之後的部分會加密）。
     #[napi]
-    pub fn sync_encode_awareness(&self, payload: Buffer) -> Buffer {
-        sd_core::sync::Message::Awareness { payload: payload.to_vec() }.encode().into()
+    pub fn sync_encode_awareness(&self, payload: Buffer) -> Result<Buffer> {
+        Ok(self.engine().encode_awareness(&payload).map_err(to_napi)?.into())
+    }
+
+    /// 斷線（E2EE：下次連上重新 Pull）。
+    #[napi]
+    pub fn sync_disconnected(&self) {
+        self.engine().disconnected();
+    }
+
+    // ── E2EE（設計見 docs/architecture.md 第 6 節；金鑰都是 base64） ──
+
+    /// 開始 E2EE 的同步：`account` 是帳號私鑰，`state` 是上次 e2eeTakeState 存的，`keys` 是 Relay 的 /api/rooms/{room}/e2ee。
+    /// 回傳目前的世代；還沒拿到金鑰時丟出含 "e2ee-no-key" 的錯誤。
+    #[napi(js_name = "e2eeStart")]
+    pub fn e2ee_start(&self, room: String, me: String, account: String, state: Buffer, keys: String) -> Result<u32> {
+        let account = engine::unb64(&account).map_err(to_napi)?;
+        self.engine().start_e2ee(&room, &me, &account, &state, &keys).map_err(to_napi)
+    }
+
+    #[napi(js_name = "e2eeStop")]
+    pub fn e2ee_stop(&self) {
+        self.engine().stop_e2ee();
+    }
+
+    /// 連上 E2EE 的 room 後送的 Pull。
+    #[napi(js_name = "e2eePull")]
+    pub fn e2ee_pull(&self) -> Result<Buffer> {
+        let mut e = self.engine();
+        Ok(e.pull(&mut self.ws()).map_err(to_napi)?.into())
+    }
+
+    /// 同步狀態有變的話回傳要存的內容。
+    #[napi(js_name = "e2eeTakeState")]
+    pub fn e2ee_take_state(&self) -> Option<Buffer> {
+        self.engine().take_state().map(Into::into)
+    }
+
+    /// 有哪幾代的工作區金鑰。
+    #[napi(js_name = "e2eeGenerations")]
+    pub fn e2ee_generations(&self) -> Vec<u32> {
+        self.engine().generations()
+    }
+
+    /// 某一代的工作區金鑰（補包、換金鑰用）。
+    #[napi(js_name = "e2eeWorkspaceKey")]
+    pub fn e2ee_workspace_key(&self, generation: u32) -> Option<String> {
+        self.engine().workspace_key(generation).map(|k| engine::b64(&k))
+    }
+
+    #[napi(js_name = "e2eeBlobRelayId")]
+    pub fn e2ee_blob_relay_id(&self, plain_id: String) -> Result<String> {
+        self.engine().blob_relay_id(&plain_id).map_err(to_napi)
+    }
+
+    #[napi(js_name = "e2eeSealBlob")]
+    pub fn e2ee_seal_blob(&self, plain_id: String, data: Buffer) -> Result<Buffer> {
+        Ok(self.engine().seal_blob(&plain_id, &data).map_err(to_napi)?.into())
+    }
+
+    /// 解開 blob 並確認內容雜湊等於 ID。
+    #[napi(js_name = "e2eeOpenBlob")]
+    pub fn e2ee_open_blob(&self, plain_id: String, sealed: Buffer) -> Result<Buffer> {
+        Ok(self.engine().open_blob(&plain_id, &sealed).map_err(to_napi)?.into())
     }
 
     /// 匯出整個 workspace（asset 的內容由 JS 另外寫入）。
@@ -350,4 +429,57 @@ impl NativeWorkspace {
             .map_err(to_napi)?
             .map(|(mime, data)| JsBlob { mime, data: data.into() }))
     }
+}
+
+// ── E2EE 的金鑰管理（不需要 workspace；金鑰都是 base64） ──
+
+/// 新的帳號金鑰：{ secret, public, recoveryCode, backup, fingerprint } 的 JSON。
+#[napi]
+pub fn crypto_new_account() -> String {
+    serde_json::to_string(&engine::new_account()).expect("JSON 編碼不會失敗")
+}
+
+/// 用恢復碼解開備份，回傳 [私鑰, 公鑰]。
+#[napi]
+pub fn crypto_restore_account(backup: String, code: String) -> Result<Vec<String>> {
+    let (s, p) = engine::restore_account(&backup, &code).map_err(to_napi)?;
+    Ok(vec![s, p])
+}
+
+#[napi]
+pub fn crypto_public_of(secret: String) -> Result<String> {
+    engine::public_of(&secret).map_err(to_napi)
+}
+
+#[napi]
+pub fn crypto_fingerprint(public: String) -> Result<String> {
+    engine::fingerprint(&public).map_err(to_napi)
+}
+
+#[napi]
+pub fn crypto_new_workspace_key() -> String {
+    engine::new_workspace_key()
+}
+
+/// 把金鑰包給某把公鑰。
+#[napi]
+pub fn crypto_wrap_key(public: String, key: String) -> Result<String> {
+    engine::wrap_key(&public, &key).map_err(to_napi)
+}
+
+/// 從明文轉換：一份文件的加密快照（直接 PUT 給 Relay 的 staging）。
+#[napi(js_name = "e2eeSealSnapshot")]
+pub fn e2ee_seal_snapshot(room: String, me: String, account: String, workspace_key: String, doc: String, state: Buffer) -> Result<Buffer> {
+    Ok(engine::seal_snapshot(&room, &me, &account, &workspace_key, &doc, &state).map_err(to_napi)?.into())
+}
+
+/// 從明文轉換：blob 在 Relay 上的 ID（用第 1 代的工作區金鑰）。
+#[napi(js_name = "e2eeBlobRelayIdWith")]
+pub fn e2ee_blob_relay_id_with(workspace_key: String, plain_id: String) -> Result<String> {
+    Ok(engine::seal_blob_with(&workspace_key, &plain_id, &[]).map_err(to_napi)?.0)
+}
+
+#[napi(js_name = "e2eeSealBlobDataWith")]
+pub fn e2ee_seal_blob_data_with(workspace_key: String, plain_id: String, data: Buffer) -> Result<Buffer> {
+    Ok(engine::seal_blob_with(&workspace_key, &plain_id, &data).map_err(to_napi)?.1.into())
 }

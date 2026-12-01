@@ -10,6 +10,14 @@
 
 ## [未發布]
 
+### 開發
+
+- 端對端加密（E2EE）的底層：Rust 的加密模組（XChaCha20-Poly1305、X25519、Ed25519、24 字恢復碼）、
+  E2EE 工作區的同步（Relay 只存密文紀錄、客戶端合併快照、簽章、換金鑰）、Relay 的金鑰目錄和從明文轉換的 API、
+  桌面版和 Web 版的 Host（設定金鑰、恢復碼還原、轉換、圖片加密）、MCP server 的 `SHARE_DOC_KEY`。App 的設定畫面還沒接上
+- **同步協定升到 v3**（`PROTOCOL_VERSION = 3`）：新增 E2EE 工作區用的 Mode / Pull / Entries / Push / Ack / Snapshot。
+  明文工作區的流程不變，v2 的 App 仍然可以連明文工作區；E2EE 工作區只接受 v3
+
 ### 修正
 
 - GIF 播放中點時間點連結（或上一格、下一段），偶爾會停在目標的下一格

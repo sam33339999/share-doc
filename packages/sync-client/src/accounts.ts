@@ -8,7 +8,7 @@ export interface TokenStore {
   set(origin: string, token: string | null): void
 }
 
-export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 export class RelayAccounts {
   /** 已經確認過的帳號（避免每次都打 /api/me）。 */
@@ -48,7 +48,7 @@ export class RelayAccounts {
     this.changed(origin)
   }
 
-  /** 送出請求；網路錯誤也變成 RelayResult。 */
+  /** 送出請求；網路錯誤也變成 RelayResult。body 是 Uint8Array 時原樣送出（不是 JSON）。 */
   private async request<T>(url: string, method: Method, path: string, body: unknown, token: string | null): Promise<RelayResult<T>> {
     let origin: string
     try {
@@ -60,8 +60,11 @@ export class RelayAccounts {
     try {
       res = await this.f(`${origin}${path}`, {
         method,
-        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: {
+          ...(body === undefined ? {} : { 'Content-Type': body instanceof Uint8Array ? 'application/octet-stream' : 'application/json' }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: body === undefined ? undefined : body instanceof Uint8Array ? (body as BodyInit) : JSON.stringify(body),
       })
     } catch (e) {
       return { ok: false, code: 'network', message: `連不上 Relay（${origin}）：${e instanceof Error ? e.message : String(e)}` }

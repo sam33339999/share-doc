@@ -5,7 +5,7 @@ import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
 import type {
-  Blob, BlobGcReport, BlobRef, BlobStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, RegisterInput, RelayResult, RelayUser, SyncConfig, SyncStatus, WorkspaceInfo,
+  Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, RegisterInput, RelayResult, RelayUser, SyncConfig, SyncStatus, WorkspaceInfo,
 } from './types'
 
 /**
@@ -91,6 +91,18 @@ export interface Host {
   relayLogout(url: string): Promise<void>
   /** 帶登入 token 呼叫 Relay 的 API（`/api/...`，JSON）。 */
   relayCall<T>(url: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<RelayResult<T>>
+
+  // ── 端對端加密（E2EE；私鑰只放在 Host 端，UI 拿不到） ──
+  /** 這台 Relay 上自己的帳號金鑰設定好了沒、這台裝置有沒有。 */
+  e2eeStatus(url: string): Promise<RelayResult<E2eeAccountStatus>>
+  /** 設定（或重設）帳號金鑰，回傳 24 字的恢復碼（只有這一次看得到）。 */
+  e2eeSetup(url: string): Promise<RelayResult<{ recoveryCode: string; fingerprint: string }>>
+  /** 新裝置：用恢復碼還原帳號金鑰。 */
+  e2eeRestore(url: string, code: string): Promise<RelayResult<null>>
+  /** 把目前的工作區轉成端對端加密（擁有者；單向，轉了不能回來）。 */
+  e2eeEnable(): Promise<RelayResult<null>>
+  /** 給個人存取 token（MCP）一把金鑰，回傳私鑰（MCP 的 SHARE_DOC_KEY）。 */
+  e2eeTokenKey(url: string, tokenId: string): Promise<RelayResult<string>>
 
   // ── 鏡像資料夾（只有桌面版） ──
   /** 目前工作區的鏡像資料夾；沒有開啟（或 Web 版）時是 null。 */

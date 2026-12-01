@@ -581,6 +581,67 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await b.host.setSyncConfig(null)
     })
 
+    it('端對端加密：設定金鑰、轉換、兩台裝置只透過密文同步（含圖片）；沒有金鑰的成員等別人補包；新裝置用恢復碼還原', async () => {
+      const url = relayUrl()
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7, 7, 7])
+      const a = await device()
+      await addNote(a.reg, 'n1', '轉換前的內容')
+      await a.connect()
+      await a.online()
+      const img = await a.host.putBlob(png, 'image/png')
+      ;(await a.reg.acquire('n1')).getText('body').insert(0, `![](blob:${img.id})`)
+      await a.reg.flush()
+      const invite = await a.host.relayCall<{ code: string }>(url, 'POST', `/api/rooms/${a.ws.id}/invites`, { role: 'editor' })
+      const b = await device({ room: a.ws.id, login: false })
+      expect((await b.host.relayRegister(url, { email: b.account.email, password: b.account.password, name: '乙', invite: invite.ok ? invite.data.code : '' })).ok).toBe(true)
+
+      // 還沒設定金鑰：不能轉換
+      expect(await a.host.e2eeStatus(url)).toEqual({ ok: true, data: { configured: false, unlocked: false } })
+      expect((await a.host.e2eeEnable()).ok).toBe(false)
+      const setup = await a.host.e2eeSetup(url)
+      expect(setup.ok && setup.data.recoveryCode.split(' ').length).toBe(24)
+      const status = await a.host.e2eeStatus(url)
+      expect(status.ok && status.data.unlocked).toBe(true)
+      await a.online()
+      const enabled = await a.host.e2eeEnable()
+      expect(enabled.ok, enabled.ok ? '' : enabled.message).toBe(true)
+      await until(() => a.statuses.at(-1)?.state === 'online' && a.statuses.at(-1)?.e2ee === 1, 'A 用 E2EE 重新連上', 15000)
+      expect(await text(a.reg, 'n1')).toContain('轉換前的內容')
+
+      // B：這台裝置沒有金鑰 → 設定好之後，A 還沒把工作區金鑰包給他 → A 重連時補包 → B 連上
+      await b.connect()
+      await until(() => b.statuses.at(-1)?.code === 'e2ee-locked', 'B 要先設定金鑰')
+      expect((await b.host.e2eeSetup(url)).ok).toBe(true)
+      await until(() => b.statuses.at(-1)?.code === 'e2ee-no-key', 'B 等別人補包')
+      await a.host.setSyncConfig(null)
+      await a.connect()
+      await until(() => a.statuses.at(-1)?.e2ee === 1 && a.statuses.at(-1)?.state === 'online', 'A 重新連上')
+      await new Promise((r) => setTimeout(r, 500)) // 連上之後在背景補包
+      await b.host.setSyncConfig(null)
+      await b.connect()
+      await until(() => b.statuses.at(-1)?.state === 'online' && b.statuses.at(-1)?.e2ee === 1, 'B 拿到金鑰、連上', 15000)
+      await until(async () => (await text(b.reg, 'n1')).includes('轉換前的內容'), 'B 收到轉換前的內容')
+
+      // 即時同步、圖片（Relay 上是密文，ID 也不一樣）
+      ;(await b.reg.acquire('n1')).getText('body').insert(0, '[B]')
+      await until(async () => (await text(a.reg, 'n1')).startsWith('[B]'), 'A 收到 B 的修改')
+      expect((await b.host.getBlob(img.id))?.data).toEqual(png)
+      const listed = await a.host.relayCall<string[]>(url, 'GET', `/api/rooms/${a.ws.id}/e2ee`)
+      expect(listed.ok).toBe(true)
+
+      // C：A 的新裝置，用恢復碼還原
+      const c = await device({ room: a.ws.id, account: a.account })
+      await c.connect()
+      await until(() => c.statuses.at(-1)?.code === 'e2ee-locked', 'C 要先還原金鑰')
+      const wrong = await c.host.e2eeRestore(url, 'abandon '.repeat(23) + 'art')
+      expect(wrong.ok).toBe(false)
+      const restored = await c.host.e2eeRestore(url, setup.ok ? setup.data.recoveryCode.toUpperCase() : '')
+      expect(restored.ok, restored.ok ? '' : restored.message).toBe(true)
+      await until(() => c.statuses.at(-1)?.state === 'online' && c.statuses.at(-1)?.e2ee === 1, 'C 連上', 15000)
+      await until(async () => (await text(c.reg, 'n1')).startsWith('[B]'), 'C 收到內容')
+      for (const d of [a, b, c]) await d.host.setSyncConfig(null)
+    }, 60_000)
+
     it('拒絕不合法的設定', async () => {
       const a = await device()
       await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)

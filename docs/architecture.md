@@ -260,10 +260,13 @@ Rust 實作（`chacha20poly1305`、`x25519-dalek`、`ed25519-dalek`、`hkdf`）�
   私鑰用恢復碼衍生的金鑰（HKDF；恢復碼本身熵夠高，不用 Argon2）加密後備份到 Relay。恢復碼和所有裝置都不見 = 資料救不回來。
 - **新裝置**：輸入恢復碼；或由已登入的裝置核准（新裝置出示一次性公鑰和驗證碼，舊裝置把帳號私鑰加密給它）。
 - **工作區金鑰**（WK）：32 bytes 隨機值，有世代號；用每位成員的 X25519 公鑰各包一份，存在 Relay。
+  補包給新成員時每一代都包（舊的紀錄、快照還是用舊的世代加密）；換金鑰時新的一代只包給剩下的人。
 - **文件金鑰**（DK）= HKDF(WK, 文件 ID, 世代)。成員從 WK 算出來，不用另外存；
   訪客沒有 WK，只拿到分享給他的那幾份文件的 DK（用他的公鑰包好存在 Relay）。DK 外流不會洩漏 WK 和其他文件。
-- **圖片金鑰**：每個 blob 一把隨機金鑰，寫在正文的引用裡（`blob:<id>#k=<金鑰>`）；看得到那篇文件就解得開那張圖，分享不用另外處理。
-  blob ID 是**密文**的 SHA-256（用明文的雜湊，Relay 可以拿已知的圖比對）。
+- **圖片金鑰**（實作時修改，2026-12-01）：金鑰 = HKDF(這一代的工作區金鑰, 明文的 blob ID)，正文的引用不用改（還是 `blob:<明文 ID>`），
+  轉換時也不用改寫正文。Relay 上的 ID = PRF(第 1 代工作區金鑰衍生的命名金鑰, 明文 ID)：用明文的雜湊的話，Relay 可以拿已知的圖比對。
+  mime 跟內容一起加密。v0.15 分享給訪客時，把那幾頁用到的 blob 金鑰個別包給他（每個 blob 的金鑰本來就不同）。
+  原本的設計（每個 blob 一把隨機金鑰寫在 `blob:<id>#k=` 裡）要改所有解析 blob 網址的地方，也要在轉換時改寫正文，所以沒有採用。
 - **保存**：桌面版的私鑰只放在 main process 的 Rust 端，用 safeStorage（系統鑰匙圈）加密存檔，不交給 renderer。
   Web 版做不到這麼嚴密（2026-12-01 使用者接受）：私鑰用 WebCrypto 不可匯出的金鑰加密後存在 IndexedDB，解開後只在 wasm 裡用。
 
@@ -293,7 +296,8 @@ Relay 同時支援 v2 和 v3：明文工作區照舊走 v2（state vector、伺�
 - 分享連結：網址 `#` 後面放一把隨機的連結金鑰，Relay 上存的是用它包的 DK；對方接受後，他的客戶端解開再用自己的公鑰重包一份。
 - 移除成員、收回分享、撤銷 MCP 的 token：擁有者的客戶端產生新世代的 WK，重新包給剩下的人；之後的紀錄和快照都用新世代，
   Relay 拒絕舊世代的新紀錄。對方之前已經讀過的內容收不回來。
-- MCP server：建立個人存取 token 時一起產生一組 MCP 專用的金鑰，App 把 WK 包一份給它（跟成員一樣），撤銷 token 時換金鑰。
+- MCP server：建立個人存取 token 時一起產生一組 MCP 專用的金鑰（`SHARE_DOC_KEY`），公鑰登記在 Relay（`user_keys.label = token:<id>`）；
+  成員的 App 上線時自動把 WK 包一份給它（跟成員一樣）。撤銷 token 時作廢那把公鑰並標記要換金鑰。
 
 ### 6.2.2 從明文轉成 E2EE（單向）
 
@@ -302,14 +306,27 @@ Relay 同時支援 v2 和 v3：明文工作區照舊走 v2（state vector、伺�
 3. 全部上傳完，Relay 把 room 標成 E2EE、刪掉明文的正本和圖片，斷開所有 v2 連線（它們用 v3 重新連上）。中途失敗就維持明文，可以重來。
 4. 轉了不能轉回來；要明文就匯出後另開一個工作區。
 
-### 6.2.3 其他
+### 6.2.3 實作（v0.14）
+
+- Rust：`crypto.rs`（演算法）、`e2ee.rs`（伺服器的 `SealedRoom`、客戶端的 `Session`）、`engine.rs`（給 napi / wasm 的 `SyncEngine`，
+  同一個介面處理明文和 E2EE，也有金鑰管理的函式）。Relay：`keys.rs`（金鑰目錄）、`convert.rs`（金鑰和轉換的 HTTP API）、
+  E2EE 的 room 存在 `<room>.e2ee.db`（`sd_storage::SqliteSealedStore`）。
+- TS：`packages/sync-client/src/e2ee.ts`（`E2eeAccounts` 帳號金鑰、`E2eeSession` 連線時拿金鑰／補包／換金鑰、`convertToE2ee`）。
+  客戶端的同步狀態（每份文件收到第幾筆、Relay 確定有的 state vector、有沒有沒送出的修改）存在桌面版工作區資料夾的
+  `e2ee-state.json`、Web 版 IndexedDB 的 `meta`。帳號私鑰：桌面版 SecretStore（safeStorage）、Web 版 `host-wasm/src/keys.ts`。
+- HTTP API：`GET/PUT /api/keys`、`PUT /api/keys/tokens/{id}`、`GET /api/rooms/{room}/e2ee`、`POST .../e2ee/wrap`、`POST .../e2ee/rotate`、
+  轉換用的 `POST .../e2ee/begin`、`PUT .../e2ee/staging/docs/{doc}`、`PUT .../e2ee/staging/blobs/{id}`、`POST .../e2ee/commit`；
+  E2EE 的 room 可以 `DELETE /blob/{room}/{id}`。
+- SyncStatus 的錯誤：`e2ee-locked`（這台裝置沒有帳號金鑰）、`e2ee-no-key`（還沒有人把工作區金鑰包給你）。連線狀態有 `e2ee`（世代）。
+
+### 6.2.4 其他
 
 - GitHub Bridge 只在客戶端跑；推上 GitHub 的是**明文**，E2EE 工作區開啟匯出時要提醒使用者。
 - 本機的 SQLite、IndexedDB、鏡像資料夾仍是明文；E2EE 保護的是 Relay 上的資料。
 - 伺服器仍然看得到的 metadata：誰、什麼時間、資料大小、文件數量、檔案樹的形狀。
 - 參考：secsync。
 
-### 6.2.4 分版
+### 6.2.5 分版
 
 - v0.14：帳號金鑰和恢復碼、新裝置、WK / DK、協定 v3（密文紀錄、客戶端合併、加密游標、簽章）、圖片加密、
   從明文轉換、移除成員時換金鑰、MCP 專用金鑰。這一版的 E2EE 工作區還不能分享單頁給訪客。

@@ -33,6 +33,9 @@
 //! - v1：沒有帳號，知道 room 就能讀寫。
 //! - v2：Hello 之後要送 Auth（登入 token），伺服器檢查權限後才回 Welcome，接著用 Access 告訴客戶端自己的角色。
 //!   v1 的客戶端連 v2 的伺服器會收到 `version` 錯誤。
+//! - v3：E2EE 工作區（見 [`crate::e2ee`]）。Welcome 之後伺服器送 Mode；E2EE 工作區改用 Pull / Entries / Push / Ack / Snapshot，
+//!   伺服器只存密文。明文工作區的流程和 v2 一樣，所以 v2 的客戶端還能連明文工作區（E2EE 工作區會收到 `version` 錯誤）。
+//!   v2 就有的訊息種類，envelope 的版本 byte 一律寫 2（同一份編碼可以轉播給 v2 和 v3 的連線）；v3 新增的種類寫 3。
 
 use yrs::encoding::read::{Cursor, Read};
 use yrs::encoding::write::Write;
@@ -40,10 +43,11 @@ use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{ReadTxn, StateVector, Transact};
 
+use crate::e2ee::Sealed;
 use crate::{Error, Result, Workspace};
 
 /// 這一版實作的協定版本。改了訊息格式就加一，並保留舊版的解碼。
-pub const PROTOCOL_VERSION: u8 = 2;
+pub const PROTOCOL_VERSION: u8 = 3;
 /// 能接受的最舊版本。
 pub const MIN_PROTOCOL_VERSION: u8 = 2;
 
@@ -75,6 +79,22 @@ pub enum Message {
     /// server 告訴 client 它在這個 room 的權限（v2）：`role` 是整個工作區的角色（owner / editor / viewer，
     /// 只有單篇權限的訪客是空字串），`docs` 是單篇層級的權限（文件 ID, 角色）。權限改變時會再送一次。
     Access { role: String, docs: Vec<(String, String)> },
+    /// server 告訴 client 這個工作區的模式（v3，緊接在 Welcome 後面）：`generation` 是 0 = 明文；
+    /// 其他 = E2EE，數字是目前的金鑰世代。
+    Mode { generation: u32 },
+    /// E2EE：client 連上後送一次「每份文件我已經有到第幾筆」。
+    Pull { docs: Vec<(String, u64)> },
+    /// E2EE：server 送某份文件 client 還沒有的部分。`snapshot` 是（取代到第幾筆, 快照）；
+    /// `pending` 是 server 上快照之後還有幾筆紀錄（client 用來決定要不要合併）。
+    Entries { doc: String, snapshot: Option<(u64, Sealed)>, entries: Vec<(u64, Sealed)>, pending: u32 },
+    /// E2EE：Pull 的回應都送完了。
+    PullDone,
+    /// E2EE：client 送出一筆修改。`id` 是 client 自己編的，Ack 會帶回來。
+    Push { doc: String, id: u64, sealed: Sealed },
+    /// E2EE：server 收到 Push，編成第 `seq` 筆。
+    Ack { id: u64, doc: String, seq: u64, pending: u32 },
+    /// E2EE：client 上傳合併好的快照，取代第 `upto` 筆（含）以前的紀錄。
+    Snapshot { doc: String, upto: u64, sealed: Sealed },
 }
 
 mod kind {
@@ -88,13 +108,37 @@ mod kind {
     pub const ERROR: u8 = 7;
     pub const AUTH: u8 = 8;
     pub const ACCESS: u8 = 9;
+    // v3
+    pub const MODE: u8 = 10;
+    pub const PULL: u8 = 11;
+    pub const ENTRIES: u8 = 12;
+    pub const PULL_DONE: u8 = 13;
+    pub const PUSH: u8 = 14;
+    pub const ACK: u8 = 15;
+    pub const SNAPSHOT: u8 = 16;
+}
+
+/// envelope 的版本 byte：v2 就有的種類寫 2，v3 新增的寫 3（見模組說明）。
+fn kind_version(k: u8) -> u8 {
+    if k >= kind::MODE { 3 } else { 2 }
+}
+
+fn write_sealed(out: &mut Vec<u8>, s: &Sealed) {
+    out.write_var(s.generation);
+    out.write_string(&s.author);
+    out.write_buf(&s.data);
+    out.write_buf(&s.sig);
+}
+
+fn read_sealed(c: &mut Cursor) -> std::result::Result<Sealed, yrs::encoding::read::Error> {
+    Ok(Sealed { generation: c.read_var()?, author: c.read_string()?.to_owned(), data: c.read_buf()?.to_vec(), sig: c.read_buf()?.to_vec() })
 }
 
 impl Message {
     pub fn encode(&self) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::with_capacity(64);
         out.write_all(MAGIC);
-        out.write_u8(PROTOCOL_VERSION);
+        out.write_u8(0); // 版本 byte，種類決定後再填
         out.write_u8(0);
         match self {
             Message::Hello { min, max, room, client } => {
@@ -154,7 +198,58 @@ impl Message {
                     out.write_string(role);
                 }
             }
+            Message::Mode { generation } => {
+                out.write_u8(kind::MODE);
+                out.write_var(*generation);
+            }
+            Message::Pull { docs } => {
+                out.write_u8(kind::PULL);
+                out.write_var(docs.len() as u64);
+                for (id, seq) in docs {
+                    out.write_string(id);
+                    out.write_var(*seq);
+                }
+            }
+            Message::Entries { doc, snapshot, entries, pending } => {
+                out.write_u8(kind::ENTRIES);
+                out.write_string(doc);
+                match snapshot {
+                    Some((upto, s)) => {
+                        out.write_u8(1);
+                        out.write_var(*upto);
+                        write_sealed(&mut out, s);
+                    }
+                    None => out.write_u8(0),
+                }
+                out.write_var(entries.len() as u64);
+                for (seq, s) in entries {
+                    out.write_var(*seq);
+                    write_sealed(&mut out, s);
+                }
+                out.write_var(*pending);
+            }
+            Message::PullDone => out.write_u8(kind::PULL_DONE),
+            Message::Push { doc, id, sealed } => {
+                out.write_u8(kind::PUSH);
+                out.write_string(doc);
+                out.write_var(*id);
+                write_sealed(&mut out, sealed);
+            }
+            Message::Ack { id, doc, seq, pending } => {
+                out.write_u8(kind::ACK);
+                out.write_var(*id);
+                out.write_string(doc);
+                out.write_var(*seq);
+                out.write_var(*pending);
+            }
+            Message::Snapshot { doc, upto, sealed } => {
+                out.write_u8(kind::SNAPSHOT);
+                out.write_string(doc);
+                out.write_var(*upto);
+                write_sealed(&mut out, sealed);
+            }
         }
+        out[2] = kind_version(out[4]);
         out
     }
 
@@ -167,7 +262,7 @@ impl Message {
         let flags = data[3];
         let k = data[4];
         // Hello 的格式永遠不變，任何版本都要能讀；其他訊息必須是支援的版本
-        if k != kind::HELLO && !(MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&version) {
+        if k != kind::HELLO && (!(MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&version) || version < kind_version(k)) {
             return Err(Error::Invalid(format!("不支援的協定版本 {version}")));
         }
         if flags & FLAG_ENCRYPTED != 0 {
@@ -212,6 +307,39 @@ impl Message {
                 }
                 Message::Access { role, docs }
             }
+            kind::MODE => Message::Mode { generation: c.read_var().map_err(e)? },
+            kind::PULL => {
+                let n: u64 = c.read_var().map_err(e)?;
+                if n > 1_000_000 {
+                    return Err(bad("文件數量不合理"));
+                }
+                let mut docs = Vec::with_capacity(n.min(1024) as usize);
+                for _ in 0..n {
+                    docs.push((s(&mut c)?, c.read_var().map_err(e)?));
+                }
+                Message::Pull { docs }
+            }
+            kind::ENTRIES => {
+                let doc = s(&mut c)?;
+                let snapshot = match c.read_u8().map_err(e)? {
+                    0 => None,
+                    1 => Some((c.read_var().map_err(e)?, read_sealed(&mut c).map_err(e)?)),
+                    _ => return Err(bad("快照旗標")),
+                };
+                let n: u64 = c.read_var().map_err(e)?;
+                if n > 10_000_000 {
+                    return Err(bad("紀錄數量不合理"));
+                }
+                let mut entries = Vec::with_capacity(n.min(1024) as usize);
+                for _ in 0..n {
+                    entries.push((c.read_var().map_err(e)?, read_sealed(&mut c).map_err(e)?));
+                }
+                Message::Entries { doc, snapshot, entries, pending: c.read_var().map_err(e)? }
+            }
+            kind::PULL_DONE => Message::PullDone,
+            kind::PUSH => Message::Push { doc: s(&mut c)?, id: c.read_var().map_err(e)?, sealed: read_sealed(&mut c).map_err(e)? },
+            kind::ACK => Message::Ack { id: c.read_var().map_err(e)?, doc: s(&mut c)?, seq: c.read_var().map_err(e)?, pending: c.read_var().map_err(e)? },
+            kind::SNAPSHOT => Message::Snapshot { doc: s(&mut c)?, upto: c.read_var().map_err(e)?, sealed: read_sealed(&mut c).map_err(e)? },
             other => return Err(bad(&format!("未知的訊息種類 {other}"))),
         };
         Ok(msg)
@@ -252,6 +380,8 @@ pub enum Received {
     Awareness { payload: Vec<u8> },
     /// 權限（連上時一次，之後權限改變時再送）。
     Access { role: String, docs: Vec<(String, String)> },
+    /// 工作區的模式（v3）：0 = 明文，其他 = E2EE 的金鑰世代。
+    Mode { generation: u32 },
     /// 同步訊息：回覆要送出、套用的 update 要轉給 UI。
     Sync(Outcome),
 }
@@ -259,21 +389,27 @@ pub enum Received {
 impl Workspace {
     /// 解碼並處理一則來自伺服器的訊息。
     pub fn sync_receive(&mut self, data: &[u8]) -> Result<Received> {
-        Ok(match Message::decode(data)? {
+        self.sync_receive_message(Message::decode(data)?)
+    }
+
+    /// 同 [`Workspace::sync_receive`]，訊息已經解碼好。
+    pub fn sync_receive_message(&mut self, msg: Message) -> Result<Received> {
+        Ok(match msg {
             Message::Welcome { version, .. } => Received::Welcome { version },
             Message::Error { code, message } => Received::Error { code, message },
             Message::Awareness { payload } => Received::Awareness { payload },
             Message::Access { role, docs } => Received::Access { role, docs },
+            Message::Mode { generation } => Received::Mode { generation },
             other => Received::Sync(self.sync_handle(other)?),
         })
     }
 
-    fn state_vector(&mut self, id: &str) -> Result<Vec<u8>> {
+    pub(crate) fn state_vector(&mut self, id: &str) -> Result<Vec<u8>> {
         Ok(self.doc(id)?.transact().state_vector().encode_v1())
     }
 
     /// 對方（state vector = sv）缺少的差異。
-    fn diff_for(&mut self, id: &str, sv: &[u8]) -> Result<Vec<u8>> {
+    pub(crate) fn diff_for(&mut self, id: &str, sv: &[u8]) -> Result<Vec<u8>> {
         let sv = if sv.is_empty() { StateVector::default() } else { StateVector::decode_v1(sv).map_err(|e| Error::Invalid(format!("state vector：{e}")))? };
         Ok(self.doc(id)?.transact().encode_state_as_update_v1(&sv))
     }
@@ -330,6 +466,8 @@ impl Workspace {
                 }
             }
             Message::Awareness { .. } | Message::Hello { .. } | Message::Welcome { .. } | Message::Error { .. } | Message::Auth { .. } | Message::Access { .. } => {}
+            // E2EE 的訊息由 crate::e2ee 處理；明文的正本收到就忽略
+            Message::Mode { .. } | Message::Pull { .. } | Message::Entries { .. } | Message::PullDone | Message::Push { .. } | Message::Ack { .. } | Message::Snapshot { .. } => {}
         }
         Ok(out)
     }

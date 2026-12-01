@@ -18,6 +18,8 @@ export interface SessionOptions {
   room: string
   /** 個人存取 token（App 設定頁的「帳號」裡建立）。權限跟建立它的帳號一樣。 */
   token: string
+  /** 端對端加密的工作區：建立 token 時一起產生的金鑰（SHARE_DOC_KEY）。 */
+  e2eeKey?: string
   /** 本地副本放哪裡。 */
   data: string
   /** 在 App 裡顯示的名稱和顏色。 */
@@ -62,7 +64,7 @@ export class Session {
     // token 只放在記憶體（每次啟動從環境變數拿），不寫進資料夾
     const secrets = new MemorySecrets()
     secrets.set(relayTokenKey(relayOrigin(opts.relay)), opts.token)
-    const backend = new DesktopBackend(opts.data, { secrets })
+    const backend = new DesktopBackend(opts.data, { secrets, e2eeKey: opts.e2eeKey })
     const host = createElectronHost({
       call: async (m, ...a) => dispatch(backend, m, a),
       onUpdate: (cb) => backend.onUpdate(cb),

@@ -6,7 +6,10 @@
 //   免得清掉的 blob 被兩邊互相傳回來（清理規則見 crates/core/src/gc.rs）
 // - 大檔案（超過 CHUNK_SIZE）分段上傳，斷線後從 Relay 已經收到的地方接著傳
 // blob ID 就是內容的 SHA-256：Relay 上傳時會驗證，下載後 Host 存進本地時也會再驗證一次。
+// E2EE 的工作區（opts.cipher）：上傳前加密（mime 一起包進去），Relay 上的 ID 是用工作區金鑰算出來的（看不出是哪張圖），
+// 本地還是用明文的 ID；Relay 不會自己清 blob，由 deleteRemote 刪。
 import type { SyncConfig } from '@share-doc/host-api'
+import { frameBlob, unframeBlob } from './e2ee'
 
 /** 超過這個大小就分段上傳，每段這麼大（Relay 每段最多收 8MB）。 */
 export const CHUNK_SIZE = 4 * 1024 * 1024
@@ -37,7 +40,16 @@ export function blobBaseUrl(config: SyncConfig): string {
   return u.toString()
 }
 
+/** E2EE 工作區的 blob 加解密（Rust 的 SyncEngine）。 */
+export interface BlobCipher {
+  relayId(plainId: string): string
+  seal(plainId: string, data: Uint8Array): Uint8Array
+  open(plainId: string, sealed: Uint8Array): Uint8Array
+}
+
 export interface BlobSyncOptions {
+  /** E2EE 的工作區：加密之後才上傳（連上之後才知道是不是 E2EE，所以是函式；明文時回傳 null）。 */
+  cipher?: () => BlobCipher | null
   fetch?: typeof fetch
   /** 登入 token（Relay 的 blob API 要登入）。 */
   token?: () => string | null
@@ -81,12 +93,20 @@ export class BlobSync {
     let p = this.uploads.get(id)
     if (!p) {
       const chunk = this.opts.chunkSize ?? CHUNK_SIZE
-      p = (data.byteLength > chunk ? this.uploadChunked(id, mime, data, chunk) : this.uploadWhole(id, mime, data))
+      const c = this.opts.cipher?.()
+      const [rid, rmime, body] = c ? [c.relayId(id), 'application/octet-stream', c.seal(id, frameBlob(mime, data))] : [id, mime, data]
+      p = (body.byteLength > chunk ? this.uploadChunked(rid, rmime, body, chunk) : this.uploadWhole(rid, rmime, body))
         .then(() => void this.remote.add(id))
         .finally(() => this.uploads.delete(id))
       this.uploads.set(id, p)
     }
     return p
+  }
+
+  /** Relay 上的 ID（E2EE 的工作區跟本地的不一樣）。 */
+  private rid(id: string) {
+    const c = this.opts.cipher?.()
+    return c ? c.relayId(id) : id
   }
 
   private async uploadWhole(id: string, mime: string, data: Uint8Array) {
@@ -137,10 +157,12 @@ export class BlobSync {
     let p = this.downloads.get(id)
     if (!p) {
       p = (async () => {
-        const res = await this.f(`${this.base}/${id}`)
+        const res = await this.f(`${this.base}/${this.rid(id)}`)
         if (res.status === 404) return null
         if (!res.ok) throw new Error(`下載 blob 失敗（${res.status}）`)
-        const blob = { mime: res.headers.get('Content-Type') ?? 'application/octet-stream', data: new Uint8Array(await res.arrayBuffer()) }
+        const bytes = new Uint8Array(await res.arrayBuffer())
+        const c = this.opts.cipher?.()
+        const blob = c ? unframeBlob(c.open(id, bytes)) : { mime: res.headers.get('Content-Type') ?? 'application/octet-stream', data: bytes }
         await this.local.put(id, blob.mime, blob.data)
         this.remote.add(id)
         return blob
@@ -170,11 +192,16 @@ export class BlobSync {
   private async reconcileOnce() {
     const res = await this.f(this.base)
     if (!res.ok) throw new Error(`列出 blob 失敗（${res.status}）`)
-    const remote = new Set((await res.json()) as string[])
-    for (const id of remote) this.remote.add(id)
+    const listed = new Set((await res.json()) as string[])
     const mine = new Set(await this.local.list())
     const unused = new Set((await this.local.unused?.()) ?? [])
     const wanted = this.local.referenced ? new Set(await this.local.referenced()) : null
+    // 以本地（明文）的 ID 表示 Relay 上有哪些。E2EE：Relay 的 ID 認不出是哪張，只能從本地有的和文件用到的去對
+    let remote: Set<string>
+    if (this.opts.cipher?.()) {
+      remote = new Set([...mine, ...(wanted ?? [])].filter((id) => listed.has(this.rid(id))))
+    } else remote = listed
+    for (const id of remote) this.remote.add(id)
     let failed: unknown = null
     for (const id of mine) {
       if (this.disposed) return
@@ -188,6 +215,16 @@ export class BlobSync {
       if (!mine.has(id) && (!wanted || wanted.has(id))) await this.download(id).catch((e) => (failed ??= e))
     }
     if (failed) throw failed
+  }
+
+  /** 刪掉 Relay 上的 blob（只有 E2EE 的工作區：Relay 看不到誰在用，由本地清理沒人用的 blob 時一起刪）。 */
+  async deleteRemote(ids: string[]) {
+    if (!this.opts.cipher?.()) return
+    for (const id of ids) {
+      const res = await this.f(`${this.base}/${this.rid(id)}`, { method: 'DELETE' })
+      if (!res.ok && res.status !== 404) throw new Error(`刪除 Relay 上的 blob 失敗（${res.status}）`)
+      this.remote.delete(id)
+    }
   }
 
   /** 收到遠端修改時呼叫：等一下再補齊（可能有新的圖片）。 */

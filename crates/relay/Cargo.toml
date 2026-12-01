@@ -1,6 +1,6 @@
 [package]
 name = "sd-relay"
-description = "share-doc Relay：多個客戶端透過 WebSocket 即時同步，有帳號和權限（還沒有 E2EE）"
+description = "share-doc Relay：多個客戶端透過 WebSocket 即時同步，有帳號、權限和端對端加密的工作區"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

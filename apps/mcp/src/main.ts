@@ -16,7 +16,8 @@ declare const __SD_VERSION__: string
 
 const USAGE = `用法：SHARE_DOC_TOKEN=<token> share-doc-mcp --relay <ws://…/sync> --room <Room ID> [--name Claude] [--color #d97757] [--data <資料夾>] [--typing-ms 18]
 
-  SHARE_DOC_TOKEN  個人存取 token：在 App 的設定頁 →「帳號」建立。權限跟你的帳號一樣（viewer 只能讀）`
+  SHARE_DOC_TOKEN  個人存取 token：在 App 的設定頁 →「帳號」建立。權限跟你的帳號一樣（viewer 只能讀）
+  SHARE_DOC_KEY    端對端加密的工作區才需要：建立 token 時一起產生的金鑰`
 
 function dataDir() {
   if (process.env.SHARE_DOC_DATA) return process.env.SHARE_DOC_DATA
@@ -58,11 +59,17 @@ async function main() {
     relay,
     room,
     token,
+    e2eeKey: process.env.SHARE_DOC_KEY?.trim() || undefined,
     data: values.data ?? dataDir(),
     user: { name: values.name ?? process.env.SHARE_DOC_NAME ?? DEFAULT_OPTIONS.user.name, color, colorLight: `${color}33` },
     typingMs: Number.isFinite(typing) && typing >= 0 ? typing : DEFAULT_OPTIONS.typingMs,
   })
   const st = session.status
+  if (st.state === 'error' && st.code?.startsWith('e2ee')) {
+    console.error(`[share-doc-mcp] room ${room} 開啟了端對端加密：${st.message}${st.code === 'e2ee-locked' ? '（請設定 SHARE_DOC_KEY）' : ''}`)
+    await session.close()
+    process.exit(1)
+  }
   if (st.state === 'error' && (st.code === 'auth' || st.code === 'forbidden')) {
     // token 不對或不是成員：繼續跑也只會寫進一份永遠同步不出去的副本
     console.error(`[share-doc-mcp] 無法加入 room ${room}：${st.message}`)

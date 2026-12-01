@@ -1,7 +1,11 @@
 // 連到 Relay 的傳輸層：WebSocket、重新連線、狀態。
-// 訊息的格式和處理（state vector、差異、套用）都在 Rust core（sd-core::sync），這裡只負責搬運。
+// 訊息的格式和處理（state vector、差異、套用、E2EE 的加解密）都在 Rust core（sd-core::engine），這裡只負責搬運。
 // 桌面版跑在 Electron main process（Node 內建的 WebSocket），Web 版跑在瀏覽器。
+//
+// 協定 v3：Welcome、Access 之後伺服器送 Mode。generation = 0 是明文工作區（送 manifest，跟 v2 一樣）；
+// 其他是 E2EE 工作區：Host 拿到金鑰（opts.e2ee）後送 Pull。舊的 Relay（v2）沒有 Mode，收到 Welcome 就送 manifest。
 import type { Role, SyncConfig, SyncStatus } from '@share-doc/host-api'
+import { SyncError } from './errors'
 
 /** Rust core 提供的同步函式（napi / wasm 各自包一層）。 */
 export interface SyncEngine {
@@ -10,9 +14,15 @@ export interface SyncEngine {
   auth(token: string): Uint8Array
   manifest(): Uint8Array
   receive(data: Uint8Array): SyncReceived | Promise<SyncReceived>
-  encodeUpdate(docId: string, update: Uint8Array): Uint8Array
-  /** 游標、在線狀態（payload 的格式由 UI 決定，Relay 不解讀）。 */
+  /**
+   * 本地修改要送出的訊息。E2EE 還不能送（還沒 Pull 完、只能檢視）時回傳 null；
+   * 離線時也要呼叫（E2EE 用它記住哪些文件有沒送出的修改）。
+   */
+  encodeUpdate(docId: string, update: Uint8Array): Uint8Array | null
+  /** 游標、在線狀態（payload 的格式由 UI 決定；E2EE 時文件 ID 之後的部分會加密）。 */
   encodeAwareness(payload: Uint8Array): Uint8Array
+  /** 斷線（E2EE：下次連上重新 Pull）。 */
+  disconnected?(): void
 }
 
 export type SyncReceived =
@@ -21,6 +31,8 @@ export type SyncReceived =
   | { kind: 'awareness'; payload: Uint8Array }
   /** 自己在這個 room 的權限（連上時一次，之後改變時再送）。docs 是單篇層級的權限。 */
   | { kind: 'access'; role: string; docs: [string, string][] }
+  /** 工作區的模式（協定 v3）：0 = 明文，其他 = E2EE 的金鑰世代。 */
+  | { kind: 'mode'; generation: number }
   | { kind: 'sync'; replies: Uint8Array[]; applied: { docId: string; update: Uint8Array }[] }
 
 /** 瀏覽器和 Node 的 WebSocket 都符合的最小介面。 */
@@ -47,6 +59,13 @@ export interface SyncClientOptions {
   /** 其他連線送來的 awareness（游標、在線狀態），原樣轉給 UI。 */
   onAwareness?(payload: Uint8Array): void
   onStatus?(status: SyncStatus): void
+  /**
+   * E2EE 的工作區（Mode 的 generation > 0）：拿金鑰、開始 E2EE 的 session，回傳要送出的 Pull。
+   * 丟出 {@link SyncError} 時連線結束並顯示它的 code（例如還沒設定金鑰）；沒有提供就當成不支援。
+   */
+  e2ee?: (generation: number) => Promise<Uint8Array>
+  /** 收到訊息或送出本地修改之後（E2EE 的同步狀態可能變了，Host 據此存檔）。 */
+  onActivity?(): void
   /** 測試時可以換掉。 */
   createSocket?: (url: string) => SocketLike
   /** 重新連線的等待時間（毫秒），依失敗次數遞增。 */
@@ -60,6 +79,7 @@ const FATAL = new Set(['version', 'room', 'hello', 'auth', 'forbidden'])
 const ROLES = new Set<string>(['owner', 'editor', 'viewer'])
 
 export const defaultBackoff = (attempt: number) => Math.min(500 * 2 ** attempt, 10_000)
+
 
 async function toBytes(data: unknown): Promise<Uint8Array | null> {
   if (data instanceof Uint8Array) return data
@@ -107,10 +127,13 @@ export class SyncClient {
     this.setStatus({ state: 'off' })
   }
 
-  /** 本地的修改：連線中就立刻送出；離線時不用排隊，下次連線的 Manifest 會補齊。 */
+  /** 本地的修改：連線中就立刻送出；離線時不用排隊，下次連線的 Manifest / Pull 會補齊。 */
   pushLocal(docId: string, update: Uint8Array) {
-    if (!this.ready || this.socket?.readyState !== OPEN) return
-    this.socket.send(this.opts.engine.encodeUpdate(docId, update))
+    // 離線時也要交給 engine：E2EE 靠它記住哪些文件有沒送出的修改
+    const msg = this.opts.engine.encodeUpdate(docId, update)
+    this.opts.onActivity?.()
+    if (!msg || !this.ready || this.socket?.readyState !== OPEN) return
+    this.socket.send(msg)
   }
 
   /** 游標、在線狀態：只在連線中送出，離線時直接丟掉（重新連線後 UI 會重送目前的狀態）。 */
@@ -120,13 +143,13 @@ export class SyncClient {
   }
 
   /** 上次收到的權限（斷線、重新連線時保留，避免 UI 在那一瞬間變成可以編輯）。 */
-  private access(): Pick<SyncStatus, 'role' | 'guest' | 'docs' | 'accessRev'> {
-    const { role, guest, docs, accessRev } = this.status
-    return { role, guest, docs, accessRev }
+  private access(): Pick<SyncStatus, 'role' | 'guest' | 'docs' | 'accessRev' | 'e2ee'> {
+    const { role, guest, docs, accessRev, e2ee } = this.status
+    return { role, guest, docs, accessRev, e2ee }
   }
 
   private setStatus(s: SyncStatus) {
-    if (s.state === this.status.state && s.message === this.status.message && s.role === this.status.role && s.code === this.status.code && s.guest === this.status.guest && s.accessRev === this.status.accessRev) return
+    if (s.state === this.status.state && s.message === this.status.message && s.role === this.status.role && s.code === this.status.code && s.guest === this.status.guest && s.accessRev === this.status.accessRev && s.e2ee === this.status.e2ee) return
     this.status = s
     this.opts.onStatus?.(s)
   }
@@ -163,6 +186,7 @@ export class SyncClient {
       if (this.socket !== socket) return
       this.socket = null
       this.ready = false
+      this.opts.engine.disconnected?.()
       if (this.stopped || this.status.state === 'error') return
       this.setStatus({ ...this.access(), state: 'offline' })
       const wait = (this.opts.backoff ?? defaultBackoff)(this.attempt++)
@@ -178,17 +202,20 @@ export class SyncClient {
     if (this.socket !== socket) return
     switch (r.kind) {
       case 'welcome':
-        this.ready = true
         this.attempt = 0
-        socket.send(this.opts.engine.manifest())
-        this.setStatus({ ...this.access(), state: 'online' })
+        // v3 的 Relay 接著會送 Mode，等它決定明文還是 E2EE；舊的 Relay 沒有 Mode
+        if (r.version < 3) this.startPlain(socket)
+        break
+      case 'mode':
+        if (r.generation === 0) this.startPlain(socket)
+        else await this.startE2ee(socket, r.generation)
         break
       case 'access': {
         const docs: Record<string, Role> = {}
         for (const [id, role] of r.docs) if (ROLES.has(role)) docs[id] = role as Role
         const role = ROLES.has(r.role) ? (r.role as Role) : undefined
         // 一定送出（不比對）：訪客的頁面標題改了也會收到同樣的 Access，UI 靠 accessRev 知道要重新抓清單
-        this.status = { state: this.status.state, role, guest: !role, docs, accessRev: (this.status.accessRev ?? 0) + 1 }
+        this.status = { state: this.status.state, role, guest: !role, docs, accessRev: (this.status.accessRev ?? 0) + 1, e2ee: this.status.e2ee }
         this.opts.onStatus?.(this.status)
         break
       }
@@ -196,17 +223,47 @@ export class SyncClient {
         if (FATAL.has(r.code)) {
           this.setStatus({ state: 'error', code: r.code, message: r.message })
           socket.close(1000, r.code)
+        } else if (r.code === 'stale-key') {
+          // 金鑰剛換了一代（通常 Relay 會先斷線）：重新連線拿新的金鑰
+          socket.close(1000, r.code)
         } else console.warn(`[sync] 伺服器回報：${r.code} ${r.message}`)
         break
       case 'sync':
         for (const reply of r.replies) socket.send(reply)
         for (const a of r.applied) this.opts.onApplied(a.docId, a.update)
+        this.opts.onActivity?.()
         break
       case 'awareness':
         this.opts.onAwareness?.(r.payload)
         break
     }
   }
+
+  private startPlain(socket: SocketLike) {
+    this.ready = true
+    socket.send(this.opts.engine.manifest())
+    this.setStatus({ ...this.access(), e2ee: undefined, state: 'online' })
+  }
+
+  private async startE2ee(socket: SocketLike, generation: number) {
+    let pull: Uint8Array
+    try {
+      if (!this.opts.e2ee) throw new SyncError('e2ee-unsupported', '這個工作區開啟了端對端加密，這個版本不支援')
+      pull = await this.opts.e2ee(generation)
+    } catch (e) {
+      if (this.socket !== socket) return
+      const code = e instanceof SyncError ? e.code : 'e2ee'
+      this.setStatus({ ...this.access(), state: 'error', code, message: e instanceof Error ? e.message : String(e) })
+      socket.close(1000, code)
+      return
+    }
+    if (this.socket !== socket) return
+    this.ready = true
+    socket.send(pull)
+    this.setStatus({ ...this.access(), e2ee: generation, state: 'online' })
+  }
 }
 export * from './blobs'
 export * from './accounts'
+export * from './errors'
+export * from './e2ee'

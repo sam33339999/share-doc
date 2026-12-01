@@ -142,7 +142,7 @@ pub struct AuthError {
 }
 
 impl AuthError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self { code, message: message.into() }
     }
     /// 對應的 HTTP 狀態碼。
@@ -165,9 +165,9 @@ impl std::fmt::Display for AuthError {
     }
 }
 
-type R<T> = Result<T, AuthError>;
+pub(crate) type R<T> = Result<T, AuthError>;
 
-fn db_err(e: rusqlite::Error) -> AuthError {
+pub(crate) fn db_err(e: rusqlite::Error) -> AuthError {
     AuthError::new("internal", format!("帳號資料庫錯誤：{e}"))
 }
 
@@ -295,6 +295,8 @@ pub enum Change {
     Token { hash: String },
     /// room 的單篇權限變了：連線中的人重新計算能看到哪些文件。
     Grants { room: String },
+    /// room 換了金鑰世代、或從明文轉成 E2EE：連線中的人要斷線重連（拿新的金鑰、改用 v3 的流程）。
+    Rekey { room: String },
 }
 
 pub struct Accounts {
@@ -314,10 +316,11 @@ impl Accounts {
         if !has_doc {
             conn.execute_batch("ALTER TABLE invites ADD COLUMN doc TEXT").map_err(|e| e.to_string())?;
         }
+        crate::keys::migrate(&conn)?;
         Ok(Self { conn: Mutex::new(conn), registration, fails: Mutex::new(HashMap::new()), changes: Mutex::new(vec![]) })
     }
 
-    fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -326,7 +329,7 @@ impl Accounts {
         std::mem::take(&mut *self.changes.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    fn changed(&self, c: Change) {
+    pub(crate) fn changed(&self, c: Change) {
         self.changes.lock().unwrap_or_else(|p| p.into_inner()).push(c);
     }
 
@@ -476,6 +479,8 @@ impl Accounts {
         let hash: Option<String> = conn.query_row("SELECT hash FROM tokens WHERE id = ?1 AND user_id = ?2", [id, &user.id], |r| r.get(0)).optional().map_err(db_err)?;
         let Some(hash) = hash else { return Err(AuthError::new("not-found", "沒有這個 token")) };
         conn.execute("DELETE FROM tokens WHERE hash = ?1", [&hash]).map_err(db_err)?;
+        // 給這個 token（MCP 之類的工具）的金鑰也作廢；拿過工作區金鑰的 room 要換一代
+        crate::keys::drop_token_key(&conn, &user.id, id)?;
         self.changed(Change::Token { hash });
         Ok(())
     }
@@ -519,7 +524,7 @@ impl Accounts {
 
     // ── 工作區（room） ──
 
-    fn role_in(conn: &Connection, room: &str, user_id: &str) -> R<Option<Role>> {
+    pub(crate) fn role_in(conn: &Connection, room: &str, user_id: &str) -> R<Option<Role>> {
         let r: Option<String> = conn.query_row("SELECT role FROM members WHERE room = ?1 AND user_id = ?2", [room, user_id], |r| r.get(0)).optional().map_err(db_err)?;
         Ok(r.and_then(|s| Role::parse(&s)))
     }
@@ -543,7 +548,7 @@ impl Accounts {
         Self::role_in(&self.db(), room, &user.id)
     }
 
-    fn require(&self, room: &str, user: &User, at_least: Role) -> R<Role> {
+    pub(crate) fn require(&self, room: &str, user: &User, at_least: Role) -> R<Role> {
         match self.role(room, user)? {
             Some(r) if r >= at_least => Ok(r),
             Some(_) => Err(AuthError::new("forbidden", format!("需要 {} 以上的權限", at_least.as_str()))),
@@ -613,6 +618,8 @@ impl Accounts {
             return Err(AuthError::new("last-owner", "工作區至少要有一位擁有者"));
         }
         conn.execute("DELETE FROM members WHERE room = ?1 AND user_id = ?2", [room, user_id]).map_err(db_err)?;
+        // E2EE：他手上還有工作區金鑰，擁有者的 App 看到 rotate 會換一代
+        crate::keys::mark_rotate(&conn, room)?;
         self.changed(Change::Role { room: room.into(), user_id: user_id.into(), role: None });
         Ok(())
     }

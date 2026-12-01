@@ -1,12 +1,34 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
-import { BlobSync, RelayAccounts, SyncClient, withTimeout, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
+import {
+  BlobSync, convertToE2ee, E2eeAccounts, E2eeSession, RelayAccounts, SyncClient, withTimeout,
+  type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
+} from '@share-doc/sync-client'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
-  type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
+  type Backlink, type RelayResult, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
-import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
+import init, {
+  cryptoFingerprint, cryptoNewAccount, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
+  isValidDocId, planImport, WasmWorkspace,
+} from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
+import { webCryptoKeyStore } from './keys'
+
+export { memoryKeyStore } from './keys'
+
+/** E2EE 的金鑰函式（Rust，wasm）。 */
+const wasmCrypto: E2eeCrypto = {
+  newAccount: () => JSON.parse(cryptoNewAccount()),
+  restoreAccount: (backup, code) => cryptoRestoreAccount(backup, code) as [string, string],
+  publicOf: (secret) => cryptoPublicOf(secret),
+  fingerprint: (pub) => cryptoFingerprint(pub),
+  newWorkspaceKey: () => cryptoNewWorkspaceKey(),
+  wrapKey: (pub, key) => cryptoWrapKey(pub, key),
+  sealSnapshot: (room, me, account, wk, doc, state) => e2eeSealSnapshot(room, me, account, wk, doc, state),
+  blobRelayIdWith: (wk, id) => e2eeBlobRelayIdWith(wk, id),
+  sealBlobDataWith: (wk, id, data) => e2eeSealBlobDataWith(wk, id, data),
+}
 
 /** 跟 Rust 端（crates/core/src/workspace.rs）一致：累積多少筆 update 後合併成快照。 */
 const COMPACT_THRESHOLD = 200
@@ -31,8 +53,9 @@ class OpenWorkspace {
 
   static async open(prefix: string, id: string) {
     await ensureWasm()
-    // 版本 1：snapshots、updates、blobs；版本 2：加上 blobOrphans（沒人用的 blob 從什麼時候開始沒人用）
-    const db = await openDb(`${prefix}-ws-${id}`, 2, (db) => {
+    // 版本 1：snapshots、updates、blobs；版本 2：加上 blobOrphans（沒人用的 blob 從什麼時候開始沒人用）；
+    // 版本 3：加上 meta（E2EE 的同步狀態）
+    const db = await openDb(`${prefix}-ws-${id}`, 3, (db) => {
       if (!db.objectStoreNames.contains('snapshots')) {
         db.createObjectStore('snapshots', { keyPath: 'docId' })
         const u = db.createObjectStore('updates', { keyPath: 'seq', autoIncrement: true })
@@ -40,10 +63,37 @@ class OpenWorkspace {
         db.createObjectStore('blobs', { keyPath: 'id' })
       }
       if (!db.objectStoreNames.contains('blobOrphans')) db.createObjectStore('blobOrphans', { keyPath: 'id' })
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta')
     })
     const w = new OpenWorkspace(id, db, new WasmWorkspace())
     await w.hydrateAll()
+    w.e2eeState = ((await req(db.transaction('meta', 'readonly').objectStore('meta').get('e2ee-state'))) as Uint8Array | undefined) ?? null
     return w
+  }
+
+  /** E2EE 的同步狀態（開啟時從 IndexedDB 讀進來，有變就寫回去）。 */
+  e2eeState: Uint8Array | null = null
+
+  saveE2eeState(state: Uint8Array) {
+    this.e2eeState = state
+    const tx = this.db.transaction('meta', 'readwrite')
+    tx.objectStore('meta').put(new Uint8Array(state), 'e2ee-state')
+    done(tx).catch((e) => console.warn('[e2ee] 存同步狀態失敗', e))
+  }
+
+  e2eeEngine(): E2eeEngine {
+    const ws = this.ws
+    return {
+      start: (room, me, account, state, keys) => ws.e2eeStart(room, me, account, state, keys),
+      stop: () => ws.e2eeStop(),
+      pull: () => ws.e2eePull(),
+      takeState: () => ws.e2eeTakeState() ?? null,
+      generations: () => [...ws.e2eeGenerations()],
+      workspaceKey: (g) => ws.e2eeWorkspaceKey(g) ?? null,
+      blobRelayId: (id) => ws.e2eeBlobRelayId(id),
+      sealBlob: (id, data) => ws.e2eeSealBlob(id, data),
+      openBlob: (id, sealed) => ws.e2eeOpenBlob(id, sealed),
+    }
   }
 
   private async hydrateAll() {
@@ -245,8 +295,9 @@ class OpenWorkspace {
       hello: (room, client) => ws.syncHello(room, client),
       auth: (token) => ws.syncAuth(token),
       manifest: () => ws.syncManifest(),
-      encodeUpdate: (docId, update) => ws.syncEncodeUpdate(docId, update),
+      encodeUpdate: (docId, update) => ws.syncEncodeUpdate(docId, update) ?? null,
       encodeAwareness: (payload) => ws.syncEncodeAwareness(payload),
+      disconnected: () => ws.syncDisconnected(),
       receive(data) {
         const r = ws.syncReceive(data) as {
           kind: string
@@ -258,8 +309,10 @@ class OpenWorkspace {
           applied: [string, Uint8Array][]
           role?: string
           docs?: [string, string][]
+          generation?: number
         }
         if (r.kind === 'welcome') return { kind: 'welcome', version: r.version ?? 0 }
+        if (r.kind === 'mode') return { kind: 'mode', generation: r.generation ?? 0 }
         if (r.kind === 'error') return { kind: 'error', code: r.code ?? '', message: r.message ?? '' }
         if (r.kind === 'awareness') return { kind: 'awareness', payload: r.payload ?? new Uint8Array() }
         if (r.kind === 'access') return { kind: 'access', role: r.role ?? '', docs: r.docs ?? [] }
@@ -305,6 +358,8 @@ export interface WasmHostOptions {
   githubApi?: string
   /** Relay 登入 token 的儲存（預設 localStorage；Node 裡的測試沒有 localStorage，用記憶體）。 */
   tokens?: { get(origin: string): string | null; set(origin: string, token: string | null): void }
+  /** E2EE 帳號私鑰的儲存（預設 WebCrypto 加密後放 IndexedDB；測試用 memoryKeyStore）。 */
+  keys?: AccountKeyStore
 }
 
 export function createWasmHost(opts: WasmHostOptions = {}): Host {
@@ -342,6 +397,21 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       }
     })()
   })
+  const e2eeAccounts = new E2eeAccounts(accounts, wasmCrypto, opts.keys ?? webCryptoKeyStore(prefix))
+  let e2ee: E2eeSession | null = null
+  let persistTimer: ReturnType<typeof setTimeout> | null = null
+  const persistE2ee = () => {
+    if (persistTimer) clearTimeout(persistTimer)
+    persistTimer = null
+    try {
+      e2ee?.persist()
+    } catch (e) {
+      console.warn('[e2ee] 存同步狀態失敗', e)
+    }
+  }
+  const schedulePersist = () => {
+    if (!persistTimer && e2ee) persistTimer = setTimeout(persistE2ee, 1000)
+  }
   // GitHub：設定存在工作區清單，token 存在 localStorage（瀏覽器沒有系統鑰匙圈）
   let github: GitHubExporter | null = null
   // 定期清掉沒人用的 blob
@@ -350,7 +420,11 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     gcTimer = setTimeout(() => {
       if (current !== w) return
       w.collectUnusedBlobs(Date.now(), BLOB_GRACE_MS)
-        .then((r) => r.deleted.length && console.info(`[blob] 清掉 ${r.deleted.length} 個沒人用的檔案（${(r.freed / 1048576).toFixed(1)} MB）`))
+        .then((r) => {
+          if (r.deleted.length) console.info(`[blob] 清掉 ${r.deleted.length} 個沒人用的檔案（${(r.freed / 1048576).toFixed(1)} MB）`)
+          // E2EE：Relay 看不到誰在用，可以編輯的人清掉本地的同時也刪 Relay 上的
+          if (r.deleted.length && syncState.e2ee && (syncState.role === 'owner' || syncState.role === 'editor')) return blobs?.deleteRemote(r.deleted)
+        })
         .catch((e) => console.warn('[blob] 清理失敗', e))
         .finally(() => current === w && scheduleGc(w, BLOB_GC_INTERVAL_MS))
     }, delay)
@@ -390,6 +464,9 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     for (const l of statusListeners) l(s)
   }
   const stopSync = () => {
+    persistE2ee()
+    current?.ws.e2eeStop()
+    e2ee = null
     sync?.stop()
     sync = null
     blobs?.dispose()
@@ -399,11 +476,24 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   }
   const startSync = (w: OpenWorkspace, config: SyncConfig | undefined) => {
     if (!config) return
+    const engine = w.e2eeEngine()
+    const session = (e2ee = new E2eeSession({
+      config,
+      accounts,
+      e2eeAccounts,
+      engine,
+      crypto: wasmCrypto,
+      loadState: () => w.e2eeState,
+      saveState: (state) => w.saveE2eeState(state),
+    }))
+    const cipher: BlobCipher = { relayId: (id) => engine.blobRelayId(id), seal: (id, d) => engine.sealBlob(id, d), open: (id, d) => engine.openBlob(id, d) }
     sync = new SyncClient({
       config,
       engine: w.syncEngine(),
       client: 'web',
       token: () => accounts.token(config.url),
+      e2ee: () => session.start(),
+      onActivity: schedulePersist,
       onApplied(docId, update) {
         void w.persist(docId, update).catch((e) => console.error('[sync] 寫入 IndexedDB 失敗', e))
         docSubs.get(docId)?.forEach((cb) => cb(update))
@@ -419,7 +509,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         if (s.state === 'online') b.reconcile().catch((e) => console.warn('[blob] 補齊失敗', e))
       },
     })
-    const b = (blobs = new BlobSync(config, w.blobStore(), { token: () => accounts.token(config.url) }))
+    const b = (blobs = new BlobSync(config, w.blobStore(), { token: () => accounts.token(config.url), cipher: () => (syncState.e2ee ? cipher : null) }))
     w.fetchMissing = (id) => b.download(id)
     sync.start()
   }
@@ -460,6 +550,25 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     startSync(current, (await listWorkspaces()).find((w) => w.id === id)?.sync)
     github?.dispose()
     github = createGitHub(id)
+  }
+
+  /** 把錯誤變成 RelayResult（UI 顯示訊息）。 */
+  const result = async <T>(f: () => Promise<T>): Promise<RelayResult<T>> => {
+    try {
+      return { ok: true, data: await f() }
+    } catch (e) {
+      return { ok: false, code: (e as { code?: string })?.code ?? 'e2ee', message: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  /** 金鑰設定好、還原了：目前的工作區如果同步到這台 Relay，重新連線。 */
+  const restartSyncFor = async (url: string) => {
+    if (!current) return
+    const w = current
+    const config = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
+    if (config && relayOrigin(config.url) === relayOrigin(url) && current === w) {
+      stopSync()
+      startSync(w, config)
+    }
   }
 
   const host: Host = {
@@ -537,6 +646,42 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     relayRegister: (url, input) => accounts.register(url, input),
     relayLogout: (url) => accounts.logout(url),
     relayCall: (url, method, path, body) => accounts.call(url, method, path, body),
+    e2eeStatus: (url) => result(() => e2eeAccounts.status(url)),
+    async e2eeSetup(url) {
+      const r = await result(() => e2eeAccounts.setup(url))
+      if (r.ok) await restartSyncFor(url)
+      return r
+    },
+    async e2eeRestore(url, code) {
+      const r = await result(async () => {
+        await e2eeAccounts.restore(url, code)
+        return null
+      })
+      if (r.ok) await restartSyncFor(url)
+      return r
+    },
+    e2eeTokenKey: (url, tokenId) => result(() => e2eeAccounts.tokenKey(url, tokenId)),
+    async e2eeEnable() {
+      const w = await ws()
+      const config = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
+      if (!config) return { ok: false, code: 'not-synced', message: '這個工作區還沒有同步到 Relay' }
+      return result(async () => {
+        const local = new Set(await w.listBlobs())
+        await convertToE2ee({
+          config,
+          accounts,
+          e2eeAccounts,
+          crypto: wasmCrypto,
+          source: {
+            docs: () => w.ws.listDocs(),
+            loadDoc: (id) => w.ws.loadDoc(id),
+            blobs: () => (w.referencedBlobs() ?? []).filter((id) => local.has(id)),
+            getBlob: (id) => w.getLocalBlob(id),
+          },
+        })
+        return null
+      })
+    },
     async putBlob(data, mime) {
       const ref = await (await ws()).putBlob(data, mime)
       // 同步中的話順便上傳（最多等 10 秒，失敗的話下次補齊時再傳）
