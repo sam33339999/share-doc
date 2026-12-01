@@ -117,3 +117,27 @@ test('改名時自動更新連結：資料列、筆記、資料庫（連帶 [[�
   await expect(editor(page)).toContainText('[[工作]]')
   await expect(page.getByText(/已更新 \d+ 篇的連結/).first()).toBeVisible()
 })
+
+test('原始碼模式和分割模式也有 [[ 自動完成（筆記、資料庫、資料列）', async () => {
+  const { page } = s
+  await createDatabase(page, '任務', ['寫報告'])
+  await createNote(page, '週會')
+
+  await editor(page).click()
+  await page.getByTestId('mode-source').click()
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('[[任')
+  await expect(completion(page).filter({ hasText: /^任務\/?/ })).toHaveCount(2)
+  await completion(page).filter({ hasText: '任務/' }).click()
+  await expect(completion(page).filter({ hasText: '寫報告' })).toHaveCount(1)
+  await completion(page).filter({ hasText: '寫報告' }).click()
+  await expect(editor(page)).toContainText('[[任務/寫報告]]')
+
+  await page.getByTestId('mode-split').click()
+  await expect(page.getByTestId('split-view')).toBeVisible()
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('\n[[週')
+  await expect(completion(page).filter({ hasText: '週會' })).toHaveCount(1)
+})

@@ -479,7 +479,7 @@ const sameTitle = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.t
  * 1. 筆記和資料庫；資料庫另外有一個「資料庫/」的選項，選了接著列出它的資料列
  * 2. `[[資料庫/` 之後：那個資料庫的資料列（資料庫標題本身有 `/` 也行，每個 `/` 都試）
  */
-function wikilinkCompletion(opts: LivePreviewOptions) {
+function wikilinkCompletion(opts: WikilinkOptions) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     const m = ctx.matchBefore(/\[\[[^[\]\n|#]*$/)
     if (!m || !opts.linkCandidates) return null
@@ -529,9 +529,19 @@ function wikilinkCompletion(opts: LivePreviewOptions) {
   }
 }
 
-export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
+export type WikilinkOptions = Pick<LivePreviewOptions, 'linkCandidates' | 'rowCandidates' | 'linkDetails'>
+
+/**
+ * `[[` 自動完成（筆記、資料庫、資料列）。livePreview 已經包含；原始碼、分割模式沒有 livePreview，要另外掛這個。
+ * 用 language data 掛上去（而不是 override），才能和 slash 選單等其他來源並存。
+ */
+export function wikilinkAutocomplete(opts: WikilinkOptions): Extension[] {
   // 只建一次：autocomplete 用函式的 identity 辨認來源，每次換新的會一直停在 pending。
   const wikilinks = [{ autocomplete: wikilinkCompletion(opts) }]
+  return [autocompletion(), EditorState.languageData.of(() => wikilinks)]
+}
+
+export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
   return [
     focusTracking,
     lazyRefreshPlugin,
@@ -539,8 +549,6 @@ export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
     blockPreview(opts.diagrams ?? defaultDiagramRenderer, opts),
     events(opts),
     opts.uploadFile ? fileDrop(opts.uploadFile) : [],
-    // 用 language data 掛上去（而不是 override），才能和 slash 選單等其他來源並存。
-    autocompletion(),
-    EditorState.languageData.of(() => wikilinks),
+    wikilinkAutocomplete(opts),
   ]
 }

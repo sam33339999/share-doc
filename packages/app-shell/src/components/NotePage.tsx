@@ -1,5 +1,5 @@
 import { EditorView } from '@codemirror/view'
-import { fileDrop, livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId, type UploadFile } from '@share-doc/editor'
+import { fileDrop, livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId, type UploadFile, wikilinkAutocomplete, type WikilinkOptions } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { ancestors, findByTitle, formatGifFragment, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
@@ -133,11 +133,7 @@ export function useEditorOptions() {
         return null
       }
     }
-    const extension = livePreview({
-      resolveImage: async (url) => (await resolveBlob(url))?.url ?? null,
-      mountMedia,
-      onOpenLink,
-      uploadFile,
+    const links: WikilinkOptions = {
       linkCandidates: () =>
         [...latest.current.tree.values()]
           .filter((n) => n.kind !== 'folder' && n.title.trim() && !isInTrash(latest.current.tree, n.id))
@@ -147,10 +143,17 @@ export function useEditorOptions() {
         return db?.kind === 'database' ? (await loadRows(registry, db.id)).map((r) => r.title) : []
       },
       linkDetails: { database: tr('links.database'), pickRow: tr('links.pickRow'), row: tr('links.row') },
+    }
+    const extension = livePreview({
+      resolveImage: async (url) => (await resolveBlob(url))?.url ?? null,
+      mountMedia,
+      onOpenLink,
+      uploadFile,
+      ...links,
     })
-    // 原始碼、分割模式沒有 livePreview，貼上和拖曳檔案另外掛（混合模式的已經在 livePreview 裡）
-    const files = fileDrop(uploadFile)
-    return { extension, files, mountMedia, onOpenLink }
+    // 原始碼、分割模式沒有 livePreview：貼上／拖曳檔案和 [[ 自動完成另外掛（混合模式的已經在 livePreview 裡）
+    const source = [fileDrop(uploadFile), wikilinkAutocomplete(links)]
+    return { extension, source, mountMedia, onOpenLink }
   }, [host, registry, open, openRow])
 }
 

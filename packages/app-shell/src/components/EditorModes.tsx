@@ -266,7 +266,7 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
           data-testid="split-editor"
           onContextMenu={(e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
         >
-          <MarkdownEditor key={`${docId}:split`} text={text} awareness={awareness} extensions={[sourceMode, live.files, toolbar, slash]} placeholder={placeholder} onView={setView} className="h-full" />
+          <MarkdownEditor key={`${docId}:split`} text={text} awareness={awareness} extensions={[sourceMode, live.source, toolbar, slash]} placeholder={placeholder} onView={setView} className="h-full" />
         </div>
       </LayoutMenu>
       <div
@@ -311,7 +311,7 @@ export function ModalEditor({ docId, text, awareness, mode, placeholder, editorR
           key={`${docId}:${mode}`}
           text={text}
           awareness={awareness}
-          extensions={mode === 'source' ? [sourceMode, live.files, toolbar, slash] : [live.extension, toolbar, slash]}
+          extensions={mode === 'source' ? [sourceMode, live.source, toolbar, slash] : [live.extension, toolbar, slash]}
           placeholder={placeholder}
           onView={setView}
         />

@@ -1,7 +1,7 @@
 export { MarkdownEditor, type MarkdownEditorProps } from './MarkdownEditor'
 export { MarkdownPreview, type MarkdownPreviewProps } from './MarkdownPreview'
 export { editorTheme } from './theme'
-export { livePreview, setPreviewFocus, type LinkCandidate, type LivePreviewOptions } from './live-preview'
+export { livePreview, setPreviewFocus, wikilinkAutocomplete, type LinkCandidate, type LivePreviewOptions, type WikilinkOptions } from './live-preview'
 export { sourceMode } from './source-mode'
 export { fileDrop, type UploadFile } from './file-drop'
 export { createPeleRenderer, defaultDiagramRenderer, loadDiagramEngine, type DiagramRenderer, type DiagramResult } from './diagram'

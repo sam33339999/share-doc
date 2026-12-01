@@ -4,7 +4,8 @@ import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { livePreview } from '../src/live-preview'
+import { livePreview, wikilinkAutocomplete } from '../src/live-preview'
+import { sourceMode } from '../src/source-mode'
 import { SLASH_COMMANDS, slashCommands, slashCompletion, type SlashCommandId, type SlashCommandLabels } from '../src/slash-commands'
 
 const labels: SlashCommandLabels = {
@@ -168,6 +169,25 @@ describe('和 live preview 並存', () => {
   it('同時掛 [[ 和 / 兩個來源不會衝突', () => {
     const v = make('[[', 2, livePreview({ linkCandidates: () => [{ title: '首頁', kind: 'note' }] }))
     expect(v.state.languageDataAt('autocomplete', 2)).toHaveLength(2)
+  })
+})
+
+describe('原始碼模式（沒有 live preview）', () => {
+  const links = () =>
+    wikilinkAutocomplete({ linkCandidates: () => [{ title: '首頁', kind: 'note' }, { title: '任務', kind: 'database' }], rowCandidates: () => ['寫報告'] })
+
+  it('打 [[ 也會列出筆記和資料庫', async () => {
+    const v = make('[[', 2, [sourceMode, links()])
+    const { startCompletion } = await import('@codemirror/autocomplete')
+    startCompletion(v)
+    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['首頁', '任務', '任務/'].sort()))
+  })
+
+  it('/ 選單的「連到資料列」插入後接著跳出清單', async () => {
+    const v = make('/row', 4, [sourceMode, links()])
+    pick(v, 'rowlink')
+    expect(v.state.doc.toString()).toBe('[[]]')
+    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['任務', '任務/', '首頁'].sort()))
   })
 })
 
