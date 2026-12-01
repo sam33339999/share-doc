@@ -1173,7 +1173,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sd-bindings-napi"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "sd-bindings-wasm"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "fastrand",
  "js-sys",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "sd-core"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "fastrand",
  "gif",
@@ -1212,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "sd-relay"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "argon2",
  "axum",
@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "sd-storage"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "rusqlite",
  "sd-core",
