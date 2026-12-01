@@ -29,6 +29,8 @@ export async function launch(userData?: string, env: Record<string, string> = {}
     env: { ...process.env, SD_USER_DATA: dir, NODE_ENV: 'production', ...env },
   })
   const page = await app.firstWindow()
+  // 等 App 載入完（打開工作區）才回傳：CI 的 Windows 冷啟動有時超過斷言預設的 5 秒
+  await page.locator('[data-region="app"]').waitFor({ timeout: 30_000 })
   return { app, page, userData: dir }
 }
 

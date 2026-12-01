@@ -24,7 +24,8 @@ type Account = ReturnType<typeof newAccount>
 
 async function signIn(scope: Locator, account: Account, mode: 'login' | 'register') {
   const form = scope.getByTestId('auth-form')
-  await expect(form).toBeVisible()
+  // 等 Relay 的資訊回來（還沒有帳號時表單固定是「建立管理員帳號」）才看模式
+  await expect(form).toHaveAttribute('data-ready', 'true')
   if ((await form.getAttribute('data-mode')) !== mode) await form.getByTestId('auth-switch').click()
   await expect(form).toHaveAttribute('data-mode', mode)
   await form.getByTestId('auth-email').fill(account.email)

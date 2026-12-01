@@ -5,6 +5,7 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Label } from '@share-doc/ui-kit/components/label'
+import { Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useHost } from '../host-context'
 
@@ -118,10 +119,20 @@ export function AuthForm({ url, invite, onDone }: { url: string; invite?: string
   } catch {
     /* 顯示原本的字串 */
   }
+  // 還不知道這台 Relay 有沒有帳號、要不要邀請：先不顯示表單（避免先出現「登入」再跳成「建立管理員帳號」）
+  if (!info && !error) {
+    return (
+      <div className="flex items-center gap-2 rounded-md border p-3 text-sm text-muted-foreground" data-testid="auth-form" data-ready="false">
+        <Loader2 className="size-4 animate-spin" />
+        {t('app.loading')}
+      </div>
+    )
+  }
   return (
     <form
       className="flex flex-col gap-3 rounded-md border p-3"
       data-testid="auth-form"
+      data-ready="true"
       data-mode={mode}
       onSubmit={(e) => {
         e.preventDefault()
