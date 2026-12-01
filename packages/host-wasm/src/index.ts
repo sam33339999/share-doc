@@ -81,6 +81,13 @@ class OpenWorkspace {
     done(tx).catch((e) => console.warn('[e2ee] 存同步狀態失敗', e))
   }
 
+  clearE2eeState() {
+    this.e2eeState = null
+    const tx = this.db.transaction('meta', 'readwrite')
+    tx.objectStore('meta').delete('e2ee-state')
+    done(tx).catch(() => {})
+  }
+
   e2eeEngine(): E2eeEngine {
     const ws = this.ws
     return {
@@ -585,6 +592,33 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
 
   const host: Host = {
     platform: 'web',
+    async deleteWorkspace(id) {
+      if (current?.id === id || opening) throw new Error('不能刪掉目前打開的工作區，請先切換到別的工作區')
+      const tx = (await reg()).transaction('workspaces', 'readwrite')
+      tx.objectStore('workspaces').delete(id)
+      await done(tx)
+      localStorage.removeItem(`${prefix}:github-token:${id}`)
+      await new Promise<void>((resolve) => {
+        const r = indexedDB.deleteDatabase(`${prefix}-ws-${id}`)
+        // 別的分頁還開著：等它們關掉時瀏覽器才會真的刪，不用卡在這裡
+        r.onsuccess = r.onerror = r.onblocked = () => resolve()
+      })
+    },
+    async leaveWorkspace() {
+      const w = await ws()
+      const c = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
+      if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步到 Relay' }
+      const user = await accounts.account(c.url)
+      if (!user) return { ok: false, code: 'auth', message: '需要登入這台 Relay' }
+      const room = encodeURIComponent(c.room)
+      let r = await accounts.call(c.url, 'DELETE', `/api/rooms/${room}/members/${encodeURIComponent(user.id)}`)
+      // 不是成員：可能是訪客
+      if (!r.ok && (r.code === 'not-found' || r.code === 'forbidden')) r = await accounts.call(c.url, 'DELETE', `/api/rooms/${room}/shared`)
+      if (!r.ok && r.code !== 'not-found' && r.code !== 'forbidden') return r
+      await host.setSyncConfig(null)
+      w.clearE2eeState()
+      return { ok: true, data: null }
+    },
     listWorkspaces,
     createWorkspace,
     async renameWorkspace(id, name) {

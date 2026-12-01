@@ -1,6 +1,6 @@
 // 在 Electron main process（或測試時的 Node）裡執行：管理 workspace 清單，並把呼叫轉給 Rust（napi）。
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
@@ -107,6 +107,7 @@ export class DesktopBackend {
       }
     })
     mkdirSync(join(root, 'workspaces'), { recursive: true })
+    this.cleanOrphanDirs()
   }
 
   private get registryPath() {
@@ -168,6 +169,57 @@ export class DesktopBackend {
     this.scheduleGc(BLOB_GC_FIRST_DELAY_MS)
     this.github?.dispose()
     this.github = this.createGitHub(id)
+  }
+
+  /** 刪掉這台裝置上的 workspace（不能是目前打開的）。Windows 上還開著的檔案刪不掉，下次啟動時再清。 */
+  deleteWorkspace(id: string) {
+    if (this.current?.id === id) throw new Error('不能刪掉目前打開的工作區，請先切換到別的工作區')
+    const r = this.readRegistry()
+    if (!r.workspaces.some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
+    r.workspaces = r.workspaces.filter((w) => w.id !== id)
+    this.writeRegistry(r)
+    this.secrets.set(`github-token:${id}`, null)
+    try {
+      rmSync(this.workspaceDir(id), { recursive: true, force: true })
+    } catch (e) {
+      console.warn('[workspace] 刪除資料夾失敗，下次啟動時再清', e)
+    }
+  }
+
+  /** 清掉不在清單裡的工作區資料夾（上次刪除時檔案還開著）。 */
+  private cleanOrphanDirs() {
+    const known = new Set(this.readRegistry().workspaces.map((w) => w.id))
+    let dirs: string[] = []
+    try {
+      dirs = readdirSync(join(this.root, 'workspaces'))
+    } catch {
+      return
+    }
+    for (const d of dirs) {
+      if (/^[0-9a-f-]{36}$/.test(d) && !known.has(d)) {
+        try {
+          rmSync(join(this.root, 'workspaces', d), { recursive: true, force: true })
+        } catch {
+          /* 還在用：下次再清 */
+        }
+      }
+    }
+  }
+
+  /** 退出目前的工作區（成員移除自己、訪客拿掉分享給自己的頁面），停止同步。本機的副本留著。 */
+  async leaveWorkspace(): Promise<RelayResult<null>> {
+    const c = this.getSyncConfig()
+    if (!c || !this.current) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步到 Relay' }
+    const user = await this.accounts.account(c.url)
+    if (!user) return { ok: false, code: 'auth', message: '需要登入這台 Relay' }
+    const room = encodeURIComponent(c.room)
+    let r = await this.accounts.call(c.url, 'DELETE', `/api/rooms/${room}/members/${encodeURIComponent(user.id)}`)
+    // 不是成員：可能是訪客
+    if (!r.ok && (r.code === 'not-found' || r.code === 'forbidden')) r = await this.accounts.call(c.url, 'DELETE', `/api/rooms/${room}/shared`)
+    if (!r.ok && r.code !== 'not-found' && r.code !== 'forbidden') return r
+    this.setSyncConfig(null)
+    rmSync(join(this.workspaceDir(this.current.id), 'e2ee-state.json'), { force: true })
+    return { ok: true, data: null }
   }
 
   private ws(): NativeWorkspace {

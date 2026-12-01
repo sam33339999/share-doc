@@ -175,6 +175,28 @@ function Shell({ ext }: { ext: AppExtensions }) {
         await openWs(r.workspace)
         toast.success(t('transfer.imported', { ...r.report }))
       }}
+      onLeave={async (deleteLocal) => {
+        const synced = !!(await host.getSyncConfig())
+        if (synced) {
+          const r = await host.leaveWorkspace()
+          if (!r.ok) return r.code === 'last-owner' ? t('workspace.lastOwner') : r.message
+        }
+        if (deleteLocal) {
+          // 先切到別的工作區（目前打開的刪不掉），沒有別的就建一個
+          const others = (await host.listWorkspaces()).filter((w) => w.id !== ws.id)
+          const next = others[0] ?? (await host.createWorkspace(t('workspace.default')))
+          await openWs(next)
+          await host.deleteWorkspace(ws.id)
+          setList(await host.listWorkspaces())
+          toast.success(synced ? t('workspace.leftDeleted', { name: ws.name }) : t('workspace.deleted', { name: ws.name }))
+        } else {
+          const all = await host.listWorkspaces()
+          setList(all)
+          setWs(all.find((w) => w.id === ws.id) ?? ws)
+          toast.success(t('workspace.left', { name: ws.name }))
+        }
+        return null
+      }}
       onRename={async (name) => {
         await host.renameWorkspace(ws.id, name)
         const all = await host.listWorkspaces()

@@ -697,6 +697,46 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       for (const d of [a, g]) await d.host.setSyncConfig(null)
     }, 60_000)
 
+    it('退出工作區：成員移除自己、訪客拿掉分享；唯一的擁有者不能退出；刪掉本機的工作區', async () => {
+      const url = relayUrl()
+      const a = await device()
+      await addNote(a.reg, 'n1', '內容')
+      await a.connect()
+      await a.online()
+      const lastOwner = await a.host.leaveWorkspace()
+      expect(!lastOwner.ok && lastOwner.code).toBe('last-owner')
+
+      const invite = await a.host.relayCall<{ code: string }>(url, 'POST', `/api/rooms/${a.ws.id}/invites`, { role: 'editor' })
+      const b = await device({ room: a.ws.id, login: false })
+      expect((await b.host.relayRegister(url, { email: b.account.email, password: b.account.password, name: '乙', invite: invite.ok ? invite.data.code : '' })).ok).toBe(true)
+      await b.connect()
+      await until(() => b.statuses.at(-1)?.state === 'online', 'B 連上')
+      const left = await b.host.leaveWorkspace()
+      expect(left.ok, left.ok ? '' : left.message).toBe(true)
+      expect(await b.host.getSyncConfig()).toBeNull()
+      expect(b.statuses.at(-1)?.state).toBe('off')
+      const members = await a.host.relayCall<{ email: string }[]>(url, 'GET', `/api/rooms/${a.ws.id}/members`)
+      expect(members.ok && members.data.map((m) => m.email)).toEqual([a.account.email])
+      expect(await text(b.reg, 'n1')).toBe('內容') // 本機的副本還在
+
+      // 訪客：拿掉分享給自己的頁面
+      const g = await device({ room: a.ws.id })
+      expect((await a.host.relayCall(url, 'POST', `/api/rooms/${a.ws.id}/docs/n1/share`, { email: g.account.email, role: 'viewer' })).ok).toBe(true)
+      await g.connect()
+      await until(() => g.statuses.at(-1)?.guest === true && g.statuses.at(-1)?.state === 'online', 'G 以訪客連上')
+      expect((await g.host.leaveWorkspace()).ok).toBe(true)
+      const shares = await a.host.relayCall<{ users: unknown[] }>(url, 'GET', `/api/rooms/${a.ws.id}/docs/n1/share`)
+      expect(shares.ok && shares.data.users).toEqual([])
+
+      // 刪掉本機的工作區：目前打開的不能刪
+      await expect(b.host.deleteWorkspace(b.ws.id)).rejects.toThrow()
+      const other = await b.host.createWorkspace('另一個')
+      await b.host.openWorkspace(other.id)
+      await b.host.deleteWorkspace(b.ws.id)
+      expect((await b.host.listWorkspaces()).map((w) => w.id)).toEqual([other.id])
+      await a.host.setSyncConfig(null)
+    })
+
     it('拒絕不合法的設定', async () => {
       const a = await device()
       await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)

@@ -10,7 +10,19 @@
     "rename": "重新命名工作區",
     "namePlaceholder": "工作區名稱",
     "createTitle": "建立新的工作區",
-    "renameTitle": "重新命名工作區"
+    "renameTitle": "重新命名工作區",
+    "leaveMenu": "退出這個工作區",
+    "deleteMenu": "刪除這個工作區",
+    "leaveTitle": "退出「{{name}}」？",
+    "deleteTitle": "刪除「{{name}}」？",
+    "leaveDescription": "你會從 Relay 上的這個工作區移除（訪客：分享給你的頁面也會收回），這台裝置停止同步。要再加入需要別人重新邀請你。",
+    "deleteDescription": "這台裝置上的這個工作區和裡面的所有內容都會刪掉，不能復原。需要的話先匯出備份。",
+    "leaveDeleteLocal": "同時刪掉這台裝置上的副本（不勾的話留著，之後還能看，但不會再同步）",
+    "leave": "退出",
+    "lastOwner": "你是這個工作區唯一的擁有者，不能退出。請先在「成員」把另一個人設成擁有者。",
+    "left": "已經退出「{{name}}」，這台裝置上的副本還留著",
+    "leftDeleted": "已經退出並刪掉「{{name}}」",
+    "deleted": "已經刪掉「{{name}}」"
   },
   "tree": {
     "newNote": "新增筆記",

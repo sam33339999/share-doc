@@ -8,7 +8,8 @@ import { ChevronsUpDown } from 'lucide-react'
 import { useState } from 'react'
 import { PromptDialog } from './PromptDialog'
 import { GitHubDialog, GitHubImportDialog } from './GitHubPanel'
-import { JoinDialog } from './SyncPanel'
+import { LeaveDialog } from './LeaveDialog'
+import { JoinDialog, useSyncStatus } from './SyncPanel'
 
 export function WorkspaceSwitcher(props: {
   current: WorkspaceInfo
@@ -22,9 +23,13 @@ export function WorkspaceSwitcher(props: {
   /** 只有桌面版有：開啟或關閉鏡像資料夾。 */
   onToggleMirror?: () => void
   onGitHubImport: (input: { repo: string; branch?: string; token?: string }) => Promise<void>
+  /** 退出（同步中）或刪除（沒同步）目前的工作區。回傳錯誤訊息（null = 成功）。 */
+  onLeave: (deleteLocal: boolean) => Promise<string | null>
 }) {
   const t = useT()
-  const [dialog, setDialog] = useState<'create' | 'rename' | 'join' | 'github' | 'github-import' | null>(null)
+  const [dialog, setDialog] = useState<'create' | 'rename' | 'join' | 'github' | 'github-import' | 'leave' | null>(null)
+  // 有沒有在同步：看目前的同步狀態（工作區清單裡的設定要重新讀才會更新）
+  const synced = useSyncStatus().state !== 'off'
   return (
     <>
       <DropdownMenu>
@@ -74,6 +79,10 @@ export function WorkspaceSwitcher(props: {
               {props.current.mirror ? t('mirror.stop') : `${t('mirror.start')}…`}
             </DropdownMenuItem>
           )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setDialog('leave')} data-testid={synced ? 'leave-workspace' : 'delete-workspace'}>
+            {synced ? t('workspace.leaveMenu') : t('workspace.deleteMenu')}…
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <PromptDialog
@@ -85,6 +94,7 @@ export function WorkspaceSwitcher(props: {
         onSubmit={props.onCreate}
       />
       <JoinDialog open={dialog === 'join'} onClose={() => setDialog(null)} onJoin={props.onJoin} />
+      <LeaveDialog open={dialog === 'leave'} synced={synced} name={props.current.name} onClose={() => setDialog(null)} onConfirm={props.onLeave} />
       <GitHubDialog open={dialog === 'github'} onClose={() => setDialog(null)} />
       <GitHubImportDialog open={dialog === 'github-import'} onClose={() => setDialog(null)} onImport={props.onGitHubImport} />
       <PromptDialog

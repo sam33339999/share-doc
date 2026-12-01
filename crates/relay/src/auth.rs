@@ -815,6 +815,19 @@ impl Accounts {
         Ok(())
     }
 
+    /// 訪客自己退出：拿掉分享給自己的所有頁面。E2EE 的 room 要換一代金鑰（他手上有那幾頁的金鑰）。
+    pub fn leave_grants(&self, room: &str, user: &User) -> R<()> {
+        let conn = self.db();
+        let n = conn.execute("DELETE FROM grants WHERE room = ?1 AND user_id = ?2", [room, &user.id]).map_err(db_err)?;
+        if n == 0 {
+            return Err(AuthError::new("not-found", "沒有分享給你的頁面"));
+        }
+        crate::keys::mark_rotate(&conn, room)?;
+        drop(conn);
+        self.changed(Change::Grants { room: room.into() });
+        Ok(())
+    }
+
     /// 開啟（或換一個新的）分享連結：舊的連結失效。連結不會過期，直到關掉。
     pub fn create_doc_link(&self, room: &str, actor: &User, doc: &str, role: Role) -> R<String> {
         self.require(room, actor, Role::Owner)?;

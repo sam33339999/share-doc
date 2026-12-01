@@ -23,6 +23,13 @@ export interface Host {
   renameWorkspace(id: string, name: string): Promise<void>
   /** 打開某個 workspace；之後的文件操作都作用在它上面。 */
   openWorkspace(id: string): Promise<void>
+  /** 刪掉這台裝置上的某個 workspace（不能是目前打開的；Relay 上的不受影響）。 */
+  deleteWorkspace(id: string): Promise<void>
+  /**
+   * 退出目前的工作區：成員從 Relay 的成員裡移除自己，訪客拿掉分享給自己的頁面，然後停止同步。
+   * 本機的副本留著（要刪用 deleteWorkspace）。唯一的擁有者不能退出（`last-owner`）。
+   */
+  leaveWorkspace(): Promise<RelayResult<null>>
 
   // ── 文件（CRDT） ──
   /** 文件的完整狀態（Yjs update v1）。不存在的文件回傳空狀態。 */

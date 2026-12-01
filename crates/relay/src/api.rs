@@ -35,7 +35,7 @@ pub fn routes() -> Router<Arc<Relay>> {
         .route("/api/invites/{code}/accept", post(accept_invite))
         .route("/api/admin/invites", post(register_invite))
         .route("/api/shared", get(shared_rooms))
-        .route("/api/rooms/{room}/shared", get(shared_nodes))
+        .route("/api/rooms/{room}/shared", get(shared_nodes).delete(leave_shared))
         .route("/api/rooms/{room}/docs/{doc}/share", get(doc_shares).post(share_doc))
         .route("/api/rooms/{room}/docs/{doc}/share/{user}", delete(unshare_doc))
         .route("/api/rooms/{room}/docs/{doc}/link", post(create_link).delete(revoke_link))
@@ -276,6 +276,11 @@ async fn shared_nodes(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(
         Ok(json!(access.shared_nodes()))
     })
     .await
+}
+
+/// 訪客退出：拿掉分享給自己的所有頁面（成員退出用 `DELETE /api/rooms/{room}/members/{自己}`）。
+async fn leave_shared(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>) -> Response {
+    authed(relay, &headers, move |r, user, _| r.accounts.leave_grants(&room, &user).map(|_| json!({}))).await
 }
 
 /// 要分享的節點一定要在檔案樹裡（不能拿任意 ID 去分享）。

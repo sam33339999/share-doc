@@ -10,7 +10,19 @@
     "rename": "Rename workspace",
     "namePlaceholder": "Workspace name",
     "createTitle": "Create a new workspace",
-    "renameTitle": "Rename workspace"
+    "renameTitle": "Rename workspace",
+    "leaveMenu": "Leave this workspace",
+    "deleteMenu": "Delete this workspace",
+    "leaveTitle": "Leave “{{name}}”?",
+    "deleteTitle": "Delete “{{name}}”?",
+    "leaveDescription": "You'll be removed from this workspace on the relay (guests: pages shared with you are removed too) and this device stops syncing. To come back, someone has to invite you again.",
+    "deleteDescription": "This workspace and everything in it is deleted from this device. This can't be undone; export a backup first if you need one.",
+    "leaveDeleteLocal": "Also delete the copy on this device (otherwise it stays readable here but no longer syncs)",
+    "leave": "Leave",
+    "lastOwner": "You're the only owner of this workspace, so you can't leave. Make someone else an owner under “Members” first.",
+    "left": "Left “{{name}}”; the copy on this device is kept",
+    "leftDeleted": "Left and deleted “{{name}}”",
+    "deleted": "Deleted “{{name}}”"
   },
   "tree": {
     "newNote": "New note",
