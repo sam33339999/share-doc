@@ -939,6 +939,8 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     relayLogin: (url, email, password) => accounts.login(url, email, password),
     relayRegister: (url, input) => accounts.register(url, input),
     relayLogout: (url) => accounts.logout(url),
+    relayMagicLink: (url, email) => accounts.magicStart(url, email),
+    relayMagicPoll: (url, id) => accounts.magicPoll(url, id),
     relayCall: (url, method, path, body) => accounts.call(url, method, path, body),
     async relaySharedNodes() {
       if (!isLeader()) return ((await ask({ t: 'rpc', method: 'relaySharedNodes', args: [] })) as RelayResult<RelaySharedNode[]> | undefined) ?? { ok: false, code: 'tabs', message: '別的分頁沒有回應' }

@@ -56,3 +56,34 @@ describe('E2eeSession', () => {
     expect(unframeBlob(frameBlob('', data)).mime).toBe('application/octet-stream')
   })
 })
+
+describe('RelayAccounts：magic link', () => {
+  it('寄信後詢問；按下連結前是 null，之後登入並記住 token；poll 不會交給 UI', async () => {
+    const { RelayAccounts, MemoryTokens } = await import('../src/accounts')
+    let approved = false
+    const calls: { path: string; body: unknown }[] = []
+    const fake = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname
+      const body = init?.body ? JSON.parse(String(init.body)) : null
+      calls.push({ path, body })
+      if (path === '/api/login/magic') return new Response(JSON.stringify({ id: 'req1', poll: 'secret-poll' }))
+      if (path === '/api/login/magic/poll') {
+        if (body.poll !== 'secret-poll') return new Response(JSON.stringify({ error: 'expired', message: 'x' }), { status: 400 })
+        return new Response(JSON.stringify(approved ? { token: 'sd_tok', user: { id: 'u1', email: 'a@x.com', name: 'a', isAdmin: false } } : { pending: true }))
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+    const tokens = new MemoryTokens()
+    const acc = new RelayAccounts(tokens, fake)
+    const url = 'ws://relay.test:8787/sync'
+    const started = await acc.magicStart(url, 'a@x.com')
+    expect(started).toEqual({ ok: true, data: 'req1' })
+    expect(await acc.magicPoll(url, 'req1')).toEqual({ ok: true, data: null })
+    approved = true
+    const r = await acc.magicPoll(url, 'req1')
+    expect(r.ok && r.data?.email).toBe('a@x.com')
+    expect(acc.token(url)).toBe('sd_tok')
+    expect(calls.filter((c) => c.path === '/api/login/magic/poll').every((c) => (c.body as { poll: string }).poll === 'secret-poll')).toBe(true)
+    expect((await acc.magicPoll(url, 'req1')).ok).toBe(false) // 用過了
+  })
+})

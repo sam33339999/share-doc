@@ -122,6 +122,31 @@ export class RelayAccounts {
     return { ok: true, data: r.data.user }
   }
 
+  /** Magic link 登入要求的 poll（只放在這裡，UI 拿不到）。 */
+  private magic = new Map<string, string>()
+
+  /** 要求寄登入連結到這個 email，回傳之後詢問用的 ID。 */
+  async magicStart(url: string, email: string): Promise<RelayResult<string>> {
+    const r = await this.request<{ id: string; poll: string }>(url, 'POST', '/api/login/magic', { email }, null)
+    if (!r.ok) return r
+    this.magic.set(r.data.id, r.data.poll)
+    return { ok: true, data: r.data.id }
+  }
+
+  /** 按了信裡的連結沒？按了就登入（記住 token），回傳帳號；還沒就是 null。 */
+  async magicPoll(url: string, id: string): Promise<RelayResult<RelayUser | null>> {
+    const poll = this.magic.get(id)
+    if (!poll) return { ok: false, code: 'expired', message: '請重新要求登入連結' }
+    const r = await this.request<{ pending: true } | { token: string; user: RelayUser }>(url, 'POST', '/api/login/magic/poll', { id, poll }, null)
+    if (!r.ok) {
+      if (r.code === 'expired') this.magic.delete(id)
+      return r
+    }
+    if ('pending' in r.data) return { ok: true, data: null }
+    this.magic.delete(id)
+    return this.signIn(url, { ok: true, data: r.data })
+  }
+
   async logout(url: string) {
     const token = this.token(url)
     if (token) await this.request(url, 'POST', '/api/logout', undefined, token)

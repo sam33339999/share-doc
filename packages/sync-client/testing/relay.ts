@@ -45,6 +45,8 @@ export interface RelayOptions {
   listen?: string
   /** 預設 open（測試方便）；測只限邀請的流程時用 invite。 */
   registration?: 'open' | 'invite'
+  /** magic link 的信存到這個資料夾（--mail-dir）。 */
+  mailDir?: string
 }
 
 export async function startRelay(opts: RelayOptions = {}): Promise<RunningRelay> {
@@ -62,7 +64,8 @@ export async function startRelay(opts: RelayOptions = {}): Promise<RunningRelay>
 function spawnRelay(opts: RelayOptions): Promise<RunningRelay> {
   const data = opts.data ?? mkdtempSync(join(tmpdir(), 'sd-relay-'))
   // 測試用開放註冊：每個測試自己註冊帳號（只限邀請的流程另外測）
-  const proc = spawn(relayBinary(), ['--listen', opts.listen ?? '127.0.0.1:0', '--data', data, '--registration', opts.registration ?? 'open'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const args = ['--listen', opts.listen ?? '127.0.0.1:0', '--data', data, '--registration', opts.registration ?? 'open', ...(opts.mailDir ? ['--mail-dir', opts.mailDir] : [])]
+  const proc = spawn(relayBinary(), args, { stdio: ['ignore', 'pipe', 'pipe'] })
   return new Promise((resolvePromise, reject) => {
     let out = ''
     const timer = setTimeout(() => reject(new Error(`sd-relay 沒有啟動：${out}`)), 30_000)

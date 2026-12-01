@@ -25,6 +25,7 @@ pub mod auth;
 pub mod backup;
 pub mod convert;
 pub mod keys;
+pub mod magic;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -157,6 +158,10 @@ pub struct Relay {
     writes: Mutex<HashMap<String, u64>>,
     /// 正在轉換成 E2EE 的 room：開始時的修改次數。
     converting: Mutex<HashMap<String, u64>>,
+    /// 寄 magic link 的方式（沒設定就不提供）。
+    mailer: Mutex<Option<magic::Mailer>>,
+    /// 對外的網址（magic link 用；沒設定就用請求的 Host）。
+    public_url: Mutex<Option<String>>,
 }
 
 impl Relay {
@@ -172,6 +177,8 @@ impl Relay {
             uploading: Mutex::new(HashSet::new()),
             writes: Mutex::new(HashMap::new()),
             converting: Mutex::new(HashMap::new()),
+            mailer: Mutex::new(None),
+            public_url: Mutex::new(None),
         }))
     }
 
@@ -249,6 +256,24 @@ impl Relay {
         let room = Arc::new(Room { data: Mutex::new(data), tx });
         rooms.insert(id.to_owned(), room.clone());
         Ok(room)
+    }
+
+    /// 設定寄 magic link 的方式（命令列的 --mail-command / --mail-dir）。
+    pub fn set_mailer(&self, mailer: Option<magic::Mailer>) {
+        *self.mailer.lock().unwrap_or_else(|p| p.into_inner()) = mailer;
+    }
+
+    /// 設定對外的網址，例如 `https://relay.example.com`（magic link 的連結用）。
+    pub fn set_public_url(&self, url: Option<String>) {
+        *self.public_url.lock().unwrap_or_else(|p| p.into_inner()) = url.map(|u| u.trim_end_matches('/').to_owned());
+    }
+
+    pub(crate) fn mailer(&self) -> Option<magic::Mailer> {
+        self.mailer.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    pub(crate) fn public_url(&self) -> Option<String> {
+        self.public_url.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     pub(crate) fn data_dir(&self) -> &std::path::Path {

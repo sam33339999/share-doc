@@ -382,6 +382,11 @@ v0.15 的實作（2026-12-01）：
 
 ## 7. Relay（可以自架）
 
+Magic link 登入（v0.23，`crates/relay/src/magic.rs`）：App `POST /api/login/magic {email}` 拿到 `{id, poll}`（poll 只有 App 知道，
+不交給 UI）；有帳號才寄信，沒有帳號也回一樣的東西、之後一直是「等待中」，不透露誰有帳號。信裡的連結 `<relay>/login/<code>`
+GET 只顯示按鈕（信箱的連結掃描不會誤觸），POST 才核准；App 每 2 秒 `POST /api/login/magic/poll` 拿 session token（只拿得到一次）。
+連結 15 分鐘失效、同一個 email 一小時最多 5 次。寄信用 `--mail-command`（整封信從 stdin 給）或 `--mail-dir`，沒設定就不提供（`/api` 的 `magicLink`）。
+
 整個工作區的備份和搬家（v0.22，`crates/relay/src/backup.rs`）：備份是一個 SQLite 檔——room 的資料庫用 `VACUUM INTO` 複製
 （明文或 E2EE 都一樣），加一張 `relay_backup` 表放工作區的資料（名稱、成員和單篇分享用 email、E2EE 的公鑰、私鑰備份、包好的金鑰、
 收件匣、權限索引、簽章者）。還原時匯入的人是擁有者，其他人依 email 對到已經有的帳號；E2EE 的紀錄作者換成新的使用者 ID，

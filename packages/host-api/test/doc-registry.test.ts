@@ -53,6 +53,8 @@ function fakeHost() {
     relayCall: async () => ({ ok: false, code: 'x', message: '' }),
     e2eeStatus: async () => ({ ok: false, code: 'x', message: '' }),
     deleteWorkspace: async () => {},
+    relayMagicLink: async () => ({ ok: false, code: 'x', message: '' }),
+    relayMagicPoll: async () => ({ ok: false, code: 'x', message: '' }),
     relayBackup: async () => ({ ok: false, code: 'x', message: '' }),
     relayMove: async () => ({ ok: false, code: 'x', message: '' }),
     e2eeRequestDevice: async () => ({ ok: false, code: 'x', message: '' }),

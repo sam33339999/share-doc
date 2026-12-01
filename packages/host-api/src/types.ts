@@ -170,6 +170,8 @@ export interface RelayInfo {
   registration: 'open' | 'invite'
   /** false = 還沒有任何帳號，第一個註冊的人會是管理員（不用邀請）。 */
   hasUsers: boolean
+  /** 可以用 email 連結登入（Relay 設定了寄信）。 */
+  magicLink?: boolean
 }
 
 /** 我能進的工作區。 */

@@ -422,7 +422,9 @@
     "passwordChanged": "密碼已更新，其他裝置已登出",
     "adminInvite": "產生註冊邀請",
     "registerInviteCreated": "註冊邀請連結（只能用一次）：",
-    "readOnly": "你只能檢視這一頁，修改不會儲存。"
+    "readOnly": "你只能檢視這一頁，修改不會儲存。",
+    "magicLink": "寄登入連結到信箱（不用密碼）",
+    "magicSent": "已經寄出登入連結到 {{email}}（有這個帳號的話），在信裡按下連結就會登入。連結 15 分鐘內有效。"
   },
   "members": {
     "title": "成員",

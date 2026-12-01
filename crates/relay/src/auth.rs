@@ -321,6 +321,7 @@ impl Accounts {
             conn.execute_batch("ALTER TABLE invites ADD COLUMN doc TEXT").map_err(|e| e.to_string())?;
         }
         crate::keys::migrate(&conn)?;
+        crate::magic::migrate(&conn)?;
         Ok(Self { conn: Mutex::new(conn), registration, fails: Mutex::new(HashMap::new()), changes: Mutex::new(vec![]) })
     }
 
@@ -415,6 +416,17 @@ impl Accounts {
         };
         let token = Self::issue(&conn, &user.id, "session", "")?;
         Ok((user, token))
+    }
+
+    pub(crate) fn issue_session(conn: &Connection, user_id: &str) -> R<String> {
+        Self::issue(conn, user_id, "session", "")
+    }
+
+    pub(crate) fn user_by_id(conn: &Connection, id: &str) -> R<User> {
+        conn.query_row("SELECT id, email, name, is_admin FROM users WHERE id = ?1", [id], |r| {
+            Ok(User { id: r.get(0)?, email: r.get(1)?, name: r.get(2)?, is_admin: r.get::<_, i64>(3)? != 0 })
+        })
+        .map_err(db_err)
     }
 
     fn issue(conn: &Connection, user_id: &str, kind: &str, label: &str) -> R<String> {

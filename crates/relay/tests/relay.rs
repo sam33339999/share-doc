@@ -738,3 +738,66 @@ async fn share_links_register_guests_and_grants_raise_member_roles() {
     assert_eq!(o.body("note-b"), "不分享的內容");
 }
 
+
+#[tokio::test]
+async fn magic_link_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop, relay) = start(dir.path()).await;
+    let mail = dir.path().join("mail");
+    // 沒設定寄信：不提供
+    let (st, _) = api(&url, "POST", "/api/login/magic", "", r#"{"email":"a@example.com"}"#).await;
+    assert_eq!(st, 400);
+    relay.set_mailer(Some(sd_relay::magic::Mailer::Dir { dir: mail.clone(), from: "share-doc <noreply@test>".into() }));
+    let (_, _, info) = http(&url, "GET", "/api", &[], b"").await;
+    assert!(String::from_utf8_lossy(&info).contains("\"magicLink\":true"));
+
+    let token = signup(&url, "a@example.com").await;
+    let _ = token;
+    // 沒有帳號的 email：一樣回 id 和 poll，但不寄信，之後一直是等待中
+    let (st, ghost) = api(&url, "POST", "/api/login/magic", "", r#"{"email":"nobody@example.com"}"#).await;
+    assert_eq!(st, 200);
+    let (_, p) = api(&url, "POST", "/api/login/magic/poll", "", &serde_json::json!({ "id": ghost["id"], "poll": ghost["poll"] }).to_string()).await;
+    assert_eq!(p["pending"], true);
+
+    let (st, req) = api(&url, "POST", "/api/login/magic", "", r#"{"email":"A@Example.com "}"#).await;
+    assert_eq!(st, 200);
+    let files: Vec<_> = std::fs::read_dir(&mail).unwrap().filter_map(|e| e.ok()).collect();
+    assert_eq!(files.len(), 1, "只有有帳號的 email 會收到信");
+    let eml = std::fs::read_to_string(files[0].path()).unwrap();
+    assert!(eml.contains("To: a@example.com"));
+    let link = eml.lines().find(|l| l.contains("/login/")).unwrap().trim().to_owned();
+    let path = &link[link.find("/login/").unwrap()..];
+
+    // 還沒按：等待中；猜錯 poll 拿不到
+    let poll = serde_json::json!({ "id": req["id"], "poll": req["poll"] }).to_string();
+    let (_, p) = api(&url, "POST", "/api/login/magic/poll", "", &poll).await;
+    assert_eq!(p["pending"], true);
+    let (st, _) = api(&url, "POST", "/api/login/magic/poll", "", &serde_json::json!({ "id": req["id"], "poll": "wrong" }).to_string()).await;
+    assert_eq!(st, 400);
+    // 打開連結（GET）只顯示按鈕，不會登入
+    let (st, _, page) = http(&url, "GET", path, &[], b"").await;
+    assert_eq!(st, 200);
+    assert!(String::from_utf8_lossy(&page).contains("magic-approve"));
+    let (_, p) = api(&url, "POST", "/api/login/magic/poll", "", &poll).await;
+    assert_eq!(p["pending"], true);
+    // 按下：App 拿到 session token（只拿得到一次）
+    let (st, _, done) = http(&url, "POST", path, &[], b"").await;
+    assert_eq!(st, 200);
+    assert!(String::from_utf8_lossy(&done).contains("magic-done"));
+    let (_, p) = api(&url, "POST", "/api/login/magic/poll", "", &poll).await;
+    let session = p["token"].as_str().unwrap().to_owned();
+    assert_eq!(p["user"]["email"], "a@example.com");
+    let (st, me) = api(&url, "GET", "/api/me", &session, "").await;
+    assert_eq!((st, me["email"].as_str()), (200, Some("a@example.com")));
+    let (st, _) = api(&url, "POST", "/api/login/magic/poll", "", &poll).await;
+    assert_eq!(st, 400, "只能拿一次");
+    // 連結用過了
+    let (_, _, again) = http(&url, "POST", path, &[], b"").await;
+    assert!(String::from_utf8_lossy(&again).contains("無效"));
+
+    // 一小時最多 5 次（用過的也算）
+    for _ in 0..4 {
+        assert_eq!(api(&url, "POST", "/api/login/magic", "", r#"{"email":"a@example.com"}"#).await.0, 200);
+    }
+    assert_eq!(api(&url, "POST", "/api/login/magic", "", r#"{"email":"a@example.com"}"#).await.0, 429);
+}

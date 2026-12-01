@@ -101,6 +101,10 @@ export interface Host {
   relayLogin(url: string, email: string, password: string): Promise<RelayResult<RelayUser>>
   /** 註冊並登入。 */
   relayRegister(url: string, input: RegisterInput): Promise<RelayResult<RelayUser>>
+  /** 用 email 連結登入：請 Relay 寄信，回傳之後詢問用的 ID。 */
+  relayMagicLink(url: string, email: string): Promise<RelayResult<string>>
+  /** 按了信裡的連結沒？按了就登入（token 留在 Host），回傳帳號；還沒就是 null。 */
+  relayMagicPoll(url: string, id: string): Promise<RelayResult<RelayUser | null>>
   /** 登出（Relay 上的 token 也會失效）。 */
   relayLogout(url: string): Promise<void>
   /** 帶登入 token 呼叫 Relay 的 API（`/api/...`，JSON）。 */

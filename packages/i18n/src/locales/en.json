@@ -422,7 +422,9 @@
     "passwordChanged": "Password updated. Other devices were signed out",
     "adminInvite": "Create sign-up invite",
     "registerInviteCreated": "Sign-up invite link (single use):",
-    "readOnly": "You can only view this page. Changes won't be saved."
+    "readOnly": "You can only view this page. Changes won't be saved.",
+    "magicLink": "Email me a sign-in link (no password)",
+    "magicSent": "If {{email}} has an account, a sign-in link was sent. Open it and click the button to sign in here. The link is valid for 15 minutes."
   },
   "members": {
     "title": "Members",

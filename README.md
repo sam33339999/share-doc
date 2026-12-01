@@ -68,6 +68,10 @@ pnpm relay                                    # 或：cargo run -p sd-relay --re
 但不能新增、改名或搬移頁面。單篇分享也能把只能檢視的成員提高成可以編輯那一頁。
 忘記密碼：在伺服器上執行 `sd-relay reset-password <email> --data <資料夾>` 換成臨時密碼。
 
+用 email 連結登入（magic link）：Relay 加上 `--mail-command "sendmail -t"`（或其他從 stdin 收信的寄信程式；開發時可以用 `--mail-dir <資料夾>`
+把信存成檔案），登入表單會多一個「寄登入連結到信箱」。信裡的連結在瀏覽器打開、按下按鈕，App 就登入了（15 分鐘內有效）。
+Relay 在反向代理後面時用 `--public-url https://…` 指定連結的網址。
+
 備份和搬家：擁有者在同步設定的「備份和搬家」可以下載 Relay 上整個工作區的備份（`.sdbackup`：內容、圖片、成員、加密的金鑰資訊），
 或直接「搬到另一台 Relay」（要先在那台登入；成員依 email 對應，其他成員要在自己的 App 改同步設定）。
 伺服器管理員也可以用 `sd-relay backup <room> --out <檔案>`、`sd-relay restore <檔案> --owner <email> [--room <新的 ID>]`。

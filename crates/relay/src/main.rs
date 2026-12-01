@@ -11,6 +11,7 @@ use sd_relay::auth::{Accounts, Registration};
 
 const USAGE: &str = "用法：sd-relay [--listen 127.0.0.1:8787] [--data ./relay-data] [--registration invite|open] [--version]
       sd-relay reset-password <email> [--data ./relay-data]
+      sd-relay [--mail-command \"sendmail -t\" | --mail-dir <資料夾>] [--mail-from <寄件人>] [--public-url https://…]
       sd-relay backup <room> [--out <檔案>] [--data ./relay-data]
       sd-relay restore <檔案> --owner <email> [--room <新的 ID>] [--data ./relay-data]
 
@@ -18,6 +19,11 @@ const USAGE: &str = "用法：sd-relay [--listen 127.0.0.1:8787] [--data ./relay
   --data           資料夾：帳號存在 accounts.sqlite，每個 room 一個 SQLite 檔（預設 ./relay-data；環境變數 SD_RELAY_DATA）
   --registration   invite（預設）：要有邀請才能註冊；open：知道位址的人都能註冊（環境變數 SD_RELAY_REGISTRATION）
                    第一個註冊的人是管理員，不用邀請。工作區的邀請連結也能用來註冊。
+
+  --mail-command   用 email 連結登入（magic link）：寄信的指令，整封信從 stdin 給（例如 \"sendmail -t\"；環境變數 SD_RELAY_MAIL_COMMAND）
+  --mail-dir       不寄信，把信存成 .eml 檔（開發、測試用；環境變數 SD_RELAY_MAIL_DIR）
+  --mail-from      寄件人（預設 share-doc <noreply@localhost>；環境變數 SD_RELAY_MAIL_FROM）
+  --public-url     信裡連結用的網址（預設用請求的 Host；環境變數 SD_RELAY_PUBLIC_URL）
 
   reset-password   忘記密碼時，由管理員在伺服器上換成臨時密碼（會登出那個人的所有裝置）
   backup           把整個工作區（內容、圖片、成員、E2EE 的金鑰資訊）存成一個檔案（預設 <room>.sdbackup）
@@ -36,6 +42,10 @@ async fn main() {
     let mut out: Option<PathBuf> = None;
     let mut owner: Option<String> = None;
     let mut room: Option<String> = None;
+    let mut mail_command = std::env::var("SD_RELAY_MAIL_COMMAND").ok();
+    let mut mail_dir = std::env::var("SD_RELAY_MAIL_DIR").ok().map(PathBuf::from);
+    let mut mail_from = std::env::var("SD_RELAY_MAIL_FROM").unwrap_or_else(|_| "share-doc <noreply@localhost>".into());
+    let mut public_url = std::env::var("SD_RELAY_PUBLIC_URL").ok();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -48,6 +58,10 @@ async fn main() {
             "--out" => out = Some(args.next().map(PathBuf::from).unwrap_or_else(|| die("--out 後面要接檔案"))),
             "--owner" => owner = Some(args.next().unwrap_or_else(|| die("--owner 後面要接 email"))),
             "--room" => room = Some(args.next().unwrap_or_else(|| die("--room 後面要接 room ID"))),
+            "--mail-command" => mail_command = Some(args.next().unwrap_or_else(|| die("--mail-command 後面要接指令"))),
+            "--mail-dir" => mail_dir = Some(args.next().map(PathBuf::from).unwrap_or_else(|| die("--mail-dir 後面要接資料夾"))),
+            "--mail-from" => mail_from = args.next().unwrap_or_else(|| die("--mail-from 後面要接寄件人")),
+            "--public-url" => public_url = Some(args.next().unwrap_or_else(|| die("--public-url 後面要接網址"))),
             "-V" | "--version" => {
                 println!("sd-relay {}", env!("CARGO_PKG_VERSION"));
                 return;
@@ -94,6 +108,12 @@ async fn main() {
         }
         return;
     }
+    relay.set_mailer(match (mail_command, mail_dir) {
+        (Some(command), _) => Some(sd_relay::magic::Mailer::Command { command, from: mail_from }),
+        (None, Some(dir)) => Some(sd_relay::magic::Mailer::Dir { dir, from: mail_from }),
+        _ => None,
+    });
+    relay.set_public_url(public_url);
     let listener = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|e| die(&format!("無法監聽 {listen}：{e}")));
     let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or(listen);
     // 測試和腳本靠這一行知道實際的埠號（--listen 127.0.0.1:0 時）

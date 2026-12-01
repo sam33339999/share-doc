@@ -5,8 +5,8 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Label } from '@share-doc/ui-kit/components/label'
-import { Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { Loader2, Mail } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useHost } from '../host-context'
 
 export class RelayError extends Error {
@@ -84,6 +84,39 @@ export function AuthForm({ url, invite, onDone }: { url: string; invite?: string
   const [code, setCode] = useState(invite ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  /** 寄了登入連結，等使用者在信箱按下（magic link）。 */
+  const [magic, setMagic] = useState<string | null>(null)
+  const done = useRef(onDone)
+  done.current = onDone
+  useEffect(() => {
+    if (!magic) return
+    let alive = true
+    const timer = setInterval(() => {
+      void host.relayMagicPoll(url, magic).then((r) => {
+        if (!alive) return
+        if (r.ok && r.data) {
+          alive = false
+          setMagic(null)
+          done.current(r.data)
+        } else if (!r.ok) {
+          setMagic(null)
+          setError(r.message)
+        }
+      })
+    }, 2000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [magic, host, url])
+  const sendMagic = async () => {
+    setBusy(true)
+    setError('')
+    const r = await host.relayMagicLink(url, email)
+    setBusy(false)
+    if (r.ok) setMagic(r.data)
+    else setError(r.message)
+  }
 
   // 位址改了（使用者還在打字、或從預設位址換成真正的）：上一個位址的資訊和錯誤都不算數
   const [infoError, setInfoError] = useState('')
@@ -189,6 +222,18 @@ export function AuthForm({ url, invite, onDone }: { url: string; invite?: string
         <p className="text-sm text-destructive" role="alert" data-testid="auth-error">
           {error}
         </p>
+      )}
+      {magic && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status" data-testid="auth-magic-sent">
+          <Loader2 className="size-4 animate-spin" />
+          {t('account.magicSent', { email })}
+        </p>
+      )}
+      {mode === 'login' && info.magicLink && !magic && (
+        <Button type="button" variant="outline" size="sm" className="self-start" disabled={busy || !email.trim()} onClick={() => void sendMagic()} data-testid="auth-magic">
+          <Mail />
+          {t('account.magicLink')}
+        </Button>
       )}
       <div className="flex items-center justify-between gap-2">
         {firstUser ? (

@@ -40,6 +40,9 @@ pub fn routes() -> Router<Arc<Relay>> {
         .route("/api/rooms/{room}/docs/{doc}/share/{user}", delete(unshare_doc))
         .route("/api/rooms/{room}/docs/{doc}/link", post(create_link).delete(revoke_link))
         .route("/invite/{code}", get(invite_page))
+        .route("/api/login/magic", post(magic_start))
+        .route("/api/login/magic/poll", post(magic_poll))
+        .route("/login/{code}", get(magic_page).post(magic_approve))
 }
 
 fn escape(s: &str) -> String {
@@ -63,6 +66,85 @@ async fn invite_page(State(relay): State<Arc<Relay>>, Path(code): Path<String>) 
          <p>打開 share-doc，在左上角的工作區選單選「加入 Relay 上的工作區」，貼上這個網址。沒有帳號的話可以在那裡直接註冊。</p></body>"
     );
     ([(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+}
+
+// ── Magic link 登入（見 magic.rs） ──
+
+#[derive(Deserialize)]
+struct MagicBody {
+    email: String,
+}
+
+/// 連結的網址：設定了對外網址就用它，不然用請求的 Host（反向代理要帶 X-Forwarded-Proto）。
+fn public_base(relay: &Relay, headers: &HeaderMap) -> String {
+    if let Some(u) = relay.public_url() {
+        return u;
+    }
+    let host = headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("127.0.0.1");
+    let proto = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).unwrap_or("http");
+    format!("{proto}://{host}")
+}
+
+async fn magic_start(State(relay): State<Arc<Relay>>, headers: HeaderMap, Json(b): Json<MagicBody>) -> Response {
+    let Some(mailer) = relay.mailer() else {
+        return error(&AuthError { code: "magic-disabled", message: "這台 Relay 沒有設定寄信，不能用 email 連結登入".into() });
+    };
+    let base = public_base(&relay, &headers);
+    reply(
+        run(&relay, move |r| {
+            let req = r.accounts.magic_start(&b.email)?;
+            if let Some((to, code)) = &req.send {
+                mailer.send(to, &format!("{base}/login/{code}")).map_err(|e| AuthError { code: "mail-failed", message: format!("寄信失敗：{e}") })?;
+            }
+            Ok(json!({ "id": req.id, "poll": req.poll }))
+        })
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+struct PollBody {
+    id: String,
+    poll: String,
+}
+
+async fn magic_poll(State(relay): State<Arc<Relay>>, Json(b): Json<PollBody>) -> Response {
+    reply(
+        run(&relay, move |r| {
+            Ok(match r.accounts.magic_poll(&b.id, &b.poll)? {
+                Some((user, token)) => session(user, token),
+                None => json!({ "pending": true }),
+            })
+        })
+        .await,
+    )
+}
+
+fn magic_html(body: &str) -> Response {
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>登入 share-doc</title>\
+         <body style=\"font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.7\">\
+         <h1 style=\"font-size:1.4rem\">登入 share-doc</h1>{body}</body>"
+    );
+    ([(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+}
+
+/// 信裡的連結：先顯示按鈕（GET 不改任何東西，信箱的連結掃描不會誤觸）。
+async fn magic_page(State(relay): State<Arc<Relay>>, Path(code): Path<String>) -> Response {
+    let valid = run(&relay, move |r| r.accounts.magic_valid(&code)).await.unwrap_or(false);
+    if !valid {
+        return magic_html("<p>這個登入連結無效或已經過期，請在 App 重新要求。</p>");
+    }
+    magic_html(
+        "<p>按下按鈕，在 App 裡登入。</p><form method=post><button style=\"font-size:1.1rem;padding:.5rem 1.2rem\" data-testid=magic-approve>登入 share-doc</button></form>",
+    )
+}
+
+async fn magic_approve(State(relay): State<Arc<Relay>>, Path(code): Path<String>) -> Response {
+    match run(&relay, move |r| r.accounts.magic_approve(&code)).await {
+        Ok(()) => magic_html("<p data-testid=magic-done>已經登入，可以回到 App 了。這個分頁可以關掉。</p>"),
+        Err(e) => magic_html(&format!("<p>{}</p>", escape(&e.message))),
+    }
 }
 
 pub fn error(e: &AuthError) -> Response {
@@ -115,6 +197,7 @@ async fn info(State(relay): State<Arc<Relay>>) -> Response {
         "protocol": sd_core::sync::PROTOCOL_VERSION,
         "registration": match relay.accounts.registration { Registration::Open => "open", Registration::Invite => "invite" },
         "hasUsers": users > 0,
+        "magicLink": relay.mailer().is_some(),
     }))
     .into_response()
 }

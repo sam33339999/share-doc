@@ -407,6 +407,14 @@ export class DesktopBackend {
     return this.accounts.logout(url)
   }
 
+  relayMagicLink(url: string, email: string) {
+    return this.accounts.magicStart(url, email)
+  }
+
+  relayMagicPoll(url: string, id: string) {
+    return this.accounts.magicPoll(url, id)
+  }
+
   relayCall<T>(url: string, method: Method, path: string, body?: unknown): Promise<RelayResult<T>> {
     return this.accounts.call<T>(url, method, path, body)
   }
