@@ -227,7 +227,7 @@ export class E2eeSession {
     if (!secret) throw new SyncError('e2ee-locked', '這個工作區開啟了端對端加密。請先在這台裝置設定金鑰，或用恢復碼還原')
     const keys = await this.keys()
     try {
-      this.opts.engine.start(this.room, user.id, secret, this.opts.loadState() ?? new Uint8Array(), JSON.stringify(keys))
+      this.opts.engine.start(this.room, user.id, secret, this.loadState(), JSON.stringify(keys))
     } catch (e) {
       if (String(e).includes('e2ee-no-key')) throw new SyncError('e2ee-no-key', '還沒有人把這個工作區的金鑰給你，等其他成員上線後會自動補上')
       throw e
@@ -257,7 +257,27 @@ export class E2eeSession {
   /** 存同步狀態（有變的話）。 */
   persist() {
     const s = this.opts.engine.takeState()
-    if (s) this.opts.saveState(s)
+    if (!s) return
+    const head = new TextEncoder().encode(this.stateTag())
+    const out = new Uint8Array(head.length + s.length)
+    out.set(head)
+    out.set(s, head.length)
+    this.opts.saveState(out)
+  }
+
+  /**
+   * 同步狀態記的是「這台 Relay 的這個 room 收到第幾筆」：存的時候標上是哪裡的，
+   * 工作區改同步到別的 Relay 或 room 時不能沿用（不然會跳過那邊的紀錄）。
+   */
+  private stateTag() {
+    return `${relayOrigin(this.url)} ${this.room}\n`
+  }
+
+  private loadState(): Uint8Array {
+    const saved = this.opts.loadState()
+    const head = new TextEncoder().encode(this.stateTag())
+    if (!saved || saved.length < head.length || !head.every((b, i) => saved[i] === b)) return new Uint8Array()
+    return saved.subarray(head.length)
   }
 
   /** 把我有的每一代金鑰補包給還沒拿到的成員；擁有者看到 rotate 就換一代。 */
