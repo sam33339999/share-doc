@@ -37,6 +37,7 @@ class FakeSocket implements SocketLike {
 /** 假的 engine：訊息就是文字，方便斷言。 */
 const engine: SyncEngine = {
   hello: (room, client) => new TextEncoder().encode(`hello ${room} ${client}`),
+  auth: (token) => new TextEncoder().encode(`auth ${token}`),
   manifest: () => new TextEncoder().encode('manifest'),
   encodeUpdate: (docId, u) => new TextEncoder().encode(`update ${docId} ${new TextDecoder().decode(u)}`),
   encodeAwareness: (p) => new TextEncoder().encode(`awareness ${new TextDecoder().decode(p)}`),
@@ -45,6 +46,7 @@ const engine: SyncEngine = {
     if (kind === 'welcome') return { kind, version: 1 }
     if (kind === 'error') return { kind, code: rest[0]!, message: rest.slice(1).join(' ') }
     if (kind === 'awareness') return { kind, payload: new TextEncoder().encode(rest.join(' ')) }
+    if (kind === 'access') return { kind, role: rest[0] ?? '', docs: [] }
     // "sync reply1,reply2 doc:text"
     const replies = rest[0] ? rest[0].split(',').map((r) => new TextEncoder().encode(r)) : []
     const applied = rest[1] ? [{ docId: rest[1].split(':')[0]!, update: new TextEncoder().encode(rest[1].split(':')[1]) }] : []
@@ -60,6 +62,7 @@ const flush = async () => {
 let statuses: SyncStatus['state'][]
 let applied: string[]
 let awareness: string[]
+let token: string | null
 function make() {
   statuses = []
   applied = []
@@ -68,6 +71,7 @@ function make() {
     config: { url: 'ws://relay/sync', room: 'r1' },
     engine,
     client: 'test',
+    token: () => token,
     createSocket: (url) => new FakeSocket(url),
     backoff: (n) => 100 * (n + 1),
     onApplied: (doc, u) => applied.push(`${doc}:${new TextDecoder().decode(u)}`),
@@ -79,6 +83,7 @@ function make() {
 }
 
 beforeEach(() => {
+  token = 'tok'
   FakeSocket.all = []
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 })
@@ -90,17 +95,17 @@ describe('SyncClient', () => {
     const s = FakeSocket.all[0]!
     expect(s.url).toBe('ws://relay/sync')
     s.open()
-    expect(s.sent).toEqual(['hello r1 test'])
+    expect(s.sent).toEqual(['hello r1 test', 'auth tok'])
     // Welcome 之前本地修改不送（Manifest 會補）
     c.pushLocal('n1', new TextEncoder().encode('早'))
     s.receive('welcome')
     await flush()
-    expect(s.sent).toEqual(['hello r1 test', 'manifest'])
+    expect(s.sent).toEqual(['hello r1 test', 'auth tok', 'manifest'])
     expect(c.current.state).toBe('online')
 
     s.receive('sync a,b n1:遠端')
     await flush()
-    expect(s.sent.slice(2)).toEqual(['a', 'b'])
+    expect(s.sent.slice(3)).toEqual(['a', 'b'])
     expect(applied).toEqual(['n1:遠端'])
 
     c.pushLocal('n2', new TextEncoder().encode('即時'))
@@ -115,7 +120,7 @@ describe('SyncClient', () => {
     s.receive('welcome')
     await flush()
     c.pushAwareness(new TextEncoder().encode('游標 3'))
-    expect(s.sent).toEqual(['hello r1 test', 'manifest', 'awareness 游標 3'])
+    expect(s.sent).toEqual(['hello r1 test', 'auth tok', 'manifest', 'awareness 游標 3'])
 
     s.receive('awareness 別人的游標')
     await flush()
@@ -160,10 +165,42 @@ describe('SyncClient', () => {
     expect(c.current.state).toBe('online')
     s.receive('error version 伺服器支援協定 1–1')
     await flush()
-    expect(c.current).toEqual({ state: 'error', message: '伺服器支援協定 1–1' })
+    expect(c.current).toEqual({ state: 'error', code: 'version', message: '伺服器支援協定 1–1' })
     s.drop()
     vi.advanceTimersByTime(60_000)
     expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('登入：沒有 token 就不連線；Access 的角色放進狀態（斷線時保留）；登入失效、不是成員就停止重試', async () => {
+    token = null
+    const c = make()
+    expect(FakeSocket.all).toHaveLength(0)
+    expect(c.current).toEqual({ state: 'error', code: 'auth', message: '需要登入這台 Relay' })
+    c.stop()
+
+    token = 'tok'
+    const d = make()
+    const s = FakeSocket.all[0]!
+    s.open()
+    s.receive('welcome')
+    s.receive('access viewer')
+    await flush()
+    expect(d.current).toEqual({ state: 'online', role: 'viewer' })
+    s.receive('access editor')
+    await flush()
+    expect(d.current.role).toBe('editor')
+    s.drop()
+    expect(d.current).toEqual({ state: 'offline', role: 'editor' })
+
+    vi.advanceTimersByTime(100)
+    const s2 = FakeSocket.all[1]!
+    s2.open()
+    s2.receive('error forbidden 你已經不是這個工作區的成員')
+    await flush()
+    expect(d.current).toEqual({ state: 'error', code: 'forbidden', message: '你已經不是這個工作區的成員' })
+    s2.drop()
+    vi.advanceTimersByTime(60_000)
+    expect(FakeSocket.all).toHaveLength(2)
   })
 
   it('stop() 之後不再重連，狀態是 off', () => {

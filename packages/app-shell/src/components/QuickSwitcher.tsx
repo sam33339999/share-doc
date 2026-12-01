@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { getRecent, rankSwitcher } from '../recent'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
+import { useReadOnly } from './SyncPanel'
 import { kindIcon } from './TreeView'
 
 /** 一次最多列幾筆（排序在我們這邊做，cmdk 只負責鍵盤操作）。 */
@@ -19,6 +20,7 @@ export function QuickSwitcher() {
   const { switcherOpen, setSwitcherOpen, open, openSearch, current } = useNav()
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState('')
+  const readOnly = useReadOnly()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -80,7 +82,7 @@ export function QuickSwitcher() {
               })}
             </CommandGroup>
           )}
-          {q && (
+          {q && !readOnly && (
             <CommandGroup forceMount>
               <CommandItem value={CREATE} onSelect={() => go(createNode(doc, { kind: 'note', title: q }))} data-testid="switcher-create">
                 <Plus />

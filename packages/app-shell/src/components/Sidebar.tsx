@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { SettingsButton } from './SettingsDialog'
-import { SyncIndicator } from './SyncPanel'
+import { SyncIndicator, useReadOnly } from './SyncPanel'
 import { TrashSection } from './TrashSection'
 import { TreeView, useCreateNode } from './TreeView'
 
@@ -30,19 +30,24 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const setSwitcherOpen = useNav((s) => s.setSwitcherOpen)
   const setSearchOpen = useNav((s) => s.setSearchOpen)
   const { info } = useWorkspace()
+  const readOnly = useReadOnly()
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" data-region="sidebar">
       <div className="p-2">{header}</div>
       <div className="flex items-center gap-0.5 px-2 pb-2">
-        <IconButton label={t('tree.newNote')} onClick={() => create('note')} testId="new-note">
-          <FilePlus />
-        </IconButton>
-        <IconButton label={t('tree.newFolder')} onClick={() => create('folder')} testId="new-folder">
-          <FolderPlus />
-        </IconButton>
-        <IconButton label={t('tree.newDatabase')} onClick={() => create('database')} testId="new-database">
-          <Database />
-        </IconButton>
+        {!readOnly && (
+          <>
+            <IconButton label={t('tree.newNote')} onClick={() => create('note')} testId="new-note">
+              <FilePlus />
+            </IconButton>
+            <IconButton label={t('tree.newFolder')} onClick={() => create('folder')} testId="new-folder">
+              <FolderPlus />
+            </IconButton>
+            <IconButton label={t('tree.newDatabase')} onClick={() => create('database')} testId="new-database">
+              <Database />
+            </IconButton>
+          </>
+        )}
         <div className="flex-1" />
         <IconButton label={`${t('search.title')} (Ctrl+Shift+F)`} onClick={() => setSearchOpen(true)} testId="open-search">
           <TextSearch />
@@ -59,7 +64,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <SettingsButton />
         {footer}
         <div className="flex-1" />
-        <SyncIndicator workspaceId={info.id} />
+        <SyncIndicator workspaceId={info.id} workspaceName={info.name} />
       </div>
     </aside>
   )

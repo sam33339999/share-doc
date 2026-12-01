@@ -1,8 +1,9 @@
 // share-doc 的 MCP server（stdio）。
 //
-//   share-doc-mcp --relay ws://127.0.0.1:8787/sync --room <Room ID>
+//   SHARE_DOC_TOKEN=<個人存取 token> share-doc-mcp --relay ws://127.0.0.1:8787/sync --room <Room ID>
 //
-// 也可以用環境變數：SHARE_DOC_RELAY、SHARE_DOC_ROOM、SHARE_DOC_NAME、SHARE_DOC_DATA、SHARE_DOC_TYPING_MS。
+// token 只能用環境變數給（放在命令列參數，別人用 ps 就看得到）。
+// 其他也可以用環境變數：SHARE_DOC_RELAY、SHARE_DOC_ROOM、SHARE_DOC_NAME、SHARE_DOC_DATA、SHARE_DOC_TYPING_MS。
 // stdout 是 MCP 的通道，log 一律寫到 stderr。
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +14,9 @@ import { DEFAULT_OPTIONS, Session } from './session'
 
 declare const __SD_VERSION__: string
 
-const USAGE = `用法：share-doc-mcp --relay <ws://…/sync> --room <Room ID> [--name Claude] [--color #d97757] [--data <資料夾>] [--typing-ms 18]`
+const USAGE = `用法：SHARE_DOC_TOKEN=<token> share-doc-mcp --relay <ws://…/sync> --room <Room ID> [--name Claude] [--color #d97757] [--data <資料夾>] [--typing-ms 18]
+
+  SHARE_DOC_TOKEN  個人存取 token：在 App 的設定頁 →「帳號」建立。權限跟你的帳號一樣（viewer 只能讀）`
 
 function dataDir() {
   if (process.env.SHARE_DOC_DATA) return process.env.SHARE_DOC_DATA
@@ -43,17 +46,30 @@ async function main() {
     console.error(`缺少 Relay 位址或 Room ID。\n${USAGE}\nRoom ID 在 App 的「同步」設定裡。`)
     process.exit(2)
   }
+  const token = process.env.SHARE_DOC_TOKEN?.trim()
+  if (!token) {
+    console.error(`缺少 SHARE_DOC_TOKEN（個人存取 token）。\n${USAGE}`)
+    process.exit(2)
+  }
   const color = values.color ?? DEFAULT_OPTIONS.user.color
   const typing = Number(values['typing-ms'] ?? process.env.SHARE_DOC_TYPING_MS ?? DEFAULT_OPTIONS.typingMs)
   const session = await Session.open({
     ...DEFAULT_OPTIONS,
     relay,
     room,
+    token,
     data: values.data ?? dataDir(),
     user: { name: values.name ?? process.env.SHARE_DOC_NAME ?? DEFAULT_OPTIONS.user.name, color, colorLight: `${color}33` },
     typingMs: Number.isFinite(typing) && typing >= 0 ? typing : DEFAULT_OPTIONS.typingMs,
   })
-  console.error(`[share-doc-mcp] room ${room}：${session.status.state === 'online' ? '已連上 Relay' : `還沒連上 Relay（${session.status.message ?? session.status.state}），先用本地副本`}`)
+  const st = session.status
+  if (st.state === 'error' && (st.code === 'auth' || st.code === 'forbidden')) {
+    // token 不對或不是成員：繼續跑也只會寫進一份永遠同步不出去的副本
+    console.error(`[share-doc-mcp] 無法加入 room ${room}：${st.message}`)
+    await session.close()
+    process.exit(1)
+  }
+  console.error(`[share-doc-mcp] room ${room}：${st.state === 'online' ? `已連上 Relay（${st.role}）` : `還沒連上 Relay（${st.message ?? st.state}），先用本地副本`}`)
 
   const server = createServer(session, __SD_VERSION__)
   let closing = false

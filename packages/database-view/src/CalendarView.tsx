@@ -35,8 +35,8 @@ function moveDate(old: unknown, day: string): string {
 
 function EventCard({ rowId, title }: { rowId: string; title: string }) {
   const t = useT()
-  const { openRow } = useDb()
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: rowId, data: { rowId } })
+  const { openRow, readOnly } = useDb()
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: rowId, data: { rowId }, disabled: readOnly })
   return (
     <div
       ref={setNodeRef}
@@ -61,7 +61,7 @@ function EventCard({ rowId, title }: { rowId: string; title: string }) {
   )
 }
 
-function DayCell({ day, inMonth, today, rows, onAdd }: { day: string; inMonth: boolean; today: boolean; rows: { id: string; title: string }[]; onAdd: () => void }) {
+function DayCell({ day, inMonth, today, rows, onAdd }: { day: string; inMonth: boolean; today: boolean; rows: { id: string; title: string }[]; onAdd?: () => void }) {
   const t = useT()
   const { setNodeRef, isOver } = useDroppable({ id: `day:${day}`, data: { day } })
   return (
@@ -75,15 +75,17 @@ function DayCell({ day, inMonth, today, rows, onAdd }: { day: string; inMonth: b
         <span className={cn('flex size-6 items-center justify-center rounded-full text-xs tabular-nums', today && 'bg-primary font-semibold text-primary-foreground')}>
           {Number(day.slice(8))}
         </span>
-        <button
-          type="button"
-          className="rounded p-0.5 text-muted-foreground opacity-30 group-hover/day:opacity-100 hover:bg-muted focus-visible:opacity-100"
-          aria-label={t('database.calendarAdd', { day })}
-          onClick={onAdd}
-          data-testid="calendar-add"
-        >
-          <Plus className="size-3.5" />
-        </button>
+        {onAdd && (
+          <button
+            type="button"
+            className="rounded p-0.5 text-muted-foreground opacity-30 group-hover/day:opacity-100 hover:bg-muted focus-visible:opacity-100"
+            aria-label={t('database.calendarAdd', { day })}
+            onClick={onAdd}
+            data-testid="calendar-add"
+          >
+            <Plus className="size-3.5" />
+          </button>
+        )}
       </div>
       {rows.map((r) => (
         <EventCard key={r.id} rowId={r.id} title={r.title} />
@@ -94,7 +96,7 @@ function DayCell({ day, inMonth, today, rows, onAdd }: { day: string; inMonth: b
 
 export function CalendarView({ view, result }: { view: ViewDef; result: ViewResult }) {
   const t = useT()
-  const { doc, props, openRow } = useDb()
+  const { doc, props, openRow, readOnly } = useDb()
   const [{ year, month }, setMonth] = useState(() => initialMonth(view.id))
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor))
   const dateProps = props.filter((p) => p.type === 'date')
@@ -125,7 +127,7 @@ export function CalendarView({ view, result }: { view: ViewDef; result: ViewResu
     return (
       <div className="flex flex-col items-start gap-2 p-6 text-sm" data-testid="calendar-setup">
         <p>{dateProps.length ? t('database.calendarNeedsDate') : t('database.noDateProp')}</p>
-        {dateProps.length === 0 && (
+        {dateProps.length === 0 && !readOnly && (
           <Button
             size="sm"
             variant="outline"
@@ -138,7 +140,7 @@ export function CalendarView({ view, result }: { view: ViewDef; result: ViewResu
             <Plus /> {t('database.addDateProp')}
           </Button>
         )}
-        {dateProps.length > 0 && (
+        {dateProps.length > 0 && !readOnly && (
           <select
             className="h-8 rounded-md border bg-background px-2"
             value=""
@@ -168,7 +170,7 @@ export function CalendarView({ view, result }: { view: ViewDef; result: ViewResu
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     const rowId = (active.data.current as { rowId?: string } | undefined)?.rowId
     const day = (over?.data.current as { day?: string } | undefined)?.day
-    if (!rowId || !day) return
+    if (!rowId || !day || readOnly) return
     const old = readRow(doc, rowId)?.[dateProp.id]
     if (dayKey(old) !== day) setCell(doc, rowId, dateProp.id, moveDate(old, day))
   }
@@ -215,7 +217,7 @@ export function CalendarView({ view, result }: { view: ViewDef; result: ViewResu
               inMonth={d.startsWith(prefix)}
               today={d === today}
               rows={byDay.get(d) ?? []}
-              onAdd={() => openRow(addRow(doc, { [dateProp.id]: d }))}
+              onAdd={readOnly ? undefined : () => openRow(addRow(doc, { [dateProp.id]: d }))}
             />
           ))}
         </div>

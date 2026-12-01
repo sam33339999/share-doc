@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { DocRegistry } from './doc-registry'
 import type { Host } from './host'
+import type { SyncStatus } from './types'
 import { otherUsers, Presence } from './presence'
 
 declare module 'vitest' {
@@ -285,22 +286,40 @@ async function until(cond: () => boolean | Promise<boolean>, what: string, ms = 
  */
 export function runSyncContract(name: string, makeHost: () => Promise<Host>, relayUrl: () => string) {
   describe(`同步契約：${name}`, () => {
-    async function device(room?: string) {
+    interface Account {
+      email: string
+      password: string
+    }
+    let seq = 0
+    /** 一台裝置：自己的工作區，登入 relay（沒給帳號就註冊新的；login: false 就不登入）。 */
+    async function device(opts: { room?: string; account?: Account; login?: boolean } = {}) {
       const host = await makeHost()
       const ws = await host.createWorkspace('裝置')
       await host.openWorkspace(ws.id)
-      const states: string[] = []
-      host.onSyncStatus((s) => states.push(s.state))
-      await until(() => states.length > 0, '初始的同步狀態')
+      const statuses: SyncStatus[] = []
+      host.onSyncStatus((s) => statuses.push(s))
+      await until(() => statuses.length > 0, '初始的同步狀態')
+      const account = opts.account ?? { email: `c${Date.now()}-${seq++}-${Math.random().toString(36).slice(2, 7)}@example.com`, password: 'password1' }
+      if (opts.login !== false) {
+        const r = opts.account
+          ? await host.relayLogin(relayUrl(), account.email, account.password)
+          : await host.relayRegister(relayUrl(), { ...account, name: `裝置 ${seq}` })
+        expect(r.ok, r.ok ? '' : r.message).toBe(true)
+      }
       const reg = new DocRegistry(host)
-      const connect = () => host.setSyncConfig({ url: relayUrl(), room: room ?? ws.id })
-      return { host, ws, reg, states, connect, online: () => until(() => states.at(-1) === 'online', `${name} 連上 relay`) }
+      const connect = () => host.setSyncConfig({ url: relayUrl(), room: opts.room ?? ws.id })
+      return {
+        host, ws, reg, account, statuses,
+        states: { at: (i: number) => statuses.at(i)?.state, list: () => statuses.map((s) => s.state) },
+        connect,
+        online: () => until(() => statuses.at(-1)?.state === 'online', `${name} 連上 relay`),
+      }
     }
     const text = async (reg: DocRegistry, id: string) => (await reg.acquire(id)).getText('body').toString()
 
     it('兩台裝置即時同步；離線的修改在重新連線後補齊', async () => {
       const a = await device()
-      expect(a.states).toEqual(['off'])
+      expect(a.states.list()).toEqual(['off'])
       ;(await a.reg.acquire('n1')).getText('body').insert(0, 'A 連線前寫的。')
       await a.reg.flush()
       await a.connect()
@@ -309,7 +328,7 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       expect((await a.host.listWorkspaces()).find((w) => w.id === a.ws.id)?.sync?.room).toBe(a.ws.id)
 
       // B 加入同一個 room：拿到 A 的內容（已經打開的文件也會收到）
-      const b = await device(a.ws.id)
+      const b = await device({ room: a.ws.id, account: a.account })
       const bDoc = await b.reg.acquire('n1')
       await b.connect()
       await b.online()
@@ -346,7 +365,7 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await a.online()
       const img1 = await a.host.putBlob(png(1), 'image/png') // 連線中：立刻上傳
 
-      const b = await device(a.ws.id)
+      const b = await device({ room: a.ws.id, account: a.account })
       // B 還沒連線時自己貼了一張
       const img2 = await b.host.putBlob(png(2), 'image/png')
       expect(await b.host.getBlob(img1.id)).toBeNull()
@@ -373,7 +392,7 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       const a = await device()
       await a.connect()
       await a.online()
-      const b = await device(a.ws.id)
+      const b = await device({ room: a.ws.id, account: a.account })
       await b.connect()
       await b.online()
       const pa = new Presence(a.host)
@@ -423,7 +442,7 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await a.online()
       await until(async () => (await a.host.blobStatus([f1.id]))[f1.id] === 'synced', 'A 連上後補傳')
 
-      const b = await device(a.ws.id)
+      const b = await device({ room: a.ws.id, account: a.account })
       const f2 = await b.host.putBlob(new Uint8Array([4, 5]), 'application/zip')
       await b.connect()
       await b.online()
@@ -449,7 +468,7 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
         return s[img.id] === 'synced' && s[file.id] === 'synced'
       }, 'A 上傳完（大檔案分段）', 20_000)
 
-      const b = await device(a.ws.id)
+      const b = await device({ room: a.ws.id, account: a.account })
       await b.connect()
       await b.online()
       await until(async () => (await b.host.blobStatus([file.id]))[file.id] === 'synced', 'B 下載大檔案', 20_000)
@@ -469,6 +488,59 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await new Promise((r) => setTimeout(r, 500))
       expect((await a.host.blobStatus([img.id, file.id]))).toEqual({ [img.id]: 'remote', [file.id]: 'remote' })
       await a.host.setSyncConfig(null)
+    })
+
+    it('帳號：沒登入就不能同步；註冊後自動連上（成為 owner）；登出後停止同步', async () => {
+      const a = await device({ login: false })
+      expect(await a.host.relayAccount(relayUrl())).toBeNull()
+      await a.connect()
+      await until(() => a.statuses.at(-1)?.state === 'error', '沒登入：同步停在錯誤')
+      expect(a.statuses.at(-1)?.code).toBe('auth')
+
+      const bad = await a.host.relayLogin(relayUrl(), 'nobody@example.com', 'password1')
+      expect(bad).toMatchObject({ ok: false, code: 'bad-credentials' })
+      const r = await a.host.relayRegister(relayUrl(), { email: a.account.email, password: a.account.password, name: '甲' })
+      expect(r.ok && r.data.name).toBe('甲')
+      // 登入後自動用新的 token 重新連線；第一個連進 room 的人是 owner
+      await until(() => a.statuses.at(-1)?.state === 'online' && a.statuses.at(-1)?.role === 'owner', '登入後連上，角色是 owner')
+      expect((await a.host.relayAccount(relayUrl()))?.email).toBe(a.account.email)
+      const rooms = await a.host.relayCall<{ id: string; role: string }[]>(relayUrl(), 'GET', '/api/rooms')
+      expect(rooms.ok && rooms.data.map((x) => [x.id, x.role])).toEqual([[a.ws.id, 'owner']])
+
+      await a.host.relayLogout(relayUrl())
+      expect(await a.host.relayAccount(relayUrl())).toBeNull()
+      await until(() => a.statuses.at(-1)?.code === 'auth', '登出後停止同步')
+      await a.host.setSyncConfig(null)
+    })
+
+    it('權限：用邀請碼註冊加入成 viewer，修改不會送到別人那裡；不是成員進不來', async () => {
+      const a = await device()
+      ;(await a.reg.acquire('n1')).getText('body').insert(0, '原文')
+      await a.reg.flush()
+      await a.connect()
+      await a.online()
+      const invite = await a.host.relayCall<{ code: string }>(relayUrl(), 'POST', `/api/rooms/${a.ws.id}/invites`, { role: 'viewer' })
+      expect(invite.ok).toBe(true)
+
+      // 不是成員：forbidden
+      const stranger = await device({ room: a.ws.id })
+      await stranger.connect()
+      await until(() => stranger.statuses.at(-1)?.code === 'forbidden', '不是成員')
+      await stranger.host.setSyncConfig(null)
+
+      // 用邀請碼註冊：直接加入成 viewer
+      const b = await device({ room: a.ws.id, login: false })
+      const reg = await b.host.relayRegister(relayUrl(), { email: b.account.email, password: b.account.password, name: '乙', invite: invite.ok ? invite.data.code : '' })
+      expect(reg.ok).toBe(true)
+      await b.connect()
+      await until(() => b.statuses.at(-1)?.state === 'online' && b.statuses.at(-1)?.role === 'viewer', 'B 是 viewer')
+      await until(async () => (await text(b.reg, 'n1')) === '原文', 'viewer 讀得到')
+      ;(await b.reg.acquire('n1')).getText('body').insert(0, '偷改')
+      await b.reg.flush()
+      await new Promise((r) => setTimeout(r, 500))
+      expect(await text(a.reg, 'n1')).toBe('原文')
+      await a.host.setSyncConfig(null)
+      await b.host.setSyncConfig(null)
     })
 
     it('拒絕不合法的設定', async () => {

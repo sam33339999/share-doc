@@ -15,7 +15,7 @@ import { cn } from '@share-doc/ui-kit/lib/utils'
 import { columnResizingFeature, columnSizingFeature, tableFeatures, useTable, type ColumnSizingState } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Cell, OptionBadge } from './cells'
 import { useDb } from './context'
 import { PropertyDialog } from './PropertyDialog'
@@ -31,7 +31,7 @@ const DEFAULT_WIDTH: Partial<Record<PropDef['type'], number>> = { title: 260, ch
 
 export function TableView({ view, result }: { view: ViewDef; result: ViewResult }) {
   const t = useT()
-  const { doc, props } = useDb()
+  const { doc, props, readOnly } = useDb()
   const columns = useMemo(
     () => props.filter((p) => !view.hidden.includes(p.id)).map((p) => ({ id: p.id, header: p.name, size: view.widths[p.id] ?? DEFAULT_WIDTH[p.type] ?? 180, minSize: 70 })),
     [props, view.hidden, view.widths],
@@ -49,7 +49,8 @@ export function TableView({ view, result }: { view: ViewDef; result: ViewResult 
   // 拖曳結束後，把欄寬寫回 view（之後會同步，也會存檔）
   const writeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => {
-    if (!Object.keys(sizing).length) return
+    // 只能檢視：欄寬只在自己的畫面上調，不寫回共用的檢視
+    if (!Object.keys(sizing).length || readOnly) return
     clearTimeout(writeTimer.current)
     writeTimer.current = setTimeout(() => updateView(doc, view.id, { widths: { ...view.widths, ...sizing } }), 400)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,6 +86,11 @@ export function TableView({ view, result }: { view: ViewDef; result: ViewResult 
             const prop = props.find((p) => p.id === h.column.id)!
             return (
               <div key={h.id} role="columnheader" className="relative flex shrink-0 items-center border-r" style={{ width: h.getSize() }}>
+                {readOnly ? (
+                  <span className="flex h-8 w-full items-center truncate px-2" data-testid="column-header">
+                    {prop.name}
+                  </span>
+                ) : (
                 <DropdownMenu>
                   <DropdownMenuTrigger className="flex h-8 w-full items-center gap-1 truncate px-2 text-left hover:bg-muted" data-testid="column-header">
                     <span className="truncate">{prop.name}</span>
@@ -105,6 +111,7 @@ export function TableView({ view, result }: { view: ViewDef; result: ViewResult 
                     )}
                   </DropdownMenuContent>
                 </DropdownMenu>
+                )}
                 {result.propErrors[prop.id] && <span className="absolute top-0 right-3 text-destructive" title={result.propErrors[prop.id]}>⚠</span>}
                 <div
                   onMouseDown={h.getResizeHandler()}
@@ -115,9 +122,11 @@ export function TableView({ view, result }: { view: ViewDef; result: ViewResult 
               </div>
             )
           })}
-          <button className="flex h-8 w-12 shrink-0 items-center justify-center hover:bg-muted" aria-label={t('database.newProp')} onClick={() => setEditing(null)} data-testid="add-prop">
-            <Plus className="size-4" />
-          </button>
+          {!readOnly && (
+            <button className="flex h-8 w-12 shrink-0 items-center justify-center hover:bg-muted" aria-label={t('database.newProp')} onClick={() => setEditing(null)} data-testid="add-prop">
+              <Plus className="size-4" />
+            </button>
+          )}
         </div>
         <div style={{ height: virtual.getTotalSize(), position: 'relative' }} role="rowgroup">
           {virtual.getVirtualItems().map((vi) => {
@@ -135,20 +144,23 @@ export function TableView({ view, result }: { view: ViewDef; result: ViewResult 
               )
             }
             const values = readRow(doc, item.id) ?? {}
+            const row = (
+              <div ref={virtual.measureElement} data-index={vi.index} style={style} className="flex border-b hover:bg-muted/30" role="row" data-testid="table-row" data-row-id={item.id}>
+                {headers.map((h) => {
+                  const prop = props.find((p) => p.id === h.column.id)!
+                  return (
+                    <div key={h.id} role="cell" className="shrink-0 overflow-hidden border-r" style={{ width: h.getSize() }}>
+                      <Cell prop={prop} rowId={item.id} values={values} />
+                    </div>
+                  )
+                })}
+              </div>
+            )
+            const key = item.group === undefined ? item.id : `${item.group}\u0000${item.id}`
+            if (readOnly) return <Fragment key={key}>{row}</Fragment>
             return (
               <ContextMenu key={item.group === undefined ? item.id : `${item.group}\u0000${item.id}`}>
-                <ContextMenuTrigger asChild>
-                  <div ref={virtual.measureElement} data-index={vi.index} style={style} className="flex border-b hover:bg-muted/30" role="row" data-testid="table-row" data-row-id={item.id}>
-                    {headers.map((h) => {
-                      const prop = props.find((p) => p.id === h.column.id)!
-                      return (
-                        <div key={h.id} role="cell" className="shrink-0 overflow-hidden border-r" style={{ width: h.getSize() }}>
-                          <Cell prop={prop} rowId={item.id} values={values} />
-                        </div>
-                      )
-                    })}
-                  </div>
-                </ContextMenuTrigger>
+                <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
                 <ContextMenuContent>
                   <ContextMenuItem variant="destructive" onSelect={() => deleteRow(doc, item.id)}>
                     {t('database.deleteRow')}

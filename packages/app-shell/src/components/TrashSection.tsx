@@ -11,6 +11,7 @@ import { ChevronRight, RotateCcw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
+import { useReadOnly } from './SyncPanel'
 import { kindIcon } from './TreeView'
 
 export function TrashSection() {
@@ -19,6 +20,7 @@ export function TrashSection() {
   const { current, open } = useNav()
   const [expanded, setExpanded] = useState(false)
   const [confirm, setConfirm] = useState<{ id: string; title: string } | 'all' | null>(null)
+  const readOnly = useReadOnly()
   const items = trashRoots(tree)
 
   const doDelete = () => {
@@ -55,6 +57,8 @@ export function TrashSection() {
                       <button className="flex-1 truncate text-left" onClick={() => open(n.id)}>
                         {n.title || t('note.titlePlaceholder')}
                       </button>
+                      {!readOnly && (
+                      <>
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button size="icon-xs" variant="ghost" aria-label={t('trash.restore')} onClick={() => restoreNode(doc, n.id)}>
@@ -71,13 +75,17 @@ export function TrashSection() {
                         </TooltipTrigger>
                         <TooltipContent>{t('trash.deleteForever')}</TooltipContent>
                       </Tooltip>
+                      </>
+                      )}
                     </li>
                   )
                 })}
               </ul>
-              <Button variant="ghost" size="xs" className="ml-6 text-destructive" onClick={() => setConfirm('all')}>
-                {t('trash.emptyTrash')}
-              </Button>
+              {!readOnly && (
+                <Button variant="ghost" size="xs" className="ml-6 text-destructive" onClick={() => setConfirm('all')}>
+                  {t('trash.emptyTrash')}
+                </Button>
+              )}
             </>
           )}
         </div>

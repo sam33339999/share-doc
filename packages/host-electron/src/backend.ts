@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type SearchHit, type SyncConfig, type SyncStatus,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
+  type Backlink, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
-import { BlobSync, SyncClient, withTimeout, type SyncEngine } from '@share-doc/sync-client'
+import { BlobSync, RelayAccounts, SyncClient, withTimeout, type Method, type SyncEngine } from '@share-doc/sync-client'
 import { MirrorWriter } from './mirror'
 
 // @share-doc/native 是 CommonJS + 原生 .node 檔；用 default import，ESM（測試）和 CJS（Electron main）都能用。
@@ -20,6 +20,9 @@ export interface SecretStore {
   get(key: string): string | null
   set(key: string, value: string | null): void
 }
+
+/** Relay 登入 token 在 SecretStore 裡的 key（MCP server 用個人存取 token 時直接放進去）。 */
+export const relayTokenKey = (origin: string) => `relay-token:${origin}`
 
 export class MemorySecrets implements SecretStore {
   private m = new Map<string, string>()
@@ -58,12 +61,26 @@ export class DesktopBackend {
   private awarenessListeners = new Set<(payload: Uint8Array) => void>()
 
   private readonly secrets: SecretStore
+  /** Relay 的帳號；token 跟 GitHub token 一樣存在 SecretStore（系統鑰匙圈加密）。 */
+  private readonly accounts: RelayAccounts
 
   constructor(
     private readonly root: string,
     private readonly opts: BackendOptions = {},
   ) {
     this.secrets = opts.secrets ?? new MemorySecrets()
+    this.accounts = new RelayAccounts({
+      get: (origin) => this.secrets.get(relayTokenKey(origin)),
+      set: (origin, token) => this.secrets.set(relayTokenKey(origin), token),
+    })
+    // 登入、登出這台 Relay：目前的工作區用新的 token 重新連線
+    this.accounts.onChange((origin) => {
+      const c = this.getSyncConfig()
+      if (c && relayOrigin(c.url) === origin && this.current) {
+        this.stopSync()
+        this.startSync()
+      }
+    })
     mkdirSync(join(root, 'workspaces'), { recursive: true })
   }
 
@@ -265,6 +282,28 @@ export class DesktopBackend {
     this.startSync()
   }
 
+  // ── Relay 的帳號 ──
+
+  relayAccount(url: string): Promise<RelayUser | null> {
+    return this.accounts.account(url)
+  }
+
+  relayLogin(url: string, email: string, password: string): Promise<RelayResult<RelayUser>> {
+    return this.accounts.login(url, email, password)
+  }
+
+  relayRegister(url: string, input: RegisterInput): Promise<RelayResult<RelayUser>> {
+    return this.accounts.register(url, input)
+  }
+
+  relayLogout(url: string): Promise<void> {
+    return this.accounts.logout(url)
+  }
+
+  relayCall<T>(url: string, method: Method, path: string, body?: unknown): Promise<RelayResult<T>> {
+    return this.accounts.call<T>(url, method, path, body)
+  }
+
   syncStatus(): SyncStatus {
     return this.syncState
   }
@@ -296,6 +335,7 @@ export class DesktopBackend {
     const buf = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength)
     const engine: SyncEngine = {
       hello: (room, client) => new Uint8Array(ws.syncHello(room, client)),
+      auth: (token) => new Uint8Array(ws.syncAuth(token)),
       manifest: () => new Uint8Array(ws.syncManifest()),
       encodeUpdate: (docId, update) => new Uint8Array(ws.syncEncodeUpdate(docId, buf(update))),
       encodeAwareness: (payload) => new Uint8Array(ws.syncEncodeAwareness(buf(payload))),
@@ -308,6 +348,8 @@ export class DesktopBackend {
             return { kind: 'error', code: r.code ?? '', message: r.message ?? '' }
           case 'awareness':
             return { kind: 'awareness', payload: new Uint8Array(r.payload ?? []) }
+          case 'access':
+            return { kind: 'access', role: r.role ?? '', docs: (r.docs ?? []).map((d) => [d.docId, d.role] as [string, string]) }
           default:
             return {
               kind: 'sync',
@@ -321,6 +363,7 @@ export class DesktopBackend {
       config,
       engine,
       client: 'desktop',
+      token: () => this.accounts.token(config.url),
       onApplied: (docId, update) => {
         this.emitUpdate(docId, update)
         this.mirror?.schedule()
@@ -347,7 +390,7 @@ export class DesktopBackend {
       },
       referenced: () => ws.referencedBlobs(),
       unused: () => ws.unusedBlobs(),
-    })
+    }, { token: () => this.accounts.token(config.url) })
     this.sync.start()
   }
 

@@ -75,6 +75,26 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
     }
     case 'getSyncStatus':
       return backend.syncStatus()
+    case 'relayAccount':
+      return backend.relayAccount(str(args[0], 'url'))
+    case 'relayLogin':
+      return backend.relayLogin(str(args[0], 'url'), str(args[1], 'email'), str(args[2], 'password'))
+    case 'relayRegister': {
+      const i = args[1] as { email?: unknown; password?: unknown; name?: unknown; invite?: unknown }
+      return backend.relayRegister(str(args[0], 'url'), {
+        email: str(i?.email, 'email'),
+        password: str(i?.password, 'password'),
+        name: str(i?.name, 'name'),
+        invite: i?.invite === undefined || i.invite === null ? undefined : str(i.invite, 'invite'),
+      })
+    }
+    case 'relayLogout':
+      return backend.relayLogout(str(args[0], 'url'))
+    case 'relayCall': {
+      const m = str(args[1], 'method')
+      if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(m)) throw new TypeError(`不支援的 method：${m}`)
+      return backend.relayCall(str(args[0], 'url'), m as 'GET', str(args[2], 'path'), args[3])
+    }
     case 'sendAwareness':
       return backend.sendAwareness(bytes(args[0], 'payload'))
     case 'backlinks':

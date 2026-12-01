@@ -49,11 +49,30 @@ export const usePresenceSettings = create<Stored & { setName(name: string): void
   }
 })
 
-/** 實際送出去的名稱：沒有設定時是「訪客 1234」。 */
+/** 目前工作區同步的那台 Relay 上的帳號名稱（沒同步、沒登入時是空字串）。登入、開始同步時同步狀態會變，跟著更新。 */
+function useAccountName(): string {
+  const { host } = useHost()
+  const [name, setName] = useState('')
+  useEffect(() => {
+    let seq = 0
+    return host.onSyncStatus(() => {
+      const mine = ++seq
+      void (async () => {
+        const c = await host.getSyncConfig()
+        const u = c ? await host.relayAccount(c.url) : null
+        if (mine === seq) setName(u?.name ?? '')
+      })().catch(() => {})
+    })
+  }, [host])
+  return name
+}
+
+/** 實際送出去的名稱：自己設定的 → Relay 帳號的名稱 → 「訪客 1234」。 */
 export function usePresenceName() {
   const t = useT()
   const { name, tag } = usePresenceSettings()
-  return name.trim() || t('presence.guest', { tag })
+  const account = useAccountName()
+  return name.trim() || account || t('presence.guest', { tag })
 }
 
 /** 把名稱、顏色的設定套用到 Presence（放在 App 最上層一次）。 */

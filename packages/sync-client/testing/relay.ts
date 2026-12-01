@@ -40,7 +40,14 @@ export interface RunningRelay {
  * - data：沿用這個資料夾（測試重啟後資料還在）
  * - listen：監聽位址（預設 127.0.0.1:0 隨機埠；重啟時傳 new URL(old.url).host 用同一個埠）
  */
-export async function startRelay(opts: { data?: string; listen?: string } = {}): Promise<RunningRelay> {
+export interface RelayOptions {
+  data?: string
+  listen?: string
+  /** 預設 open（測試方便）；測只限邀請的流程時用 invite。 */
+  registration?: 'open' | 'invite'
+}
+
+export async function startRelay(opts: RelayOptions = {}): Promise<RunningRelay> {
   // 指定埠重啟時，剛關閉的埠在 Windows 上可能暫時綁不上（沒有 SO_REUSEADDR），重試幾次
   for (let attempt = 0; ; attempt++) {
     try {
@@ -52,9 +59,10 @@ export async function startRelay(opts: { data?: string; listen?: string } = {}):
   }
 }
 
-function spawnRelay(opts: { data?: string; listen?: string }): Promise<RunningRelay> {
+function spawnRelay(opts: RelayOptions): Promise<RunningRelay> {
   const data = opts.data ?? mkdtempSync(join(tmpdir(), 'sd-relay-'))
-  const proc = spawn(relayBinary(), ['--listen', opts.listen ?? '127.0.0.1:0', '--data', data], { stdio: ['ignore', 'pipe', 'pipe'] })
+  // 測試用開放註冊：每個測試自己註冊帳號（只限邀請的流程另外測）
+  const proc = spawn(relayBinary(), ['--listen', opts.listen ?? '127.0.0.1:0', '--data', data, '--registration', opts.registration ?? 'open'], { stdio: ['ignore', 'pipe', 'pipe'] })
   return new Promise((resolvePromise, reject) => {
     let out = ''
     const timer = setTimeout(() => reject(new Error(`sd-relay 沒有啟動：${out}`)), 30_000)
@@ -94,4 +102,24 @@ export function removeRelayData(dir: string) {
   } catch {
     /* ignore */
   }
+}
+
+let accountSeq = 0
+
+export interface TestAccount {
+  email: string
+  password: string
+  name: string
+  token: string
+}
+
+/** 在 relay 上註冊一個新帳號（每次都是不同的 email），回傳帳號和 token。 */
+export async function signUp(relayUrl: string, name = `測試者${++accountSeq}`): Promise<TestAccount> {
+  const base = relayUrl.replace(/^ws/, 'http').replace(/\/sync\/?$/, '')
+  const email = `user${Date.now()}-${++accountSeq}-${Math.random().toString(36).slice(2, 8)}@example.com`
+  const password = 'password1'
+  const res = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, name }) })
+  if (!res.ok) throw new Error(`註冊失敗（${res.status}）：${await res.text()}`)
+  const { token } = (await res.json()) as { token: string }
+  return { email, password, name, token }
 }

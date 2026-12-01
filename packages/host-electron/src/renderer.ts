@@ -1,7 +1,7 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
   Backlink, Blob, BlobGcReport, BlobRef, BlobStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
-  SearchHit, SyncConfig, SyncStatus, ViewResult, WorkspaceInfo,
+  RelayResult, RelayUser, SearchHit, SyncConfig, SyncStatus, ViewResult, WorkspaceInfo,
 } from '@share-doc/host-api'
 
 interface SdBridge {
@@ -64,6 +64,11 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
       call<void>('sendAwareness', payload).catch((e) => console.warn('[sync] awareness 送出失敗', e))
     },
     onAwareness: (cb) => bridge.onAwareness?.((p) => cb(p)) ?? (() => {}),
+    relayAccount: (url) => call<RelayUser | null>('relayAccount', url),
+    relayLogin: (url, email, password) => call<RelayResult<RelayUser>>('relayLogin', url, email, password),
+    relayRegister: (url, input) => call<RelayResult<RelayUser>>('relayRegister', url, input),
+    relayLogout: (url) => call<void>('relayLogout', url),
+    relayCall: <T>(url: string, method: string, path: string, body?: unknown) => call<RelayResult<T>>('relayCall', url, method, path, body),
     exportFiles: () => call<ExportedFile[]>('exportFiles'),
     exportWorkspace: () => call<{ location: string; files: number } | null>('exportWorkspace'),
     importWorkspace: (input) => call<{ workspace: WorkspaceInfo; report: ImportReport } | null>('importWorkspace', input),

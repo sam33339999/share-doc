@@ -173,7 +173,8 @@
 
 ```text
 envelope："SD" | version: u8 | flags: u8 | kind: u8 | body（字串和位元組陣列都是 varint 長度 + 內容）
-client → Hello { min, max, room }          server → Welcome { version } 或 Error { code: version | room | hello }
+client → Hello { min, max, room }
+client → Auth { token }                     server → Welcome { version } + Access { role, docs } 或 Error { code: version | room | hello | auth | forbidden }
 client → Manifest [(docId, state vector)]  server → 每份文件 SyncStep2（client 缺的）+ SyncStep1（server 的 sv）；client 沒有的文件送完整狀態
 client → SyncStep2（server 缺的）
 雙方 → Update { docId, update }；server 寫進正本後轉播給同一個 room 的其他連線
@@ -214,10 +215,25 @@ Awareness（共編游標、誰在看哪篇，2026-12-01）：
 - Relay 沒有狀態，所以客戶端自己處理「後來的人看不到先在的人」：打開文件、重新連線時送出自己的狀態並帶 `ASK` 旗標，
   收到 `ASK` 的人重新設定自己的狀態（clock 加一，避免被當成舊狀態忽略）再送一次。
 - 離開：關掉文件、換 workspace、`pagehide` 時送出「離開」；斷線時清掉別人的狀態。對方沒說再見就斷線時，靠 y-protocols 的 30 秒逾時。
-- 名稱、顏色存在 localStorage（設定頁「共編」），每台裝置各自設定；之後有帳號時改用帳號資料。
+- 名稱、顏色存在 localStorage（設定頁「共編」），每台裝置各自設定；沒有設定名稱時用 Relay 帳號的名稱。
 - E2EE 時 awareness 也要加密（見第 6 節）。
 
-還沒做：帳號、權限、E2EE（blob 也要加密）、多個分頁同時開同一個 Web 工作區。
+帳號和權限（協定 v2，2026-12-01）：
+- `PROTOCOL_VERSION = 2`、`MIN_PROTOCOL_VERSION = 2`：Hello 之後一定要送 `Auth { token }`；v1（沒有登入）的客戶端收到 `version` 錯誤。
+- Relay 檢查 token 和權限後回 `Welcome`，接著送 `Access { role, docs }`（`docs` 是之後單篇權限用的，現在一律空 = 整個工作區）。
+  權限改變（改角色）時再送一次 `Access`；被移除、登出、token 撤銷時送 `Error { forbidden | auth }` 並斷線。
+  客戶端把 `auth`、`forbidden` 當成不重試的錯誤，角色放進 `SyncStatus.role`。
+- viewer 送來的 `Update` / `SyncStep2` 不套用、不轉播，回 `Error { read-only }`。UI 也會先擋：編輯器唯讀、檔案樹和資料庫沒有修改的操作。
+- 帳號存在 Relay 的 `<data>/accounts.sqlite`：密碼用 Argon2id；token 是 32 bytes 隨機值，資料庫只存 SHA-256。
+  session 90 天沒用就失效；個人存取 token（給 MCP）不會自動失效，可以撤銷。登入失敗每分鐘每個 email + IP 最多 10 次。
+- room 還沒有主人時，第一個連進來（或用 HTTP 存取）的登入使用者成為 owner（= 「開始同步」建立工作區；既有的資料也這樣認領）。
+- 註冊：第一個人是管理員；預設只限邀請（`--registration open` 改成開放）。管理員的註冊邀請、工作區邀請都能用來註冊。
+- HTTP API 在 `/api`（`crates/relay/src/api.rs`）：註冊、登入、登出、me、個人存取 token、工作區清單、成員、邀請。
+  blob 的 HTTP 也要 `Authorization: Bearer`：讀要是成員，寫要 editor 以上。邀請連結是 `<relay>/invite/<code>`，瀏覽器打開會看到說明。
+- 客戶端：token 只放在 Host 端（桌面版 main process 用 safeStorage 加密，Web 版 localStorage），依 Relay 的位址分開存；
+  UI 透過 `Host.relayLogin / relayRegister / relayCall` 操作，拿不到 token。共用的實作在 `packages/sync-client/src/accounts.ts`。
+
+還沒做：單篇文件層級的權限（訪客、分享連結）、E2EE（blob 也要加密）、多個分頁同時開同一個 Web 工作區。
 
 ## 6. E2EE
 
@@ -248,8 +264,8 @@ Awareness（共編游標、誰在看哪篇，2026-12-01）：
 
 ## 7. Relay（可以自架）
 
-> 目前的實作是最小版本（`crates/relay`，`sd-relay`）：axum + tokio，每個 room 一個 SQLite 檔，沒有帳號和權限，預設只聽 127.0.0.1。
-> 以下是完整版的規劃。
+> 目前的實作（`crates/relay`，`sd-relay`）：axum + tokio，每個 room 一個 SQLite 檔；有 Email + 密碼的帳號、工作區的 owner / editor / viewer、
+> 邀請、註冊模式（見 5.2 的「帳號和權限」），預設只聽 127.0.0.1。以下是完整版的規劃。
 
 - Rust：axum + tokio、yrs、sqlx（SQLite / Postgres）、object_store（本機磁碟 / S3）、tantivy、gix。
 - 交付方式：單一執行檔 + Docker image；`config.yaml` + 環境變數；`docker compose up` 就能啟動。

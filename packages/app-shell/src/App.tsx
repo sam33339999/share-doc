@@ -8,6 +8,7 @@ import { NotePage } from './components/NotePage'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SearchDialog } from './components/SearchDialog'
 import { Sidebar } from './components/Sidebar'
+import { ReadOnlyBanner } from './components/SyncPanel'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
 import { pushRecent } from './recent'
@@ -188,8 +189,11 @@ function Shell({ ext }: { ext: AppExtensions }) {
       <LinkMaintenance>
         <div className="flex h-screen overflow-hidden" data-region="app">
           <Sidebar header={header} footer={ext.sidebarFooter} />
-          <main className="min-w-0 flex-1" data-region="main">
-            <MainPane ext={ext} />
+          <main className="flex min-w-0 flex-1 flex-col" data-region="main">
+            <ReadOnlyBanner />
+            <div className="min-h-0 flex-1">
+              <MainPane ext={ext} />
+            </div>
           </main>
         </div>
         <QuickSwitcher />

@@ -30,6 +30,9 @@ export interface OpenLinkDeps {
   onCreated: (title: string) => void
   /** 被點的連結元素（`[[#t=2.5]]` 連到同一篇時用來找出是哪一篇）。 */
   from?: HTMLElement
+  /** 只能檢視：目標不存在時不建立，改成呼叫 onMissing。 */
+  readOnly?: boolean
+  onMissing?: (title: string) => void
 }
 
 /**
@@ -60,6 +63,7 @@ export async function openWikiLink(target: string, d: OpenLinkDeps) {
       if (gif) seekGif(r.rowId, gif)
       return
     case 'missing-row': {
+      if (d.readOnly) return d.onMissing?.(title)
       const doc = await d.registry.acquire(r.dbId)
       try {
         const rowId = addRow(doc, { title: r.rowTitle })
@@ -70,6 +74,7 @@ export async function openWikiLink(target: string, d: OpenLinkDeps) {
       return d.onCreated(title)
     }
     case 'missing':
+      if (d.readOnly) return d.onMissing?.(title)
       d.open(createNode(d.workspace, { kind: 'note', title }))
       return d.onCreated(title)
   }

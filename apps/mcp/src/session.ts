@@ -3,8 +3,8 @@
 // 組法跟桌面版一樣（DesktopBackend → dispatch → createElectronHost），只是不經過 Electron IPC，
 // 所以同步、正本（SQLite）、搜尋、資料庫查詢都用同一套程式。
 import { mkdirSync } from 'node:fs'
-import { DocRegistry, Presence, type Host, type PresenceUser, type SyncStatus } from '@share-doc/host-api'
-import { DesktopBackend } from '@share-doc/host-electron/backend'
+import { DocRegistry, Presence, relayOrigin, type Host, type PresenceUser, type SyncStatus } from '@share-doc/host-api'
+import { DesktopBackend, MemorySecrets, relayTokenKey } from '@share-doc/host-electron/backend'
 import { dispatch } from '@share-doc/host-electron/bridge'
 import { createElectronHost } from '@share-doc/host-electron/renderer'
 import { WORKSPACE_DOC_ID } from '@share-doc/model'
@@ -16,6 +16,8 @@ export interface SessionOptions {
   relay: string
   /** 要加入的 room（App 的「同步」設定裡的 Room ID）。 */
   room: string
+  /** 個人存取 token（App 設定頁的「帳號」裡建立）。權限跟建立它的帳號一樣。 */
+  token: string
   /** 本地副本放哪裡。 */
   data: string
   /** 在 App 裡顯示的名稱和顏色。 */
@@ -57,7 +59,10 @@ export class Session {
 
   static async open(opts: SessionOptions): Promise<Session> {
     mkdirSync(opts.data, { recursive: true })
-    const backend = new DesktopBackend(opts.data)
+    // token 只放在記憶體（每次啟動從環境變數拿），不寫進資料夾
+    const secrets = new MemorySecrets()
+    secrets.set(relayTokenKey(relayOrigin(opts.relay)), opts.token)
+    const backend = new DesktopBackend(opts.data, { secrets })
     const host = createElectronHost({
       call: async (m, ...a) => dispatch(backend, m, a),
       onUpdate: (cb) => backend.onUpdate(cb),
@@ -83,6 +88,11 @@ export class Session {
     return this.backend.syncStatus()
   }
 
+  /** 只能檢視（viewer）時，寫入的工具要拒絕：寫了也會被 Relay 擋下，使用者看不到。 */
+  get readOnly(): boolean {
+    return this.status.role === 'viewer'
+  }
+
   /** 檔案樹所在的 Workspace Doc（整個工作階段都開著）。 */
   get workspace(): Y.Doc {
     if (!this.workspaceDoc) throw new Error('工作階段還沒準備好')
@@ -104,7 +114,8 @@ export class Session {
         resolve(ok)
       }
       const off = this.backend.onSyncStatus((s) => {
-        if (s.state === 'online') done(true)
+        // 等到收到 Access（角色）才算連上
+        if (s.state === 'online' && s.role) done(true)
         else if (s.state === 'error') done(false)
       })
       const timer = setTimeout(() => done(false), this.opts.syncTimeoutMs)

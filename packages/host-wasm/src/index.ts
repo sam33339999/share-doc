@@ -1,8 +1,8 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
-import { BlobSync, SyncClient, withTimeout, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
+import { BlobSync, RelayAccounts, SyncClient, withTimeout, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, planBlobGc, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
@@ -243,6 +243,7 @@ class OpenWorkspace {
     const ws = this.ws
     return {
       hello: (room, client) => ws.syncHello(room, client),
+      auth: (token) => ws.syncAuth(token),
       manifest: () => ws.syncManifest(),
       encodeUpdate: (docId, update) => ws.syncEncodeUpdate(docId, update),
       encodeAwareness: (payload) => ws.syncEncodeAwareness(payload),
@@ -255,10 +256,13 @@ class OpenWorkspace {
           payload?: Uint8Array
           replies: Uint8Array[]
           applied: [string, Uint8Array][]
+          role?: string
+          docs?: [string, string][]
         }
         if (r.kind === 'welcome') return { kind: 'welcome', version: r.version ?? 0 }
         if (r.kind === 'error') return { kind: 'error', code: r.code ?? '', message: r.message ?? '' }
         if (r.kind === 'awareness') return { kind: 'awareness', payload: r.payload ?? new Uint8Array() }
+        if (r.kind === 'access') return { kind: 'access', role: r.role ?? '', docs: r.docs ?? [] }
         return { kind: 'sync', replies: r.replies, applied: r.applied.map(([docId, update]) => ({ docId, update })) } satisfies SyncReceived
       },
     }
@@ -299,6 +303,8 @@ export interface WasmHostOptions {
   prefix?: string
   /** GitHub API 的位址（測試時換成假的伺服器）。 */
   githubApi?: string
+  /** Relay 登入 token 的儲存（預設 localStorage；Node 裡的測試沒有 localStorage，用記憶體）。 */
+  tokens?: { get(origin: string): string | null; set(origin: string, token: string | null): void }
 }
 
 export function createWasmHost(opts: WasmHostOptions = {}): Host {
@@ -317,6 +323,25 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   const statusListeners = new Set<(s: SyncStatus) => void>()
   const awarenessListeners = new Set<(payload: Uint8Array) => void>()
   const docSubs = new Map<string, Set<(u: Uint8Array) => void>>()
+  // Relay 的帳號：token 存在 localStorage（瀏覽器沒有系統鑰匙圈），依 Relay 的位址分開
+  const accounts = new RelayAccounts(
+    opts.tokens ?? {
+      get: (origin) => localStorage.getItem(`${prefix}:relay-token:${origin}`),
+      set: (origin, token) => (token ? localStorage.setItem(`${prefix}:relay-token:${origin}`, token) : localStorage.removeItem(`${prefix}:relay-token:${origin}`)),
+    },
+  )
+  // 登入、登出這台 Relay：目前的工作區用新的 token 重新連線
+  accounts.onChange((origin) => {
+    void (async () => {
+      if (!current) return
+      const w = current
+      const config = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
+      if (config && relayOrigin(config.url) === origin && current === w) {
+        stopSync()
+        startSync(w, config)
+      }
+    })()
+  })
   // GitHub：設定存在工作區清單，token 存在 localStorage（瀏覽器沒有系統鑰匙圈）
   let github: GitHubExporter | null = null
   // 定期清掉沒人用的 blob
@@ -378,6 +403,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       config,
       engine: w.syncEngine(),
       client: 'web',
+      token: () => accounts.token(config.url),
       onApplied(docId, update) {
         void w.persist(docId, update).catch((e) => console.error('[sync] 寫入 IndexedDB 失敗', e))
         docSubs.get(docId)?.forEach((cb) => cb(update))
@@ -393,7 +419,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         if (s.state === 'online') b.reconcile().catch((e) => console.warn('[blob] 補齊失敗', e))
       },
     })
-    const b = (blobs = new BlobSync(config, w.blobStore()))
+    const b = (blobs = new BlobSync(config, w.blobStore(), { token: () => accounts.token(config.url) }))
     w.fetchMissing = (id) => b.download(id)
     sync.start()
   }
@@ -506,6 +532,11 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       awarenessListeners.add(cb)
       return () => awarenessListeners.delete(cb)
     },
+    relayAccount: (url) => accounts.account(url),
+    relayLogin: (url, email, password) => accounts.login(url, email, password),
+    relayRegister: (url, input) => accounts.register(url, input),
+    relayLogout: (url) => accounts.logout(url),
+    relayCall: (url, method, path, body) => accounts.call(url, method, path, body),
     async putBlob(data, mime) {
       const ref = await (await ws()).putBlob(data, mime)
       // 同步中的話順便上傳（最多等 10 秒，失敗的話下次補齊時再傳）

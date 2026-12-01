@@ -181,9 +181,37 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
   total: number
 }) {
   const t = useT()
-  const { doc, props } = useDb()
+  const { doc, props, readOnly } = useDb()
   const [renaming, setRenaming] = useState<string | null>(null)
   const groupable = props.filter((p) => BOARD_GROUP_TYPES.includes(p.type))
+  // 只能檢視：可以切換檢視，但檢視的設定（篩選、排序…）是大家共用的，不能改
+  if (readOnly) {
+    return (
+      <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1" data-region="db-toolbar">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
+          {views.map((v) => {
+            const Icon = VIEW_ICONS[v.type] ?? Table2
+            return (
+              <button
+                key={v.id}
+                role="tab"
+                aria-selected={v.id === view.id}
+                className={cn('flex items-center gap-1 rounded-md px-2 py-1 text-sm', v.id === view.id && 'bg-muted')}
+                onClick={() => onSelectView(v.id)}
+                data-testid="view-tab"
+              >
+                <Icon className="size-4" />
+                {v.name}
+              </button>
+            )
+          })}
+        </div>
+        <span className="px-2 text-xs text-muted-foreground" data-testid="row-count">
+          {shown === total ? t('database.rows', { count: total }) : t('database.filteredRows', { shown, total })}
+        </span>
+      </div>
+    )
+  }
   return (
     <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1" data-region="db-toolbar">
       <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">

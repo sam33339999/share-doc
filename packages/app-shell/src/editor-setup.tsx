@@ -17,6 +17,7 @@ import { useHost } from './host-context'
 import { loadRows, openWikiLink } from './links'
 import { useNav } from './stores'
 import { useWorkspace } from './workspace-context'
+import { useReadOnly } from './components/SyncPanel'
 
 /** 編輯器怎麼顯示：原始碼（看得到所有 Markdown 標記）或混合（游標不在的地方顯示渲染後的樣子）。 */
 export const EDITOR_DISPLAYS = ['source', 'hybrid'] as const
@@ -69,6 +70,9 @@ export function useEditorSetup(): EditorSetup {
   const toolbar = useToolbar()
   const latest = useRef(ws)
   latest.current = ws
+  // 只能檢視：點到不存在的 [[連結]] 不建立新筆記（用 ref，角色改變不用重建編輯器設定）
+  const readOnly = useRef(false)
+  readOnly.current = useReadOnly()
   return useMemo(() => {
     const resolveBlob = createBlobResolver(host)
     // GIF 播放器的「複製這個時間點的連結」：連結路徑來自外層的 data-link-path（筆記標題或「資料庫/列」）
@@ -95,6 +99,8 @@ export function useEditorSetup(): EditorSetup {
         open,
         openRow,
         onCreated: (title) => toast(tr('note.linkNotFound', { title })),
+        readOnly: readOnly.current,
+        onMissing: (title) => toast(tr('note.linkMissing', { title })),
         from,
       })
     }

@@ -7,13 +7,15 @@ import {
   ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger,
 } from '@share-doc/ui-kit/components/context-menu'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import type { EditorView } from '@codemirror/view'
+import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PanelsLeftRight, PenLine, Rows2, SquareDashed, X } from 'lucide-react'
 import { lineToOffset, offsetToLine, previewAnchors } from '../scroll-sync'
 import { useEffect, useRef, useState } from 'react'
 import type { Awareness } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 import { useEditorSetup, type EditorDisplay } from '../editor-setup'
+import { useReadOnly } from './SyncPanel'
 
 export const EDITOR_MODES = ['source', 'hybrid', 'split', 'preview'] as const
 export type EditorMode = (typeof EDITOR_MODES)[number]
@@ -266,6 +268,8 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
   )
 }
 
+const READ_ONLY = [EditorState.readOnly.of(true), EditorView.editable.of(false)]
+
 /**
  * 可以編輯的 Markdown：每個能編輯正文的地方（原始碼、混合、分割模式、資料列正文）都用這個，
  * 編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、版面工具列、右鍵版面選單）才會到處都一樣。
@@ -281,21 +285,23 @@ export function EditableMarkdown({ docId, text, awareness, display, placeholder,
   className?: string
 }) {
   const { extensions } = useEditorSetup()
+  // 只能檢視（viewer）：編輯器唯讀，也沒有右鍵的版面選單。角色改變時重建編輯器
+  const readOnly = useReadOnly()
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)
-  return (
-    <LayoutMenu view={view} pos={menuPos}>
+  const editor = (
       <div
         ref={editorRef}
         className={className}
         data-editor-display={display}
-        onContextMenu={(e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
+        data-readonly={readOnly || undefined}
+        onContextMenu={readOnly ? undefined : (e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
       >
         <MarkdownEditor
-          key={`${docId}:${display}`}
+          key={`${docId}:${display}:${readOnly ? 'ro' : 'rw'}`}
           text={text}
           awareness={awareness}
-          extensions={[extensions[display]]}
+          extensions={readOnly ? [extensions[display], READ_ONLY] : [extensions[display]]}
           placeholder={placeholder}
           onView={(v) => {
             setView(v)
@@ -304,8 +310,8 @@ export function EditableMarkdown({ docId, text, awareness, display, placeholder,
           className={className}
         />
       </div>
-    </LayoutMenu>
   )
+  return readOnly ? editor : <LayoutMenu view={view} pos={menuPos}>{editor}</LayoutMenu>
 }
 
 /** 依模式顯示編輯器或預覽（分割模式見 SplitEditor）。 */

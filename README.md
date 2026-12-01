@@ -47,16 +47,24 @@ pnpm relay          # 在 127.0.0.1:8787 啟動同步用的 Relay（資料存在
 pnpm check          # 全部測試：Rust、型別檢查、單元／元件／契約測試、E2E、打包後冒煙測試
 ```
 
-## 同步（Relay 最小版本）
+## 同步（Relay）
 
 ```sh
 pnpm relay                                    # 或：cargo run -p sd-relay --release -- --listen 0.0.0.0:8787 --data /path/to/data
 ```
 
-1. 在第一台裝置點側欄右下角的雲朵圖示 →「開始同步」（Relay 位址預設 `ws://127.0.0.1:8787/sync`，Room ID 預設是這個工作區的 ID）。
-2. 在另一台裝置打開工作區選單 →「加入 Relay 上的工作區」，填同一個 Relay 位址和 Room ID。
+同步一定要登入 Relay 上的帳號（Email + 密碼）：
 
-> ⚠️ 還沒有帳號、權限和加密：知道 Room ID 的人都能讀寫。只在本機或信任的區網使用。
+1. 在第一台裝置點側欄右下角的雲朵圖示，填 Relay 位址（預設 `ws://127.0.0.1:8787/sync`），註冊後「開始同步」。
+   Relay 上第一個註冊的人是**管理員**；之後預設**只限邀請**才能註冊（`--registration open` 改成開放註冊）。
+2. 邀請別人：同步設定 →「成員」→ 選權限（擁有者 / 可編輯 / 只能檢視）→「產生邀請連結」。
+   對方在「加入 Relay 上的工作區」貼上連結，沒有帳號可以直接用它註冊。
+3. 自己的另一台裝置：「加入 Relay 上的工作區」填 Relay 位址，登入後從清單選工作區。
+
+只能檢視的人看得到內容，但不能修改。擁有者可以隨時改權限或移除成員，連線中的人立刻生效。
+忘記密碼：在伺服器上執行 `sd-relay reset-password <email> --data <資料夾>` 換成臨時密碼。
+
+> ⚠️ 還沒有端對端加密：Relay 看得到內容。請用自己架設或信任的 Relay（對外開放時放在 HTTPS 反向代理後面，用 `wss://`）。
 
 區域網路：在當伺服器的那台跑 `pnpm relay --listen 0.0.0.0:8787 --data ~/share-doc-relay`，其他裝置填 `ws://<那台的 IP>:8787/sync`。
 同步的範圍是整個工作區：檔案樹、筆記、資料庫，以及圖片和 GIF。
@@ -66,12 +74,13 @@ pnpm relay                                    # 或：cargo run -p sd-relay --re
 `apps/mcp` 是一個 MCP server，透過 Relay 加入你的工作區，跟另一台裝置一樣同步。
 Claude 寫的內容會一段一段出現在 App 裡，App 也會顯示 Claude 的頭像和游標。
 
-1. 啟動 Relay（`pnpm relay`），在 App 開始同步，記下 Room ID（雲朵圖示 → 同步設定）。
-2. 建置：`pnpm build`（產生 `apps/mcp/dist/main.js`，只需要 Node 和 repo 裡的原生模組）。
-3. 加到 Claude Code：
+1. 在 App 開始同步，記下 Room ID（雲朵圖示 → 同步設定）。
+2. 設定頁 →「帳號」→ 建立一個個人存取 token（例如叫「Claude MCP」），複製起來。權限跟你的帳號一樣：只能檢視的工作區，Claude 也只能讀。
+3. 建置：`pnpm build`（產生 `apps/mcp/dist/main.js`，只需要 Node 和 repo 裡的原生模組）。
+4. 加到 Claude Code（token 只能用環境變數給，不要放在命令列參數）：
 
 ```sh
-claude mcp add share-doc -- node /path/to/share-doc/apps/mcp/dist/main.js \
+claude mcp add share-doc --env SHARE_DOC_TOKEN=<token> -- node /path/to/share-doc/apps/mcp/dist/main.js \
   --relay ws://127.0.0.1:8787/sync --room <Room ID>
 ```
 
@@ -80,7 +89,7 @@ claude mcp add share-doc -- node /path/to/share-doc/apps/mcp/dist/main.js \
 
 工具：`list_pages`、`read_page`、`search`、`backlinks`、`create_page`、`edit_page`、`create_database`、`read_database`、`add_row`、`update_row`。
 
-> ⚠️ Claude 寫入的內容不能用你的 Ctrl+Z 復原（共編時每個人只復原自己的修改）。Relay 的限制同上：只在本機或信任的區網使用。
+> ⚠️ Claude 寫入的內容不能用你的 Ctrl+Z 復原（共編時每個人只復原自己的修改）。不需要時到設定頁撤銷 token。
 
 ## 專案結構
 

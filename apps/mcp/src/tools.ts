@@ -25,6 +25,11 @@ const DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/
 export class Tools {
   constructor(private readonly s: Session) {}
 
+  /** 寫入前檢查：只能檢視時直接告訴模型，不要寫了才被 Relay 擋下。 */
+  private writable() {
+    if (this.s.readOnly) throw new ToolError('你在這個工作區只能檢視（viewer），不能修改。請工作區的擁有者把你的角色改成 editor。')
+  }
+
   private get typing() {
     return { delayMs: this.s.opts.typingMs }
   }
@@ -121,6 +126,7 @@ export class Tools {
   // ── 寫筆記 ──
 
   async createPage(input: { title: string; content?: string; parent?: string }): Promise<string> {
+    this.writable()
     const parent = input.parent ? (await this.resolveKind(input.parent, 'folder')).id : ''
     const id = createNode(this.s.workspace, { kind: 'note', title: input.title.trim(), parent })
     if (input.content) {
@@ -136,6 +142,7 @@ export class Tools {
    * anchor 必須在正文裡剛好出現一次；set 整篇換掉。
    */
   async editPage(input: { page: string; action: 'append' | 'prepend' | 'insert_after' | 'insert_before' | 'replace' | 'set'; text: string; anchor?: string }): Promise<string> {
+    this.writable()
     const t = await this.resolve(input.page)
     if (t.kind === 'node' && t.node.kind !== 'note') throw new ToolError(`${this.label(t)}是${KIND_LABEL[t.node.kind]}，沒有正文可以改。資料庫請用 add_row / update_row。`)
     const docId = t.kind === 'row' ? t.rowId : t.node.id
@@ -191,6 +198,7 @@ export class Tools {
     parent?: string
     properties?: { name: string; type: (typeof CREATABLE_TYPES)[number]; options?: string[]; target?: string; formula?: string }[]
   }): Promise<string> {
+    this.writable()
     const parent = input.parent ? (await this.resolveKind(input.parent, 'folder')).id : ''
     // 先檢查欄位，避免建到一半
     const targets = new Map<string, string>()
@@ -262,6 +270,7 @@ export class Tools {
   }
 
   async addRow(input: { database: string; values?: Record<string, unknown>; content?: string }): Promise<string> {
+    this.writable()
     const db = await this.resolveKind(input.database, 'database')
     const rowId = await this.s.withDoc(db.id, async (doc) => {
       const values = await this.cellValues(doc, db, input.values ?? {})
@@ -276,6 +285,7 @@ export class Tools {
   }
 
   async updateRow(input: { row: string; database?: string; values: Record<string, unknown> }): Promise<string> {
+    this.writable()
     const t = await this.resolve(input.database ? `${input.database}/${input.row}` : input.row).catch(async (e) => {
       // 給了資料庫時，row 也可能是 ID
       if (!input.database) throw e

@@ -1,9 +1,11 @@
-//! share-doc Relay（最小版本）。
+//! share-doc Relay。
 //!
+//! - 帳號、成員、邀請存在 `<data>/accounts.sqlite`（見 [`auth`]），HTTP API 見 [`api`]
 //! - 每個 room（= 一個 workspace）在伺服器上有一份 `Workspace`，存在 `<data>/<room>.db`（SQLite，跟桌面版同一種格式）
-//! - 客戶端用 WebSocket 連到 `/sync`，第一則訊息是 Hello（指定 room 和協定版本）
+//! - 客戶端用 WebSocket 連到 `/sync`：Hello（room 和協定版本）→ Auth（登入 token）→ Welcome + Access（角色）；
+//!   viewer 送來的修改會被拒絕。權限改變（改角色、移除成員、登出）時，連線中的人會收到新的 Access 或被斷線
 //! - 收到的 update 先寫進伺服器的正本，再轉播給同一個 room 的其他連線
-//! - 圖片、GIF 等 blob 走 HTTP（跟 WebSocket 同一個埠）：
+//! - 圖片、GIF 等 blob 走 HTTP（跟 WebSocket 同一個埠，要帶 `Authorization: Bearer <token>`；讀要是成員，寫要 editor 以上）：
 //!   `GET /blob/{room}` 列出 ID、`PUT /blob/{room}/{id}` 上傳（一次傳完，最多 [`MAX_PUT`]）、`GET /blob/{room}/{id}` 下載。
 //!   ID 就是內容的 SHA-256，上傳時會驗證，不能用別人的 ID 塞假內容
 //! - 大檔案分段上傳（可以續傳，最多 [`MAX_BLOB`]）：
@@ -13,7 +15,10 @@
 //!   收完時驗證 SHA-256，才存進 room。傳到一半的暫存在 `<data>/uploads/`，一天沒動就刪掉
 //! - 沒人用的 blob 定期清掉（[`Relay::gc_all`]，規則見 `sd_core::gc`：連續 30 天沒有任何筆記、資料列引用才刪）
 //!
-//! **還沒有帳號、權限和 E2EE**：知道 room ID 就能讀寫。預設只聽 127.0.0.1，只適合本機或信任的區網測試。
+//! 還沒有 E2EE：伺服器看得到內容。
+
+pub mod api;
+pub mod auth;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -37,8 +42,9 @@ use sd_core::sync::{negotiate, Message};
 use sd_core::workspace::is_valid_doc_id;
 use sd_core::Workspace;
 use sd_storage::SqliteStore;
+use auth::{Accounts, Change, Registration, Role, User};
 use tokio::net::TcpListener;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 /// 單則訊息的上限（圖片不走這裡，blob 用 HTTP）。
 const MAX_MESSAGE: usize = 32 * 1024 * 1024;
@@ -54,7 +60,7 @@ pub const GC_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const STALE_UPLOAD: Duration = Duration::from_secs(24 * 60 * 60);
 /// 每個 room 轉播佇列的長度；跟不上的連線會被斷開，重新連線後用 Manifest 補齊。
 const BROADCAST_CAPACITY: usize = 1024;
-/// 等 Hello 的時間。
+/// 等 Hello、Auth 的時間。
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 轉播給同一個 room 的訊息：(來源連線, 編碼後的訊息)。
@@ -65,17 +71,66 @@ struct Room {
     tx: broadcast::Sender<Broadcast>,
 }
 
+/// 給 WebSocket 連線的通知：權限改了。
+enum Control {
+    /// 新的角色。
+    Role(Role),
+    /// 不能再連了（被移除、token 失效）。
+    Close { code: &'static str, message: &'static str },
+}
+
+/// 連線中的使用者（權限改變時要通知）。
+struct Conn {
+    room: String,
+    user_id: String,
+    token_hash: String,
+    ctl: mpsc::UnboundedSender<Control>,
+}
+
 pub struct Relay {
     data: PathBuf,
+    pub accounts: Accounts,
     rooms: Mutex<HashMap<String, Arc<Room>>>,
     next_conn: AtomicU64,
+    conns: Mutex<HashMap<u64, Conn>>,
     /// 正在處理的分段上傳（`room/id`）：同一個 blob 同時只讓一個請求寫。
     uploading: Mutex<HashSet<String>>,
 }
 
 impl Relay {
-    pub fn new(data: PathBuf) -> Arc<Self> {
-        Arc::new(Self { data, rooms: Mutex::new(HashMap::new()), next_conn: AtomicU64::new(1), uploading: Mutex::new(HashSet::new()) })
+    pub fn new(data: PathBuf, registration: Registration) -> Result<Arc<Self>, String> {
+        std::fs::create_dir_all(&data).map_err(|e| format!("無法建立資料夾 {}：{e}", data.display()))?;
+        let accounts = Accounts::open(&data.join("accounts.sqlite"), registration)?;
+        Ok(Arc::new(Self {
+            data,
+            accounts,
+            rooms: Mutex::new(HashMap::new()),
+            next_conn: AtomicU64::new(1),
+            conns: Mutex::new(HashMap::new()),
+            uploading: Mutex::new(HashSet::new()),
+        }))
+    }
+
+    /// 把帳號的權限變動轉給連線中的人（每次 API 修改之後呼叫）。
+    pub fn notify(&self) {
+        let changes = self.accounts.take_changes();
+        if changes.is_empty() {
+            return;
+        }
+        let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        for c in changes {
+            for conn in conns.values() {
+                let msg = match &c {
+                    Change::Role { room, user_id, role } if *room == conn.room && *user_id == conn.user_id => match role {
+                        Some(r) => Control::Role(*r),
+                        None => Control::Close { code: "forbidden", message: "你已經不是這個工作區的成員" },
+                    },
+                    Change::Token { hash } if *hash == conn.token_hash => Control::Close { code: "auth", message: "已經登出，請重新登入" },
+                    _ => continue,
+                };
+                let _ = conn.ctl.send(msg);
+            }
+        }
     }
 
     fn room(&self, id: &str) -> Result<Arc<Room>, String> {
@@ -191,25 +246,51 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/blob/{room}", get(list_blobs))
         .route("/blob/{room}/{id}", get(get_blob).put(put_blob))
         .route("/blob/{room}/{id}/upload", get(upload_status).merge(put(put_chunk).layer(DefaultBodyLimit::max(MAX_CHUNK))))
+        .merge(api::routes())
         .layer(DefaultBodyLimit::max(MAX_PUT))
         .layer(axum::middleware::from_fn(cors))
         .with_state(relay)
 }
 
-/// Web 版從別的網址（App 本身）呼叫 blob API，需要 CORS。還沒有帳號，所以不用帶 cookie。
+/// Web 版從別的網址（App 本身）呼叫 API，需要 CORS。登入用 `Authorization` 標頭（不用 cookie），所以可以開放任何來源。
 async fn cors(req: Request, next: Next) -> Response {
     let preflight = req.method() == Method::OPTIONS;
     let mut res = if preflight { StatusCode::NO_CONTENT.into_response() } else { next.run(req).await };
     let h = res.headers_mut();
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, PUT, OPTIONS"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("Content-Type"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, PUT, POST, PATCH, DELETE, OPTIONS"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("Content-Type, Authorization"));
     h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("86400"));
     res
 }
 
 fn bad(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, msg.into()).into_response()
+}
+
+/// `Authorization: Bearer <token>` 裡的 token。
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty())
+}
+
+/// 登入的使用者；沒有或無效的 token 回 401。
+pub(crate) fn signed_in(relay: &Relay, headers: &HeaderMap) -> Result<(User, String), Response> {
+    let token = bearer(headers).ok_or_else(|| api::error(&auth::AuthError { code: "unauthorized", message: "需要登入".into() }))?;
+    let user = relay.accounts.authenticate(token).ok_or_else(|| api::error(&auth::AuthError { code: "unauthorized", message: "登入已失效，請重新登入".into() }))?;
+    Ok((user, token.to_owned()))
+}
+
+/// 這個人在 room 至少要有 `need` 的權限（room 還沒有主人時由他認領）。
+fn room_access(relay: &Relay, headers: &HeaderMap, room: &str, need: Role) -> Result<Role, Response> {
+    if !is_valid_doc_id(room) {
+        return Err(bad(StatusCode::BAD_REQUEST, "room ID 只能有英數字、-、_、:"));
+    }
+    let (user, _) = signed_in(relay, headers)?;
+    let role = relay.accounts.access(room, &user).map_err(|e| api::error(&e))?;
+    if role < need {
+        return Err(api::error(&auth::AuthError { code: "forbidden", message: "你只能檢視這個工作區".into() }));
+    }
+    Ok(role)
 }
 
 /// 對某個 room 的正本做一件事（沒有 WebSocket 連線時，做完就從記憶體卸下）。
@@ -226,22 +307,28 @@ fn with_room<T>(relay: &Relay, room: &str, f: impl FnOnce(&mut Workspace) -> sd_
     out.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-async fn list_blobs(State(relay): State<Arc<Relay>>, Path(room): Path<String>) -> Response {
+async fn list_blobs(State(relay): State<Arc<Relay>>, Path(room): Path<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = room_access(&relay, &headers, &room, Role::Viewer) {
+        return r;
+    }
     match with_room(&relay, &room, |ws| ws.list_blobs()) {
         Ok(ids) => ([(header::CONTENT_TYPE, "application/json")], format!("[{}]", ids.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(","))).into_response(),
         Err(r) => r,
     }
 }
 
-async fn get_blob(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>) -> Response {
+async fn get_blob(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>, headers: HeaderMap) -> Response {
     if !is_valid_blob_id(&id) {
         return bad(StatusCode::BAD_REQUEST, "blob ID 是 64 個十六進位字元");
+    }
+    if let Err(r) = room_access(&relay, &headers, &room, Role::Viewer) {
+        return r;
     }
     match with_room(&relay, &room, |ws| ws.get_blob(&id)) {
         Ok(Some((mime, data))) => {
             let mime = HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream"));
-            // 內容定址：同一個 ID 的內容永遠不變
-            ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"))], data).into_response()
+            // 內容定址：同一個 ID 的內容永遠不變（要登入才拿得到，所以不讓共用快取存）
+            ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"))], data).into_response()
         }
         Ok(None) => bad(StatusCode::NOT_FOUND, "沒有這個 blob"),
         Err(r) => r,
@@ -251,6 +338,9 @@ async fn get_blob(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(Strin
 async fn put_blob(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>, headers: HeaderMap, body: Bytes) -> Response {
     if !is_valid_blob_id(&id) {
         return bad(StatusCode::BAD_REQUEST, "blob ID 是 64 個十六進位字元");
+    }
+    if let Err(r) = room_access(&relay, &headers, &room, Role::Editor) {
+        return r;
     }
     if blob_id(&body) != id {
         return bad(StatusCode::BAD_REQUEST, "內容跟 blob ID（SHA-256）不符");
@@ -277,8 +367,11 @@ fn check_ids(room: &str, id: &str) -> Result<(), Response> {
 }
 
 /// 分段上傳：已經收到多少（blob 已經在的話 `done: true`）。
-async fn upload_status(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>) -> Response {
+async fn upload_status(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>, headers: HeaderMap) -> Response {
     if let Err(r) = check_ids(&room, &id) {
+        return r;
+    }
+    if let Err(r) = room_access(&relay, &headers, &room, Role::Editor) {
         return r;
     }
     match with_room(&relay, &room, |ws| ws.has_blob(&id)) {
@@ -295,6 +388,9 @@ fn query_u64(q: &str, key: &str) -> Option<u64> {
 /// 分段上傳：接著已經收到的部分寫下一段；收完就驗證雜湊、存進 room。
 async fn put_chunk(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>, RawQuery(q): RawQuery, headers: HeaderMap, body: Bytes) -> Response {
     if let Err(r) = check_ids(&room, &id) {
+        return r;
+    }
+    if let Err(r) = room_access(&relay, &headers, &room, Role::Editor) {
         return r;
     }
     let q = q.unwrap_or_default();
@@ -401,19 +497,24 @@ fn error(code: &str, message: impl Into<String>) -> WsMessage {
     WsMessage::Binary(Message::Error { code: code.into(), message: message.into() }.encode().into())
 }
 
+/// 等下一則 binary 訊息（給握手用）。
+async fn next_binary(stream: &mut futures_util::stream::SplitStream<WebSocket>, what: &str) -> Result<Bytes, String> {
+    match tokio::time::timeout(HELLO_TIMEOUT, stream.next()).await {
+        Ok(Some(Ok(WsMessage::Binary(b)))) => Ok(b),
+        Ok(_) => Err(format!("沒有收到 {what}")),
+        Err(_) => Err(format!("等 {what} 逾時")),
+    }
+}
+
 async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> {
     let (mut sink, mut stream) = socket.split();
 
     // ── 第一則訊息必須是 Hello ──
-    let first = match tokio::time::timeout(HELLO_TIMEOUT, stream.next()).await {
-        Ok(Some(Ok(WsMessage::Binary(b)))) => b,
-        Ok(_) => return Err("沒有收到 Hello".into()),
-        Err(_) => return Err("等 Hello 逾時".into()),
-    };
+    let first = next_binary(&mut stream, "Hello").await?;
     let (room_id, version) = match Message::decode(&first) {
         Ok(Message::Hello { min, max, room, .. }) => {
             let Some(v) = negotiate(min, max) else {
-                let _ = sink.send(error("version", format!("伺服器支援協定 {}–{}", sd_core::sync::MIN_PROTOCOL_VERSION, sd_core::sync::PROTOCOL_VERSION))).await;
+                let _ = sink.send(error("version", format!("伺服器支援協定 {}–{}，請更新 App", sd_core::sync::MIN_PROTOCOL_VERSION, sd_core::sync::PROTOCOL_VERSION))).await;
                 return Err("協定版本不相容".into());
             };
             if !is_valid_doc_id(&room) {
@@ -427,10 +528,43 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
             return Err("第一則訊息不是 Hello".into());
         }
     };
+
+    // ── 接著是 Auth：檢查登入和權限 ──
+    let second = next_binary(&mut stream, "Auth").await?;
+    let Ok(Message::Auth { token }) = Message::decode(&second) else {
+        let _ = sink.send(error("auth", "需要登入")).await;
+        return Err("Hello 之後不是 Auth".into());
+    };
+    let Some(user) = relay.accounts.authenticate(&token) else {
+        let _ = sink.send(error("auth", "登入已失效，請重新登入")).await;
+        return Err("token 無效".into());
+    };
+    let mut role = match relay.accounts.access(&room_id, &user) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = sink.send(error(if e.code == "forbidden" { "forbidden" } else { "internal" }, e.message.clone())).await;
+            return Err(format!("{} 不能進 {room_id}：{e}", user.email));
+        }
+    };
+
     let room = relay.room(&room_id)?;
     let me = relay.next_conn.fetch_add(1, Ordering::Relaxed);
+    let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
+    relay.conns.lock().unwrap_or_else(|p| p.into_inner()).insert(
+        me,
+        Conn { room: room_id.clone(), user_id: user.id.clone(), token_hash: auth::token_hash(&token), ctl: ctl_tx },
+    );
     let mut rx = room.tx.subscribe();
-    sink.send(WsMessage::Binary(Message::Welcome { version, room: room_id.clone() }.encode().into())).await.map_err(|e| e.to_string())?;
+    let access = |role: Role| WsMessage::Binary(Message::Access { role: role.as_str().into(), docs: vec![] }.encode().into());
+    let welcome = async {
+        sink.send(WsMessage::Binary(Message::Welcome { version, room: room_id.clone() }.encode().into())).await?;
+        sink.send(access(role)).await
+    };
+    if let Err(e) = welcome.await {
+        relay.conns.lock().unwrap_or_else(|p| p.into_inner()).remove(&me);
+        relay.release(&room_id, &room);
+        return Err(e.to_string());
+    }
 
     let result = loop {
         tokio::select! {
@@ -450,6 +584,13 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                 };
                 if let Message::Awareness { .. } = msg {
                     let _ = room.tx.send((me, Arc::new(data.to_vec())));
+                    continue;
+                }
+                // 只能檢視：修改一律拒絕（不套用、不轉播）
+                if matches!(msg, Message::Update { .. } | Message::SyncStep2 { .. }) && !role.can_write() {
+                    if let Err(e) = sink.send(error("read-only", "你只能檢視這個工作區，修改沒有儲存")).await {
+                        break Err(e.to_string());
+                    }
                     continue;
                 }
                 // 正本的修改在鎖裡同步完成（SQLite 寫入很短），不跨 await
@@ -478,6 +619,19 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                     }
                 }
             }
+            c = ctl.recv() => match c {
+                Some(Control::Role(r)) => {
+                    role = r;
+                    if let Err(e) = sink.send(access(role)).await {
+                        break Err(e.to_string());
+                    }
+                }
+                Some(Control::Close { code, message }) => {
+                    let _ = sink.send(error(code, message)).await;
+                    break Ok(());
+                }
+                None => break Ok(()),
+            },
             out = rx.recv() => match out {
                 Ok((from, data)) if from != me => {
                     if let Err(e) = sink.send(WsMessage::Binary(data.to_vec().into())).await {
@@ -495,6 +649,7 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
         }
     };
     drop(rx);
+    relay.conns.lock().unwrap_or_else(|p| p.into_inner()).remove(&me);
     relay.release(&room_id, &room);
     result
 }

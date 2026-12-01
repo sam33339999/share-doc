@@ -10,6 +10,7 @@ import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { Backlinks, RowBacklinks } from './Backlinks'
 import { EditableMarkdown } from './EditorModes'
+import { useReadOnly } from './SyncPanel'
 import { Breadcrumbs, TitleInput, TrashBanner } from './NotePage'
 
 function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
@@ -33,6 +34,7 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
 }
 
 export function DatabasePage({ node }: { node: TreeNode }) {
+  const readOnly = useReadOnly()
   const { host, registry, presence } = useHost()
   const { tree, doc: workspace } = useWorkspace()
   const pending = useNav((s) => s.pendingRow)
@@ -52,6 +54,7 @@ export function DatabasePage({ node }: { node: TreeNode }) {
       databases={databases}
       workspace={workspace}
       onlineNames={() => presence.onlineUsers().map((u) => u.name)}
+      readOnly={readOnly}
       renderRowBody={(rowId) => <RowBody dbId={node.id} rowId={rowId} />}
       initialRow={pending?.db === node.id ? pending.row : null}
       onInitialRowOpened={() => useNav.setState({ pendingRow: null })}

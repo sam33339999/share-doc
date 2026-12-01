@@ -69,6 +69,16 @@ pub struct JsSyncReceived {
     pub payload: Option<Buffer>,
     pub replies: Vec<Buffer>,
     pub applied: Vec<JsApplied>,
+    /// kind = "access"：工作區的角色（只有單篇權限時是空字串）。
+    pub role: Option<String>,
+    /// kind = "access"：單篇層級的權限。
+    pub docs: Option<Vec<JsDocAccess>>,
+}
+
+#[napi(object)]
+pub struct JsDocAccess {
+    pub doc_id: String,
+    pub role: String,
 }
 
 #[napi(object)]
@@ -231,6 +241,12 @@ impl NativeWorkspace {
         sd_core::sync::hello(&room, &client).encode().into()
     }
 
+    /// 緊接在 Hello 後面送的登入 token（協定 v2）。
+    #[napi]
+    pub fn sync_auth(&self, token: String) -> Buffer {
+        sd_core::sync::auth(&token).encode().into()
+    }
+
     /// 所有文件的 state vector（收到 Welcome 之後送出）。
     #[napi]
     pub fn sync_manifest(&self) -> Result<Buffer> {
@@ -241,7 +257,7 @@ impl NativeWorkspace {
     #[napi]
     pub fn sync_receive(&self, data: Buffer) -> Result<JsSyncReceived> {
         use sd_core::sync::Received;
-        let mut r = JsSyncReceived { kind: String::new(), version: None, code: None, message: None, payload: None, replies: vec![], applied: vec![] };
+        let mut r = JsSyncReceived { kind: String::new(), version: None, code: None, message: None, payload: None, replies: vec![], applied: vec![], role: None, docs: None };
         match self.ws().sync_receive(&data).map_err(to_napi)? {
             Received::Welcome { version } => {
                 r.kind = "welcome".into();
@@ -255,6 +271,11 @@ impl NativeWorkspace {
             Received::Awareness { payload } => {
                 r.kind = "awareness".into();
                 r.payload = Some(payload.into());
+            }
+            Received::Access { role, docs } => {
+                r.kind = "access".into();
+                r.role = Some(role);
+                r.docs = Some(docs.into_iter().map(|(doc_id, role)| JsDocAccess { doc_id, role }).collect());
             }
             Received::Sync(o) => {
                 r.kind = "sync".into();

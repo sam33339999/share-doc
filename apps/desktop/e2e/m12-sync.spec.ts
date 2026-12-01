@@ -3,7 +3,7 @@ import { join as pathJoin } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { removeRelayData, startRelay, type RunningRelay } from '../../../packages/sync-client/testing/relay'
 import { cleanup, launch, type Launched } from './fixtures'
-import { createNote, editor, settle, treeItem } from './helpers'
+import { createNote, editor, joinRoom, newAccount, settle, startSync, treeItem } from './helpers'
 
 // 兩個獨立的 App（各自的資料夾，等同兩台電腦）透過本機的 sd-relay 即時同步。
 
@@ -43,42 +43,18 @@ async function paste(page: Page, b64: string, name: string, type: string) {
   )
 }
 
-/** 打開同步設定，開始同步；回傳 Room ID。 */
-async function startSync(page: Page, url: string): Promise<string> {
-  await status(page).click()
-  const dlg = page.getByTestId('sync-dialog')
-  await dlg.getByTestId('sync-url').fill(url)
-  const room = await dlg.getByTestId('sync-room-input').inputValue()
-  await dlg.getByTestId('sync-start').click()
-  await expect(dlg.getByTestId('sync-room')).toHaveText(room)
-  await page.keyboard.press('Escape')
-  await expect(status(page)).toHaveAttribute('data-state', 'online')
-  return room
-}
-
-async function join(page: Page, url: string, room: string, name: string) {
-  await page.getByTestId('workspace-switcher').click()
-  await page.getByTestId('join-workspace').click()
-  const dlg = page.getByTestId('join-dialog')
-  await dlg.getByTestId('join-name').fill(name)
-  await dlg.getByTestId('join-url').fill(url)
-  await dlg.getByTestId('join-room').fill(room)
-  await dlg.getByTestId('join-submit').click()
-  await expect(dlg).toBeHidden()
-  await expect(page.getByTestId('workspace-name')).toHaveText(name)
-  await expect(status(page)).toHaveAttribute('data-state', 'online')
-}
-
 test('兩個 App 透過 Relay 即時同步：檔案樹、正文、Database；斷線後補齊', async () => {
   test.setTimeout(120_000)
   // A 先寫一些內容，再開始同步
   await createNote(a.page, '共同筆記', 'A 寫的第一行')
   await settle(a.page)
   await expect(status(a.page)).toHaveAttribute('data-state', 'off')
-  const room = await startSync(a.page, relay.url)
+  // 兩台都是同一個人（同一個帳號）
+  const me = newAccount('小明')
+  await startSync(a.page, relay.url, me)
 
   // B 加入同一個 room：拿到 A 的檔案樹和內容
-  await join(b.page, relay.url, room, '加入的工作區')
+  await joinRoom(b.page, relay.url, me, '加入的工作區')
   await expect(treeItem(b.page, '共同筆記')).toBeVisible()
   await treeItem(b.page, '共同筆記').click()
   await expect(editor(b.page)).toContainText('A 寫的第一行')
@@ -167,15 +143,16 @@ test('共編游標：同一篇裡看得到對方的頭像、游標和選取範�
   await a.page.getByTestId('settings-display-name').fill('小明')
   await a.page.keyboard.press('Escape')
   await createNote(a.page, '一起寫', '第一行\n第二行')
-  const room = await startSync(a.page, relay.url)
-  await join(b.page, relay.url, room, '加入的工作區')
+  const me = newAccount('帳號名稱')
+  await startSync(a.page, relay.url, me)
+  await joinRoom(b.page, relay.url, me, '加入的工作區')
   await treeItem(b.page, '一起寫').click()
   await expect(editor(b.page)).toContainText('第二行')
 
-  // 標題列的頭像：B 沒有設定名稱，用預設的「訪客 1234」
+  // 標題列的頭像：B 沒有設定名稱，用 Relay 帳號的名稱
   await expect(b.page.getByTestId('presence-user')).toHaveAttribute('title', '小明')
   await expect(a.page.getByTestId('presence-user')).toHaveCount(1)
-  await expect(a.page.getByTestId('presence-user')).toHaveAttribute('title', /^訪客 \d{4}$/)
+  await expect(a.page.getByTestId('presence-user')).toHaveAttribute('title', '帳號名稱')
 
   // A 的游標和選取範圍出現在 B 的編輯器裡
   await editor(a.page).click()

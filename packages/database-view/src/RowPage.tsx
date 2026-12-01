@@ -10,7 +10,7 @@ import { useDb } from './context'
 /** 點開一列：上面是欄位，下面是這一列自己的 Markdown 正文（Row Page Doc，ID = rowId）。 */
 export function RowPage({ rowId, onClose, renderBody }: { rowId: string | null; onClose: () => void; renderBody: (rowId: string) => ReactNode }) {
   const t = useT()
-  const { doc, props } = useDb()
+  const { doc, props, readOnly } = useDb()
   const values = rowId ? readRow(doc, rowId) : null
   return (
     <Dialog open={!!rowId && !!values} onOpenChange={(o) => !o && onClose()}>
@@ -29,21 +29,24 @@ export function RowPage({ rowId, onClose, renderBody }: { rowId: string | null; 
                   value={String(values[TITLE_PROP] ?? '')}
                   placeholder={t('database.untitled')}
                   onChange={(e) => setCell(doc, rowId, TITLE_PROP, e.target.value)}
+                  readOnly={readOnly}
                   data-testid="row-title"
                 />
               </DialogTitle>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="mr-6"
-                aria-label={t('database.deleteRow')}
-                onClick={() => {
-                  deleteRow(doc, rowId)
-                  onClose()
-                }}
-              >
-                <Trash2 />
-              </Button>
+              {!readOnly && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="mr-6"
+                  aria-label={t('database.deleteRow')}
+                  onClick={() => {
+                    deleteRow(doc, rowId)
+                    onClose()
+                  }}
+                >
+                  <Trash2 />
+                </Button>
+              )}
             </div>
             <div className="grid grid-cols-[160px_1fr] items-center gap-x-2 px-6 py-3 text-sm" data-region="row-properties">
               {props

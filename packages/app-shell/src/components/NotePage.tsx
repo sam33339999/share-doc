@@ -8,17 +8,21 @@ import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorMod
 import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
 import { useWorkspace } from '../workspace-context'
+import { useReadOnly } from './SyncPanel'
 
 export function TrashBanner({ node }: { node: TreeNode }) {
   const t = useT()
   const { doc, tree } = useWorkspace()
+  const readOnly = useReadOnly()
   if (!isInTrash(tree, node.id)) return null
   return (
     <div className="flex items-center gap-3 bg-destructive/10 px-4 py-2 text-sm text-destructive" data-testid="trash-banner">
       {t('trash.banner')}
-      <Button size="xs" variant="outline" onClick={() => restoreNode(doc, node.id)}>
-        {t('trash.restore')}
-      </Button>
+      {!readOnly && (
+        <Button size="xs" variant="outline" onClick={() => restoreNode(doc, node.id)}>
+          {t('trash.restore')}
+        </Button>
+      )}
     </div>
   )
 }
@@ -49,9 +53,11 @@ function focusEditorIn(container: ParentNode | null | undefined) {
 export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => void }) {
   const t = useT()
   const { doc } = useWorkspace()
+  const readOnly = useReadOnly()
   return (
     <input
       data-testid="note-title"
+      readOnly={readOnly}
       autoFocus={!node.title}
       className="sd-note-title w-full bg-transparent text-3xl font-bold outline-none placeholder:text-muted-foreground/60"
       placeholder={t('note.titlePlaceholder')}

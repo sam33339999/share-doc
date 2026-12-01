@@ -8,6 +8,7 @@ import { ChevronRight, Database, FileText, Folder, FolderOpen } from 'lucide-rea
 import { useState, type DragEvent } from 'react'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
+import { useReadOnly } from './SyncPanel'
 
 const DND_TYPE = 'application/x-share-doc-node'
 
@@ -59,6 +60,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
   const { doc, tree } = useWorkspace()
   const { current, open, expanded, toggle, renaming, setRenaming } = useNav()
   const create = useCreateNode()
+  const readOnly = useReadOnly()
   const [drop, setDrop] = useState<DropPosition | null>(null)
   const isFolder = node.kind === 'folder'
   const isOpen = expanded.has(node.id)
@@ -73,10 +75,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
     return y < 0.5 ? 'before' : 'after'
   }
 
-  return (
-    <li role="treeitem" aria-expanded={isFolder ? isOpen : undefined} aria-selected={current === node.id}>
-      <ContextMenu>
-        <ContextMenuTrigger asChild>
+  const row = (
           <div
             data-testid="tree-item"
             data-node-id={node.id}
@@ -87,13 +86,13 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
               drop === 'inside' && 'ring-2 ring-primary/50',
             )}
             style={{ paddingLeft: 8 + depth * 14 }}
-            draggable={renaming !== node.id}
+            draggable={!readOnly && renaming !== node.id}
             onDragStart={(e) => {
               e.dataTransfer.setData(DND_TYPE, node.id)
               e.dataTransfer.effectAllowed = 'move'
             }}
             onDragOver={(e) => {
-              if (!e.dataTransfer.types.includes(DND_TYPE)) return
+              if (readOnly || !e.dataTransfer.types.includes(DND_TYPE)) return
               e.preventDefault()
               setDrop(position(e))
             }}
@@ -106,9 +105,9 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
               if (id && moveNode(doc, id, node.id, pos) && pos === 'inside') toggle(node.id, true)
             }}
             onClick={() => (isFolder ? toggle(node.id) : open(node.id))}
-            onDoubleClick={() => setRenaming(node.id)}
+            onDoubleClick={() => !readOnly && setRenaming(node.id)}
             onKeyDown={(e) => {
-              if (e.key === 'F2') setRenaming(node.id)
+              if (e.key === 'F2' && !readOnly) setRenaming(node.id)
             }}
             tabIndex={0}
           >
@@ -124,7 +123,14 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
               <span className={cn('sd-tree-title truncate', !node.title && 'text-muted-foreground')}>{label}</span>
             )}
           </div>
-        </ContextMenuTrigger>
+  )
+  return (
+    <li role="treeitem" aria-expanded={isFolder ? isOpen : undefined} aria-selected={current === node.id}>
+      {readOnly ? (
+        row
+      ) : (
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
         <ContextMenuContent>
           {isFolder && (
             <>
@@ -148,6 +154,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      )}
       {kids.length > 0 && (
         <ul role="group">
           {kids.map((k) => (
@@ -164,11 +171,12 @@ export function TreeView() {
   const { doc, tree } = useWorkspace()
   const roots = children(tree, '')
   const [over, setOver] = useState(false)
+  const readOnly = useReadOnly()
   return (
     <div
       className={cn('min-h-24 flex-1', over && 'bg-sidebar-accent/40')}
       onDragOver={(e) => {
-        if (e.target !== e.currentTarget || !e.dataTransfer.types.includes(DND_TYPE)) return
+        if (readOnly || e.target !== e.currentTarget || !e.dataTransfer.types.includes(DND_TYPE)) return
         e.preventDefault()
         setOver(true)
       }}

@@ -4,7 +4,9 @@ import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
-import type { Blob, BlobGcReport, BlobRef, BlobStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
+import type {
+  Blob, BlobGcReport, BlobRef, BlobStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, RegisterInput, RelayResult, RelayUser, SyncConfig, SyncStatus, WorkspaceInfo,
+} from './types'
 
 /**
  * UI 與平台之間唯一的介面。UI 套件只能依賴這個介面，
@@ -77,6 +79,18 @@ export interface Host {
   sendAwareness(payload: Uint8Array): void
   /** 其他裝置送來的 awareness。 */
   onAwareness(cb: (payload: Uint8Array) => void): () => void
+
+  // ── Relay 的帳號（登入 token 只放在 Host 端，UI 拿不到；每台 Relay 各自登入） ──
+  /** 這台 Relay（同步設定的 ws:// 位址）目前登入的帳號；沒登入或登入失效時是 null。 */
+  relayAccount(url: string): Promise<RelayUser | null>
+  /** 登入並記住 token。目前工作區同步到這台 Relay 時會重新連線。 */
+  relayLogin(url: string, email: string, password: string): Promise<RelayResult<RelayUser>>
+  /** 註冊並登入。 */
+  relayRegister(url: string, input: RegisterInput): Promise<RelayResult<RelayUser>>
+  /** 登出（Relay 上的 token 也會失效）。 */
+  relayLogout(url: string): Promise<void>
+  /** 帶登入 token 呼叫 Relay 的 API（`/api/...`，JSON）。 */
+  relayCall<T>(url: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<RelayResult<T>>
 
   // ── 鏡像資料夾（只有桌面版） ──
   /** 目前工作區的鏡像資料夾；沒有開啟（或 Web 版）時是 null。 */
@@ -174,4 +188,15 @@ export function validateSyncConfig(c: SyncConfig): SyncConfig {
 /** 「現在」與時區偏移（分鐘，東八區是 480），給 Rust 端計算 now() / today()。 */
 export function clockNow() {
   return { nowMs: Date.now(), tzOffsetMin: -new Date().getTimezoneOffset() }
+}
+
+/**
+ * Relay 的 HTTP 位址（登入 token 依這個分開存）：ws://host:8787/sync → http://host:8787。
+ * 路徑前綴（反向代理在子路徑下）會保留。
+ */
+export function relayOrigin(url: string): string {
+  const u = new URL(url.trim())
+  u.protocol = u.protocol === 'wss:' || u.protocol === 'https:' ? 'https:' : 'http:'
+  const path = u.pathname.replace(/\/sync\/?$/, '').replace(/\/+$/, '')
+  return `${u.protocol}//${u.host}${path}`
 }

@@ -7,13 +7,19 @@ import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createNode, readRow, readTree, rowsOf } from '@share-doc/model'
-import { afterAll, afterEach, describe, expect, inject, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
+import { signUp, type TestAccount } from '../../../packages/sync-client/testing/relay'
 import * as Y from 'yjs'
 import { createServer } from '../src/server'
 import { DEFAULT_OPTIONS, Session, type SessionOptions } from '../src/session'
 
 const dirs: string[] = []
 const sessions: Session[] = []
+/** 每個測試一個新帳號（「App」和 MCP 用同一個帳號 = 同一個人的兩個連線）。 */
+let account: TestAccount
+beforeEach(async () => {
+  account = await signUp(inject('relayUrl'))
+})
 afterEach(async () => {
   await Promise.all(sessions.splice(0).map((s) => s.close()))
 })
@@ -30,7 +36,7 @@ afterAll(() =>
 async function open(room: string, over: Partial<SessionOptions> = {}) {
   const data = mkdtempSync(join(tmpdir(), 'sd-mcp-'))
   dirs.push(data)
-  const s = await Session.open({ ...DEFAULT_OPTIONS, relay: inject('relayUrl'), room, data, typingMs: 0, lingerMs: 3000, ...over })
+  const s = await Session.open({ ...DEFAULT_OPTIONS, relay: inject('relayUrl'), room, token: account.token, data, typingMs: 0, lingerMs: 3000, ...over })
   sessions.push(s)
   return s
 }
@@ -72,6 +78,29 @@ describe('MCP server（經過 Relay）', () => {
     expect(tools.map((t) => t.name).sort()).toEqual(
       ['add_row', 'backlinks', 'create_database', 'create_page', 'edit_page', 'list_pages', 'read_database', 'read_page', 'search', 'update_row'].sort(),
     )
+  })
+
+  it('權限：token 不對就連不上；viewer 的 token 讀得到、寫入的工具回報只能檢視', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    createNode(viewer.workspace, { kind: 'note', title: '公告' })
+    await viewer.flush()
+
+    const bad = await open(room, { token: 'sd_wrong', syncTimeoutMs: 3000 })
+    expect(bad.status).toMatchObject({ state: 'error', code: 'auth' })
+
+    // 用 owner 的帳號發 viewer 邀請，另一個帳號接受後用它的 token
+    const base = inject('relayUrl').replace(/^ws/, 'http').replace(/\/sync$/, '')
+    const invite = (await (await fetch(`${base}/api/rooms/${room}/invites`, { method: 'POST', headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' }, body: '{"role":"viewer"}' })).json()) as { code: string }
+    const reader = await signUp(inject('relayUrl'), '讀者')
+    await fetch(`${base}/api/invites/${invite.code}/accept`, { method: 'POST', headers: { Authorization: `Bearer ${reader.token}` } })
+    const s = await open(room, { token: reader.token })
+    expect(s.status).toMatchObject({ state: 'online', role: 'viewer' })
+    const call = await mcp(s)
+    expect((await call('list_pages')).text).toContain('公告')
+    const r = await call('create_page', { title: '不行' })
+    expect(r).toMatchObject({ isError: true })
+    expect(r.text).toContain('只能檢視')
   })
 
   it('建立筆記：App 收到檔案樹和正文，看得到 Claude 的頭像和游標', async () => {

@@ -22,10 +22,11 @@ type ItemData = { column: string; rowId?: string }
 
 function Card({ rowId, column, view, multi }: { rowId: string; column: string; view: ViewDef; multi: boolean }) {
   const t = useT()
-  const { doc, props, computed, openRow, people } = useDb()
+  const { doc, props, computed, openRow, people, readOnly } = useDb()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: itemId(column, rowId),
     data: { column, rowId } satisfies ItemData,
+    disabled: readOnly,
   })
   const values = readRow(doc, rowId) ?? {}
   // 單一值分組時欄名就是值，卡片上不用再顯示；多個值分組時顯示這一欄以外的其他值
@@ -94,7 +95,8 @@ function Column({ id, label, color, rows, view, multi, onAdd }: {
   rows: string[]
   view: ViewDef
   multi: boolean
-  onAdd: () => void
+  /** 沒有 = 只能檢視，不顯示新增。 */
+  onAdd?: () => void
 }) {
   const t = useT()
   const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { column: id } satisfies ItemData })
@@ -111,16 +113,18 @@ function Column({ id, label, color, rows, view, multi, onAdd }: {
           ))}
         </div>
       </SortableContext>
-      <Button variant="ghost" size="sm" className="m-1 justify-start text-muted-foreground" onClick={onAdd} data-testid="board-add">
-        <Plus /> {t('database.newRow')}
-      </Button>
+      {onAdd && (
+        <Button variant="ghost" size="sm" className="m-1 justify-start text-muted-foreground" onClick={onAdd} data-testid="board-add">
+          <Plus /> {t('database.newRow')}
+        </Button>
+      )}
     </div>
   )
 }
 
 export function BoardView({ view, result }: { view: ViewDef; result: ViewResult }) {
   const t = useT()
-  const { doc, props, openRow } = useDb()
+  const { doc, props, openRow, readOnly } = useDb()
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -131,7 +135,7 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
     return (
       <div className="flex flex-col items-start gap-2 p-6 text-sm" data-testid="board-setup">
         <p>{candidates.length ? t('database.boardNeedsGroup') : t('database.noSelectProp')}</p>
-        {candidates.length > 0 && (
+        {candidates.length > 0 && !readOnly && (
           <select className="h-8 rounded-md border bg-background px-2" value="" onChange={(e) => updateView(doc, view.id, { groupBy: e.target.value })} data-testid="board-group-select">
             <option value="">{t('database.chooseGroup')}</option>
             {candidates.map((p) => (
@@ -150,6 +154,7 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
   const exists = (id: string) => groups.some((g) => g.key === id)
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (readOnly) return
     const a = active.data.current as ItemData | undefined
     const o = over?.data.current as ItemData | undefined
     if (!a?.rowId || !o) return
@@ -191,10 +196,14 @@ export function BoardView({ view, result }: { view: ViewDef; result: ViewResult 
                 rows={g.rows}
                 view={view}
                 multi={multi}
-                onAdd={() => {
-                  const id = addRow(doc, { [groupProp.id]: boardColumnValue(groupProp.type, g.key) })
-                  openRow(id)
-                }}
+                onAdd={
+                  readOnly
+                    ? undefined
+                    : () => {
+                        const id = addRow(doc, { [groupProp.id]: boardColumnValue(groupProp.type, g.key) })
+                        openRow(id)
+                      }
+                }
               />
             )
           })}

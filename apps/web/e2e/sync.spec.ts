@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { removeRelayData, startRelay, type RunningRelay } from '../../../packages/sync-client/testing/relay'
 
 // Web 版透過 sd-relay 同步：兩個獨立的瀏覽器 context（各自的 IndexedDB，等同兩台裝置）。
@@ -17,6 +17,48 @@ const treeItem = (page: Page, title: string) =>
   page.locator('[data-testid="tree-item"]').filter({ has: page.locator('.sd-tree-title', { hasText: new RegExp(`^${title}$`) }) })
 const status = (page: Page) => page.getByTestId('sync-status')
 
+// Relay 要登入：兩個瀏覽器用同一個帳號（同一個人的兩台裝置）
+let seq = 0
+const newAccount = (name: string) => ({ email: `w${Date.now()}-${seq++}@example.com`, password: 'password1', name })
+type Account = ReturnType<typeof newAccount>
+
+async function signIn(scope: Locator, account: Account, mode: 'login' | 'register') {
+  const form = scope.getByTestId('auth-form')
+  await expect(form).toBeVisible()
+  if ((await form.getAttribute('data-mode')) !== mode) await form.getByTestId('auth-switch').click()
+  await expect(form).toHaveAttribute('data-mode', mode)
+  await form.getByTestId('auth-email').fill(account.email)
+  await form.getByTestId('auth-password').fill(account.password)
+  if (mode === 'register') await form.getByTestId('auth-name').fill(account.name)
+  await form.getByTestId('auth-submit').click()
+  await expect(form).toBeHidden()
+}
+
+/** 註冊後開始同步。 */
+async function startSync(page: Page, account: Account) {
+  await status(page).click()
+  const dlg = page.getByTestId('sync-dialog')
+  await dlg.getByTestId('sync-url').fill(relay.url)
+  await signIn(dlg, account, 'register')
+  await dlg.getByTestId('sync-start').click()
+  await expect(dlg.getByTestId('sync-room')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(status(page)).toHaveAttribute('data-state', 'online')
+}
+
+/** 登入同一個帳號，加入它的工作區。 */
+async function join(page: Page, account: Account) {
+  await page.getByTestId('workspace-switcher').click()
+  await page.getByTestId('join-workspace').click()
+  const dlg = page.getByTestId('join-dialog')
+  await dlg.getByTestId('join-url').fill(relay.url)
+  await signIn(dlg, account, 'login')
+  await dlg.getByTestId('join-room-option').first().click()
+  await dlg.getByTestId('join-name').fill('加入')
+  await dlg.getByTestId('join-submit').click()
+  await expect(status(page)).toHaveAttribute('data-state', 'online')
+}
+
 test('兩個瀏覽器透過 Relay 即時同步，重新整理後還在', async ({ browser }) => {
   const ctxA = await browser.newContext()
   const ctxB = await browser.newContext()
@@ -30,21 +72,11 @@ test('兩個瀏覽器透過 Relay 即時同步，重新整理後還在', async (
   await a.getByTestId('note-title').fill('網頁共筆')
   await a.getByTestId('note-title').press('Enter')
   await a.keyboard.type('A 的內容')
-  await status(a).click()
-  await a.getByTestId('sync-url').fill(relay.url)
-  const room = await a.getByTestId('sync-room-input').inputValue()
-  await a.getByTestId('sync-start').click()
-  await a.keyboard.press('Escape')
-  await expect(status(a)).toHaveAttribute('data-state', 'online')
+  const me = newAccount('網頁使用者')
+  await startSync(a, me)
 
   // B 加入
-  await b.getByTestId('workspace-switcher').click()
-  await b.getByTestId('join-workspace').click()
-  await b.getByTestId('join-name').fill('加入')
-  await b.getByTestId('join-url').fill(relay.url)
-  await b.getByTestId('join-room').fill(room)
-  await b.getByTestId('join-submit').click()
-  await expect(status(b)).toHaveAttribute('data-state', 'online')
+  await join(b, me)
   await treeItem(b, '網頁共筆').click()
   await expect(editor(b)).toContainText('A 的內容')
 
@@ -100,25 +132,15 @@ test('共編游標：兩個瀏覽器打開同一篇，看得到對方的頭像�
   await a.getByTestId('note-title').fill('一起寫')
   await a.getByTestId('note-title').press('Enter')
   await a.keyboard.type('第一行\n第二行')
-  await status(a).click()
-  await a.getByTestId('sync-url').fill(relay.url)
-  const room = await a.getByTestId('sync-room-input').inputValue()
-  await a.getByTestId('sync-start').click()
-  await a.keyboard.press('Escape')
-  await expect(status(a)).toHaveAttribute('data-state', 'online')
-
-  await b.getByTestId('workspace-switcher').click()
-  await b.getByTestId('join-workspace').click()
-  await b.getByTestId('join-name').fill('加入')
-  await b.getByTestId('join-url').fill(relay.url)
-  await b.getByTestId('join-room').fill(room)
-  await b.getByTestId('join-submit').click()
-  await expect(status(b)).toHaveAttribute('data-state', 'online')
+  const me = newAccount('帳號名稱')
+  await startSync(a, me)
+  await join(b, me)
   await treeItem(b, '一起寫').click()
   await expect(editor(b)).toContainText('第二行')
 
   await expect(b.getByTestId('presence-user')).toHaveAttribute('title', 'Alice')
-  await expect(a.getByTestId('presence-user')).toHaveAttribute('title', /^訪客 \d{4}$/)
+  // B 沒有設定名稱：用 Relay 帳號的名稱
+  await expect(a.getByTestId('presence-user')).toHaveAttribute('title', '帳號名稱')
 
   await editor(a).click()
   await a.keyboard.press('ControlOrMeta+End')

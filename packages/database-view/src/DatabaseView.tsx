@@ -32,6 +32,8 @@ export interface DatabaseViewProps {
   workspace: Y.Doc
   /** 目前在線的共編者名稱。 */
   onlineNames?: () => string[]
+  /** 只能檢視（工作區的 viewer）。 */
+  readOnly?: boolean
 }
 
 /** 人員清單（人員改名、新增時更新）。 */
@@ -50,7 +52,7 @@ function usePeople(workspace: Y.Doc): Person[] {
 const viewKey = (db: string) => `sd:db-view:${db}`
 
 export function DatabaseView({
-  host, registry, dbId, databases, header, footer, renderRowBody, initialRow, onInitialRowOpened, workspace, onlineNames,
+  host, registry, dbId, databases, header, footer, renderRowBody, initialRow, onInitialRowOpened, workspace, onlineNames, readOnly = false,
 }: DatabaseViewProps) {
   const t = useT()
   const { doc, version } = useLiveDoc(registry, dbId)
@@ -66,8 +68,9 @@ export function DatabaseView({
   }, [initialRow, doc, onInitialRowOpened])
 
   useEffect(() => {
-    if (doc) initDatabase(doc, { title: t('database.titleProp'), view: t('database.defaultView') })
-  }, [doc, t])
+    // 只能檢視時不初始化（會寫入資料，而且會被 Relay 拒絕）
+    if (doc && !readOnly) initDatabase(doc, { title: t('database.titleProp'), view: t('database.defaultView') })
+  }, [doc, t, readOnly])
 
   const props = useMemo(() => (doc ? readProps(doc) : []), [doc, version])
   const views = useMemo(() => (doc ? readViews(doc) : []), [doc, version])
@@ -97,13 +100,14 @@ export function DatabaseView({
         workspace,
         people,
         onlineNames: onlineNames ?? (() => []),
+        readOnly,
       }
     : null
 
   if (!ctx || !view) return <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
   return (
     <DbContext.Provider value={ctx}>
-      <div className="flex h-full flex-col" data-region="database" data-testid="database-page">
+      <div className="flex h-full flex-col" data-region="database" data-testid="database-page" data-readonly={readOnly || undefined}>
         {header}
         <Toolbar
           views={views}

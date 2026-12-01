@@ -11,6 +11,7 @@ import { useWorkspace } from '../workspace-context'
 import { PRESENCE_COLORS, usePresenceSettings } from '../presence'
 import { useTheme, type ThemeMode } from '../theme'
 import { APP_VERSION } from '../version'
+import { AccountSettings } from './AccountSettings'
 
 const THEMES: { mode: ThemeMode; icon: typeof Sun }[] = [
   { mode: 'light', icon: Sun },
@@ -113,7 +114,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
   const presence = usePresenceSettings()
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent data-testid="settings-dialog">
+      <DialogContent className="max-h-[85vh] overflow-y-auto" data-testid="settings-dialog">
         <DialogHeader>
           <DialogTitle>{t('settings.title')}</DialogTitle>
           <DialogDescription className="sr-only">{t('settings.description')}</DialogDescription>
@@ -170,6 +171,9 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               </div>
             </Row>
             <p className="text-xs text-muted-foreground">{t('settings.collabHint')}</p>
+          </Section>
+          <Section title={t('account.title')}>
+            <AccountSettings />
           </Section>
           <PeopleSection />
           <Section title={t('settings.about')}>

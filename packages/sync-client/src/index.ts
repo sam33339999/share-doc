@@ -1,11 +1,13 @@
 // 連到 Relay 的傳輸層：WebSocket、重新連線、狀態。
 // 訊息的格式和處理（state vector、差異、套用）都在 Rust core（sd-core::sync），這裡只負責搬運。
 // 桌面版跑在 Electron main process（Node 內建的 WebSocket），Web 版跑在瀏覽器。
-import type { SyncConfig, SyncStatus } from '@share-doc/host-api'
+import type { Role, SyncConfig, SyncStatus } from '@share-doc/host-api'
 
 /** Rust core 提供的同步函式（napi / wasm 各自包一層）。 */
 export interface SyncEngine {
   hello(room: string, client: string): Uint8Array
+  /** 緊接在 Hello 後面送的登入 token（協定 v2）。 */
+  auth(token: string): Uint8Array
   manifest(): Uint8Array
   receive(data: Uint8Array): SyncReceived | Promise<SyncReceived>
   encodeUpdate(docId: string, update: Uint8Array): Uint8Array
@@ -17,6 +19,8 @@ export type SyncReceived =
   | { kind: 'welcome'; version: number }
   | { kind: 'error'; code: string; message: string }
   | { kind: 'awareness'; payload: Uint8Array }
+  /** 自己在這個 room 的權限（連上時一次，之後改變時再送）。docs 是單篇層級的權限。 */
+  | { kind: 'access'; role: string; docs: [string, string][] }
   | { kind: 'sync'; replies: Uint8Array[]; applied: { docId: string; update: Uint8Array }[] }
 
 /** 瀏覽器和 Node 的 WebSocket 都符合的最小介面。 */
@@ -36,6 +40,8 @@ export interface SyncClientOptions {
   engine: SyncEngine
   /** 客戶端名稱（伺服器記錄用）。 */
   client: string
+  /** 這台 Relay 的登入 token；沒登入時是 null（會直接顯示「需要登入」，不連線）。 */
+  token(): string | null
   /** 遠端的修改已經套用到本地正本，要轉給 UI。 */
   onApplied(docId: string, update: Uint8Array): void
   /** 其他連線送來的 awareness（游標、在線狀態），原樣轉給 UI。 */
@@ -48,8 +54,10 @@ export interface SyncClientOptions {
 }
 
 const OPEN = 1
-/** 伺服器明確拒絕、重試也沒用的錯誤。 */
-const FATAL = new Set(['version', 'room', 'hello'])
+/** 伺服器明確拒絕、重試也沒用的錯誤（auth：沒登入或登入失效；forbidden：不是成員）。 */
+const FATAL = new Set(['version', 'room', 'hello', 'auth', 'forbidden'])
+
+const ROLES = new Set<string>(['owner', 'editor', 'viewer'])
 
 export const defaultBackoff = (attempt: number) => Math.min(500 * 2 ** attempt, 10_000)
 
@@ -112,14 +120,19 @@ export class SyncClient {
   }
 
   private setStatus(s: SyncStatus) {
-    if (s.state === this.status.state && s.message === this.status.message) return
+    if (s.state === this.status.state && s.message === this.status.message && s.role === this.status.role && s.code === this.status.code) return
     this.status = s
     this.opts.onStatus?.(s)
   }
 
   private connect() {
     if (this.stopped) return
-    this.setStatus({ state: 'connecting' })
+    const token = this.opts.token()
+    if (!token) {
+      this.setStatus({ state: 'error', code: 'auth', message: '需要登入這台 Relay' })
+      return
+    }
+    this.setStatus({ state: 'connecting', role: this.status.role })
     let socket: SocketLike
     try {
       socket = this.opts.createSocket ? this.opts.createSocket(this.opts.config.url) : (new WebSocket(this.opts.config.url) as unknown as SocketLike)
@@ -130,7 +143,10 @@ export class SyncClient {
     socket.binaryType = 'arraybuffer'
     this.socket = socket
     this.ready = false
-    socket.onopen = () => socket.send(this.opts.engine.hello(this.opts.config.room, this.opts.client))
+    socket.onopen = () => {
+      socket.send(this.opts.engine.hello(this.opts.config.room, this.opts.client))
+      socket.send(this.opts.engine.auth(token))
+    }
     socket.onmessage = (ev) => {
       this.queue = this.queue.then(() => this.handle(socket, ev.data)).catch((e) => console.error('[sync] 處理訊息失敗', e))
     }
@@ -142,7 +158,7 @@ export class SyncClient {
       this.socket = null
       this.ready = false
       if (this.stopped || this.status.state === 'error') return
-      this.setStatus({ state: 'offline' })
+      this.setStatus({ state: 'offline', role: this.status.role })
       const wait = (this.opts.backoff ?? defaultBackoff)(this.attempt++)
       this.timer = setTimeout(() => this.connect(), wait)
     }
@@ -159,11 +175,14 @@ export class SyncClient {
         this.ready = true
         this.attempt = 0
         socket.send(this.opts.engine.manifest())
-        this.setStatus({ state: 'online' })
+        this.setStatus({ state: 'online', role: this.status.role })
+        break
+      case 'access':
+        this.setStatus({ state: this.status.state, role: ROLES.has(r.role) ? (r.role as Role) : undefined })
         break
       case 'error':
         if (FATAL.has(r.code)) {
-          this.setStatus({ state: 'error', message: r.message })
+          this.setStatus({ state: 'error', code: r.code, message: r.message })
           socket.close(1000, r.code)
         } else console.warn(`[sync] 伺服器回報：${r.code} ${r.message}`)
         break
@@ -178,3 +197,4 @@ export class SyncClient {
   }
 }
 export * from './blobs'
+export * from './accounts'

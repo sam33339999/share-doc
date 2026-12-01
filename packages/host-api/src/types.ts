@@ -105,7 +105,81 @@ export interface BlobGcReport {
 export interface SyncStatus {
   state: SyncState
   message?: string
+  /**
+   * 錯誤的種類（state = error 時）：auth = 沒登入或登入失效、forbidden = 不是這個工作區的成員、
+   * version = App 或 Relay 的版本太舊。UI 依此決定要不要顯示登入。
+   */
+  code?: string
+  /** 連上之後，自己在這個工作區的角色（Relay 送的 Access）。viewer 只能檢視。 */
+  role?: Role
 }
+
+// ── Relay 的帳號和權限 ──
+
+export type Role = 'owner' | 'editor' | 'viewer'
+
+/** Relay 上的帳號。 */
+export interface RelayUser {
+  id: string
+  email: string
+  name: string
+  isAdmin: boolean
+}
+
+/** Relay 的基本資訊（不用登入）。 */
+export interface RelayInfo {
+  version: string
+  protocol: number
+  /** open：知道位址的人都能註冊；invite：要有邀請。 */
+  registration: 'open' | 'invite'
+  /** false = 還沒有任何帳號，第一個註冊的人會是管理員（不用邀請）。 */
+  hasUsers: boolean
+}
+
+/** 我能進的工作區。 */
+export interface RelayRoom {
+  id: string
+  name: string
+  role: Role
+}
+
+export interface RelayMember {
+  userId: string
+  email: string
+  name: string
+  role: Role
+}
+
+/** 個人存取 token（給 MCP 之類的工具）。token 本身只在建立時看得到。 */
+export interface RelayToken {
+  id: string
+  kind: string
+  label: string
+  created: number
+  lastUsed: number
+}
+
+export interface RelayInvite {
+  kind: 'register' | 'workspace'
+  roomId: string | null
+  roomName: string | null
+  role: Role | null
+  invitedBy: string
+}
+
+export interface RegisterInput {
+  email: string
+  password: string
+  name: string
+  /** 邀請碼（只限邀請的 Relay 要有；工作區邀請會順便加入那個工作區）。 */
+  invite?: string
+}
+
+/**
+ * Relay API 的結果。錯誤不用丟例外：經過 Electron IPC 時例外的錯誤代碼會不見，UI 需要 code 判斷要做什麼
+ * （例如 unauthorized → 重新登入、invite-required → 要邀請碼）。
+ */
+export type RelayResult<T> = { ok: true; data: T } | { ok: false; code: string; message: string }
 
 export type { Computed } from './generated/Computed'
 export type { FormulaCheck } from './generated/FormulaCheck'

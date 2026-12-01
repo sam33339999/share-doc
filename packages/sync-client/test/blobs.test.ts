@@ -2,12 +2,18 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { BlobSync, blobBaseUrl, type LocalBlob, type LocalBlobs } from '../src/blobs'
-import { removeRelayData, startRelay, type RunningRelay } from '../testing/relay'
+import { removeRelayData, signUp, startRelay, type RunningRelay, type TestAccount } from '../testing/relay'
 
 let relay: RunningRelay
+let account: TestAccount
 beforeAll(async () => {
   relay = await startRelay()
+  account = await signUp(relay.url)
 }, 120_000)
+
+/** Relay 的 blob API 要登入。 */
+const opts = <T extends object>(o?: T) => ({ token: () => account.token, ...o })
+const authFetch = (input: string, init: RequestInit = {}) => fetch(input, { ...init, headers: { ...init.headers, Authorization: `Bearer ${account.token}` } })
 afterAll(async () => {
   await relay.stop()
   removeRelayData(relay.data)
@@ -55,7 +61,7 @@ describe('BlobSync', () => {
     const data = bytes(250_000, 1)
     const id = local.add(data, 'application/pdf')
     const { calls, f } = recording()
-    const a = new BlobSync(c, local, { fetch: f, chunkSize: 100_000 })
+    const a = new BlobSync(c, local, opts({ fetch: f, chunkSize: 100_000 }))
     await a.upload(id, 'application/pdf', data)
     const puts = calls.filter((x) => x.method === 'PUT')
     expect(puts.map((x) => x.size)).toEqual([100_000, 100_000, 50_000])
@@ -63,7 +69,7 @@ describe('BlobSync', () => {
     expect(a.isRemote(id)).toBe(true)
 
     const other = new MemBlobs()
-    const b = new BlobSync(c, other)
+    const b = new BlobSync(c, other, opts())
     const got = await b.download(id)
     expect(got?.mime).toBe('application/pdf')
     expect(got?.data).toEqual(data)
@@ -79,17 +85,17 @@ describe('BlobSync', () => {
       if (init?.method === 'PUT' && n++ === 1) throw new TypeError('network error')
       return fetch(input, init)
     }
-    const a = new BlobSync(c, new MemBlobs(), { fetch: flaky, chunkSize: 100_000 })
+    const a = new BlobSync(c, new MemBlobs(), opts({ fetch: flaky, chunkSize: 100_000 }))
     await expect(a.upload(id, 'video/mp4', data)).rejects.toThrow(/network/)
-    const status = await (await fetch(`${blobBaseUrl(c)}/${id}/upload`)).json()
+    const status = await (await authFetch(`${blobBaseUrl(c)}/${id}/upload`)).json()
     expect(status).toEqual({ offset: 100_000, done: false })
 
     // 重新連線：只傳剩下的
     const { calls, f } = recording()
-    const b = new BlobSync(c, new MemBlobs(), { fetch: f, chunkSize: 100_000 })
+    const b = new BlobSync(c, new MemBlobs(), opts({ fetch: f, chunkSize: 100_000 }))
     await b.upload(id, 'video/mp4', data)
     expect(calls.filter((x) => x.method === 'PUT').map((x) => new URL(x.url).searchParams.get('offset'))).toEqual(['100000', '200000'])
-    const res = await fetch(`${blobBaseUrl(c)}/${id}`)
+    const res = await authFetch(`${blobBaseUrl(c)}/${id}`)
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(data)
   })
 
@@ -98,8 +104,8 @@ describe('BlobSync', () => {
     const data = bytes(150_000, 3)
     const id = sha(data)
     const old: typeof fetch = async (input, init) => (String(input).includes('/upload') ? new Response('', { status: 404 }) : fetch(input, init))
-    await new BlobSync(c, new MemBlobs(), { fetch: old, chunkSize: 100_000 }).upload(id, 'image/png', data)
-    expect((await fetch(`${blobBaseUrl(c)}/${id}`)).status).toBe(200)
+    await new BlobSync(c, new MemBlobs(), opts({ fetch: old, chunkSize: 100_000 })).upload(id, 'image/png', data)
+    expect((await authFetch(`${blobBaseUrl(c)}/${id}`)).status).toBe(200)
   })
 
   it('補齊：不上傳本地確定沒人用的、只下載本地還用得到的', async () => {
@@ -108,18 +114,18 @@ describe('BlobSync', () => {
     const used = a.add(bytes(10, 4))
     const unused = a.add(bytes(10, 5))
     a.unusedIds = [unused]
-    await new BlobSync(c, a).reconcile()
-    const listed = async () => ((await (await fetch(blobBaseUrl(c))).json()) as string[]).sort()
+    await new BlobSync(c, a, opts()).reconcile()
+    const listed = async () => ((await (await authFetch(blobBaseUrl(c))).json()) as string[]).sort()
     expect(await listed()).toEqual([used])
 
     // Relay 上多一個 B 已經不用的
     const extra = bytes(10, 6)
-    await new BlobSync(c, new MemBlobs()).upload(sha(extra), 'image/png', extra)
+    await new BlobSync(c, new MemBlobs(), opts()).upload(sha(extra), 'image/png', extra)
     const b = new MemBlobs()
     b.referencedIds = [used]
-    await new BlobSync(c, b).reconcile()
+    await new BlobSync(c, b, opts()).reconcile()
     expect(b.list()).toEqual([used])
     // 按需下載不受影響
-    expect((await new BlobSync(c, b).download(sha(extra)))?.data).toEqual(extra)
+    expect((await new BlobSync(c, b, opts()).download(sha(extra)))?.data).toEqual(extra)
   })
 })

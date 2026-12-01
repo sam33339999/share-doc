@@ -18,7 +18,8 @@
 //! ## 流程
 //!
 //! ```text
-//! client → Hello { min, max, room }     server → Welcome { version } 或 Error
+//! client → Hello { min, max, room }
+//! client → Auth { token }                server → Welcome { version } + Access { role, docs } 或 Error（auth / forbidden）
 //! client → Manifest [(docId, sv)…]      server → 每份文件：SyncStep2（client 缺的）+ SyncStep1（server 的 sv）
 //!                                                 client 沒有的文件：SyncStep2（完整狀態）
 //! client → SyncStep2（server 缺的）
@@ -26,6 +27,12 @@
 //! ```
 //!
 //! 離線期間的修改在下次連線時靠 Manifest 補齊；CRDT 套用重複的 update 沒有副作用。
+//!
+//! ## 版本
+//!
+//! - v1：沒有帳號，知道 room 就能讀寫。
+//! - v2：Hello 之後要送 Auth（登入 token），伺服器檢查權限後才回 Welcome，接著用 Access 告訴客戶端自己的角色。
+//!   v1 的客戶端連 v2 的伺服器會收到 `version` 錯誤。
 
 use yrs::encoding::read::{Cursor, Read};
 use yrs::encoding::write::Write;
@@ -36,9 +43,9 @@ use yrs::{ReadTxn, StateVector, Transact};
 use crate::{Error, Result, Workspace};
 
 /// 這一版實作的協定版本。改了訊息格式就加一，並保留舊版的解碼。
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 /// 能接受的最舊版本。
-pub const MIN_PROTOCOL_VERSION: u8 = 1;
+pub const MIN_PROTOCOL_VERSION: u8 = 2;
 
 const MAGIC: &[u8; 2] = b"SD";
 pub const FLAG_ENCRYPTED: u8 = 0b0000_0001;
@@ -63,6 +70,11 @@ pub enum Message {
     /// 游標、在線狀態（y-protocols 的 awareness 格式）。server 不解讀，直接轉播。
     Awareness { payload: Vec<u8> },
     Error { code: String, message: String },
+    /// client 證明身分（v2）：登入後拿到的 session token 或個人存取 token。緊接在 Hello 後面送。
+    Auth { token: String },
+    /// server 告訴 client 它在這個 room 的權限（v2）：`role` 是整個工作區的角色（owner / editor / viewer，
+    /// 只有單篇權限的訪客是空字串），`docs` 是單篇層級的權限（文件 ID, 角色）。權限改變時會再送一次。
+    Access { role: String, docs: Vec<(String, String)> },
 }
 
 mod kind {
@@ -74,6 +86,8 @@ mod kind {
     pub const UPDATE: u8 = 5;
     pub const AWARENESS: u8 = 6;
     pub const ERROR: u8 = 7;
+    pub const AUTH: u8 = 8;
+    pub const ACCESS: u8 = 9;
 }
 
 impl Message {
@@ -127,6 +141,19 @@ impl Message {
                 out.write_string(code);
                 out.write_string(message);
             }
+            Message::Auth { token } => {
+                out.write_u8(kind::AUTH);
+                out.write_string(token);
+            }
+            Message::Access { role, docs } => {
+                out.write_u8(kind::ACCESS);
+                out.write_string(role);
+                out.write_var(docs.len() as u64);
+                for (id, role) in docs {
+                    out.write_string(id);
+                    out.write_string(role);
+                }
+            }
         }
         out
     }
@@ -172,6 +199,19 @@ impl Message {
             kind::UPDATE => Message::Update { doc: s(&mut c)?, update: b(&mut c)? },
             kind::AWARENESS => Message::Awareness { payload: b(&mut c)? },
             kind::ERROR => Message::Error { code: s(&mut c)?, message: s(&mut c)? },
+            kind::AUTH => Message::Auth { token: s(&mut c)? },
+            kind::ACCESS => {
+                let role = s(&mut c)?;
+                let n: u64 = c.read_var().map_err(e)?;
+                if n > 1_000_000 {
+                    return Err(bad("文件數量不合理"));
+                }
+                let mut docs = Vec::with_capacity(n.min(1024) as usize);
+                for _ in 0..n {
+                    docs.push((s(&mut c)?, s(&mut c)?));
+                }
+                Message::Access { role, docs }
+            }
             other => return Err(bad(&format!("未知的訊息種類 {other}"))),
         };
         Ok(msg)
@@ -190,6 +230,11 @@ pub fn hello(room: &str, client: &str) -> Message {
     Message::Hello { min: MIN_PROTOCOL_VERSION, max: PROTOCOL_VERSION, room: room.to_owned(), client: client.to_owned() }
 }
 
+/// client 緊接在 Hello 後面送的 Auth。
+pub fn auth(token: &str) -> Message {
+    Message::Auth { token: token.to_owned() }
+}
+
 /// 處理一則訊息的結果。
 #[derive(Debug, Default)]
 pub struct Outcome {
@@ -205,6 +250,8 @@ pub enum Received {
     Welcome { version: u8 },
     Error { code: String, message: String },
     Awareness { payload: Vec<u8> },
+    /// 權限（連上時一次，之後權限改變時再送）。
+    Access { role: String, docs: Vec<(String, String)> },
     /// 同步訊息：回覆要送出、套用的 update 要轉給 UI。
     Sync(Outcome),
 }
@@ -216,6 +263,7 @@ impl Workspace {
             Message::Welcome { version, .. } => Received::Welcome { version },
             Message::Error { code, message } => Received::Error { code, message },
             Message::Awareness { payload } => Received::Awareness { payload },
+            Message::Access { role, docs } => Received::Access { role, docs },
             other => Received::Sync(self.sync_handle(other)?),
         })
     }
@@ -276,7 +324,7 @@ impl Workspace {
                     out.applied.push((doc, update));
                 }
             }
-            Message::Awareness { .. } | Message::Hello { .. } | Message::Welcome { .. } | Message::Error { .. } => {}
+            Message::Awareness { .. } | Message::Hello { .. } | Message::Welcome { .. } | Message::Error { .. } | Message::Auth { .. } | Message::Access { .. } => {}
         }
         Ok(out)
     }
@@ -345,6 +393,9 @@ mod tests {
             Message::Update { doc: "b".into(), update: vec![9; 300] },
             Message::Awareness { payload: vec![] },
             Message::Error { code: "version".into(), message: "不支援".into() },
+            auth("tok_abc"),
+            Message::Access { role: "editor".into(), docs: vec![] },
+            Message::Access { role: "".into(), docs: vec![("n1".into(), "viewer".into()), ("資料庫".into(), "editor".into())] },
         ];
         for m in msgs {
             assert_eq!(Message::decode(&m.encode()).unwrap(), m);
@@ -370,9 +421,17 @@ mod tests {
 
     #[test]
     fn version_negotiation() {
-        assert_eq!(negotiate(1, 1), Some(1));
+        assert_eq!(negotiate(1, 1), None, "v1（沒有登入）的客戶端不能連");
+        assert_eq!(negotiate(1, 2), Some(2));
         assert_eq!(negotiate(1, 5), Some(PROTOCOL_VERSION));
-        assert_eq!(negotiate(2, 5), None, "對方太新");
+        assert_eq!(negotiate(PROTOCOL_VERSION + 1, 9), None, "對方太新");
+    }
+
+    #[test]
+    fn v1_messages_are_rejected() {
+        let mut m = Message::Update { doc: "a".into(), update: vec![1] }.encode();
+        m[2] = 1;
+        assert!(Message::decode(&m).is_err());
     }
 
     #[test]

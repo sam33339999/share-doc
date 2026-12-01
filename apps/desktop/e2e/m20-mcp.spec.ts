@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { removeRelayData, startRelay, type RunningRelay } from '../../../packages/sync-client/testing/relay'
 import { cleanup, launch, type Launched } from './fixtures'
-import { editor, treeItem } from './helpers'
+import { editor, newAccount, startSync, treeItem, type Account } from './helpers'
 
 // MCP server（打包好的 apps/mcp/dist/main.js，用 stdio 啟動，跟 Claude Code 接上的方式一樣）
 // 透過 Relay 加入 App 的工作區：呼叫工具寫入的內容即時出現在 App 裡，App 也看得到 Claude 的頭像和游標。
@@ -30,25 +30,20 @@ test.afterEach(async () => {
   rmSync(data, { recursive: true, force: true })
 })
 
-const status = (page: Page) => page.getByTestId('sync-status')
-
-/** 打開同步設定，開始同步；回傳 Room ID。 */
-async function startSync(page: Page, url: string): Promise<string> {
-  await status(page).click()
-  const dlg = page.getByTestId('sync-dialog')
-  await dlg.getByTestId('sync-url').fill(url)
-  const room = await dlg.getByTestId('sync-room-input').inputValue()
-  await dlg.getByTestId('sync-start').click()
-  await expect(dlg.getByTestId('sync-room')).toHaveText(room)
-  await page.keyboard.press('Escape')
-  await expect(status(page)).toHaveAttribute('data-state', 'online')
-  return room
+/** 用帳號建立一個個人存取 token（就像使用者在設定頁建立的那樣）。 */
+async function createToken(account: Account): Promise<string> {
+  const base = relay.url.replace(/^ws/, 'http').replace(/\/sync$/, '')
+  const login = (await (await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(account) })).json()) as { token: string }
+  const res = await fetch(`${base}/api/tokens`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${login.token}` }, body: '{"label":"MCP"}' })
+  return ((await res.json()) as { token: string }).token
 }
 
-async function connectMcp(room: string, typingMs: number) {
+async function connectMcp(room: string, token: string, typingMs: number) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [join(__dirname, '..', '..', 'mcp', 'dist', 'main.js'), '--relay', relay.url, '--room', room, '--data', data, '--typing-ms', String(typingMs)],
+    // token 只能用環境變數給
+    env: { ...(process.env as Record<string, string>), SHARE_DOC_TOKEN: token },
     stderr: 'inherit',
   })
   client = new Client({ name: 'e2e', version: '0' })
@@ -63,8 +58,9 @@ async function connectMcp(room: string, typingMs: number) {
 test('MCP：建立筆記、打字進正在看的那篇、新增資料列，App 即時看到，也看得到 Claude', async () => {
   test.setTimeout(60_000)
   const { page } = s
-  const room = await startSync(page, relay.url)
-  const call = await connectMcp(room, 20)
+  const me = newAccount('使用者')
+  const room = await startSync(page, relay.url, me)
+  const call = await connectMcp(room, await createToken(me), 20)
 
   // 建立筆記：檔案樹出現，打開後看得到內容
   await call('create_page', { title: 'Claude 的筆記', content: '# 來自 MCP\n\n第一段' })

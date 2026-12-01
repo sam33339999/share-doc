@@ -39,6 +39,8 @@ export function blobBaseUrl(config: SyncConfig): string {
 
 export interface BlobSyncOptions {
   fetch?: typeof fetch
+  /** 登入 token（Relay 的 blob API 要登入）。 */
+  token?: () => string | null
   onError?: (e: unknown) => void
   /** 分段上傳每段的大小（測試用）。 */
   chunkSize?: number
@@ -61,7 +63,15 @@ export class BlobSync {
     private readonly opts: BlobSyncOptions = {},
   ) {
     this.base = blobBaseUrl(config)
-    this.f = opts.fetch ?? ((...a) => fetch(...a))
+    const raw = opts.fetch ?? ((...a) => fetch(...a))
+    // 每個請求都帶上目前的登入 token
+    this.f = (input, init = {}) => {
+      const token = opts.token?.()
+      if (!token) return raw(input, init)
+      const headers = new Headers(init.headers)
+      headers.set('Authorization', `Bearer ${token}`)
+      return raw(input, { ...init, headers })
+    }
   }
 
   private uploads = new Map<string, Promise<void>>()

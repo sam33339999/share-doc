@@ -28,12 +28,14 @@ export function fileDrop(upload: UploadFile): Extension {
       const files = [...(e.clipboardData?.files ?? [])]
       if (!files.length) return false
       e.preventDefault()
+      if (view.state.readOnly) return true // 唯讀：不上傳也不插入
       return insertFiles(view, files, view.state.selection.main.head)
     },
     drop(e, view) {
       const files = [...(e.dataTransfer?.files ?? [])]
       if (!files.length) return false
       e.preventDefault()
+      if (view.state.readOnly) return true
       const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head
       return insertFiles(view, files, pos)
     },

@@ -1,14 +1,16 @@
-import type { SyncConfig, SyncStatus } from '@share-doc/host-api'
+import type { RelayInvite, RelayRoom, RelayUser, SyncConfig, SyncStatus } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Label } from '@share-doc/ui-kit/components/label'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { AlertTriangle, Cloud, CloudOff, Copy, Loader2 } from 'lucide-react'
+import { AlertTriangle, Cloud, CloudOff, Copy, Eye, Loader2, LogOut, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
+import { MembersDialog } from './MembersDialog'
+import { AuthForm, parseJoinInput, relayApi, useRelayUser } from './RelayAccount'
 
 const LAST_URL_KEY = 'sd:last-relay-url'
 export const DEFAULT_RELAY_URL = 'ws://127.0.0.1:8787/sync'
@@ -21,10 +23,27 @@ export function useSyncStatus(): SyncStatus {
   return status
 }
 
+/** 目前工作區只能檢視（Relay 上的角色是 viewer）：所有修改的操作都要藏起來。 */
+export function useReadOnly(): boolean {
+  return useSyncStatus().role === 'viewer'
+}
+
+/** 只能檢視時，頁面最上面的提示。 */
+export function ReadOnlyBanner() {
+  const t = useT()
+  if (!useReadOnly()) return null
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b bg-muted px-4 py-1.5 text-sm text-muted-foreground" role="status" data-testid="read-only-banner">
+      <Eye className="size-4" />
+      {t('account.readOnly')}
+    </div>
+  )
+}
+
 const ICONS = { off: CloudOff, connecting: Loader2, online: Cloud, offline: CloudOff, error: AlertTriangle } as const
 
 /** 側欄底部的同步狀態；點了打開同步設定。 */
-export function SyncIndicator({ workspaceId }: { workspaceId: string }) {
+export function SyncIndicator({ workspaceId, workspaceName }: { workspaceId: string; workspaceName: string }) {
   const t = useT()
   const status = useSyncStatus()
   const [open, setOpen] = useState(false)
@@ -42,6 +61,7 @@ export function SyncIndicator({ workspaceId }: { workspaceId: string }) {
             aria-label={`${t('sync.title')}：${label}`}
             data-testid="sync-status"
             data-state={status.state}
+            data-role={status.role ?? ''}
           >
             <Icon className={`size-4 ${status.state === 'connecting' ? 'animate-spin' : ''} ${status.state === 'online' ? 'text-emerald-600 dark:text-emerald-400' : ''} ${status.state === 'error' ? 'text-destructive' : ''}`} />
             {status.state !== 'off' && label}
@@ -49,18 +69,22 @@ export function SyncIndicator({ workspaceId }: { workspaceId: string }) {
         </TooltipTrigger>
         <TooltipContent>{status.message ? `${label}：${status.message}` : `${t('sync.title')}：${label}`}</TooltipContent>
       </Tooltip>
-      <SyncDialog open={open} onClose={() => setOpen(false)} workspaceId={workspaceId} status={status} />
+      <SyncDialog open={open} onClose={() => setOpen(false)} workspaceId={workspaceId} workspaceName={workspaceName} status={status} />
     </>
   )
 }
 
-function SyncDialog({ open, onClose, workspaceId, status }: { open: boolean; onClose: () => void; workspaceId: string; status: SyncStatus }) {
+function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { open: boolean; onClose: () => void; workspaceId: string; workspaceName: string; status: SyncStatus }) {
   const t = useT()
   const { host } = useHost()
   const [config, setConfig] = useState<SyncConfig | null | undefined>(undefined)
   const [url, setUrl] = useState(lastUrl)
   const [room, setRoom] = useState(workspaceId)
   const [busy, setBusy] = useState(false)
+  const [members, setMembers] = useState(false)
+  // 要登入的是「已經設定的 Relay」或「正在填的 Relay」
+  const relayUrl = config?.url ?? (parseJoinInput(url)?.url ?? null)
+  const { user, refresh } = useRelayUser(open ? relayUrl : null)
 
   useEffect(() => {
     if (!open) return
@@ -71,12 +95,20 @@ function SyncDialog({ open, onClose, workspaceId, status }: { open: boolean; onC
       setRoom(c?.room ?? workspaceId)
     })
   }, [open, host, workspaceId])
+  // 同步狀態變成「需要登入」時（登出、token 失效），重新查一次帳號
+  useEffect(() => {
+    if (status.code === 'auth') refresh()
+  }, [status.code, refresh])
 
   const apply = async (c: SyncConfig | null) => {
     setBusy(true)
     try {
       await host.setSyncConfig(c)
-      if (c) localStorage.setItem(LAST_URL_KEY, c.url.trim())
+      if (c) {
+        localStorage.setItem(LAST_URL_KEY, c.url.trim())
+        // 第一個連進去的人建立這個工作區：把名稱告訴 Relay（別人加入時從清單看得到）
+        void host.relayCall(c.url, 'PATCH', `/api/rooms/${encodeURIComponent(c.room.trim())}`, { name: workspaceName })
+      }
       setConfig(c ? { url: c.url.trim(), room: c.room.trim() } : null)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
@@ -85,6 +117,7 @@ function SyncDialog({ open, onClose, workspaceId, status }: { open: boolean; onC
     }
   }
 
+  const signedIn = user !== null && user !== undefined
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="sync-dialog">
@@ -100,7 +133,15 @@ function SyncDialog({ open, onClose, workspaceId, status }: { open: boolean; onC
               {t(`sync.state.${status.state}`)}
               {status.message ? `：${status.message}` : ''}
             </p>
+            {status.role && (
+              <p className="text-muted-foreground" data-testid="sync-role">
+                {t('sync.role')}：{t(`account.roles.${status.role}`)}
+              </p>
+            )}
+            {signedIn && <AccountLine url={config.url} user={user} onMembers={() => setMembers(true)} onLogout={refresh} />}
+            {user === null && <AuthForm url={config.url} onDone={refresh} />}
             <p className="text-xs text-muted-foreground">{t('sync.shareHint')}</p>
+            <MembersDialog open={members} onClose={() => setMembers(false)} config={config} me={user ?? null} />
           </div>
         ) : (
           <form
@@ -122,6 +163,13 @@ function SyncDialog({ open, onClose, workspaceId, status }: { open: boolean; onC
             </div>
           </form>
         )}
+        {config === null && relayUrl && user === null && (
+          <>
+            <p className="text-sm text-muted-foreground">{t('sync.loginRequired')}</p>
+            <AuthForm url={relayUrl} onDone={refresh} />
+          </>
+        )}
+        {config === null && signedIn && <p className="text-xs text-muted-foreground" data-testid="sync-account">{t('account.signedInAs', { email: user.email })}</p>}
         <p className="text-xs text-muted-foreground">{t('sync.warning')}</p>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -132,13 +180,34 @@ function SyncDialog({ open, onClose, workspaceId, status }: { open: boolean; onC
               {t('sync.stop')}
             </Button>
           ) : (
-            <Button type="submit" form="sync-form" disabled={busy || config === undefined || !url.trim() || !room.trim()} data-testid="sync-start">
+            <Button type="submit" form="sync-form" disabled={busy || config === undefined || !signedIn || !url.trim() || !room.trim()} data-testid="sync-start">
               {t('sync.start')}
             </Button>
           )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** 已登入的帳號：成員、登出。 */
+function AccountLine({ url, user, onMembers, onLogout }: { url: string; user: RelayUser; onMembers: () => void; onLogout: () => void }) {
+  const t = useT()
+  const { host } = useHost()
+  return (
+    <div className="flex items-center gap-2 rounded-md border px-3 py-2">
+      <span className="min-w-0 flex-1 truncate" data-testid="sync-account">
+        {t('account.signedInAs', { email: user.email })}
+      </span>
+      <Button size="sm" variant="outline" onClick={onMembers} data-testid="open-members">
+        <Users />
+        {t('sync.members')}
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => void host.relayLogout(url).then(onLogout)} data-testid="relay-logout">
+        <LogOut />
+        {t('account.logout')}
+      </Button>
+    </div>
   )
 }
 
@@ -167,66 +236,147 @@ function Field({ label, value, copy, testId }: { label: string; value: string; c
   )
 }
 
-/** 「加入 Relay 上的工作區」：建立新的本地工作區，連到別人分享的 room。 */
+/**
+ * 「加入 Relay 上的工作區」：建立新的本地工作區，連到 Relay 上的某個工作區。
+ * 貼邀請連結：沒帳號就註冊（邀請碼一起送出，註冊完就是成員），有帳號就接受邀請。
+ * 填 Relay 位址：登入後從「我能進的工作區」挑一個。
+ */
 export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: () => void; onJoin: (name: string, config: SyncConfig) => Promise<void> }) {
   const t = useT()
+  const { host } = useHost()
+  const [input, setInput] = useState(lastUrl)
   const [name, setName] = useState('')
-  const [url, setUrl] = useState(lastUrl)
-  const [room, setRoom] = useState('')
   const [busy, setBusy] = useState(false)
+  const [invite, setInvite] = useState<RelayInvite | null>(null)
+  const [rooms, setRooms] = useState<RelayRoom[] | null>(null)
+  const [room, setRoom] = useState('')
+  const parsed = parseJoinInput(input)
+  const { user, refresh } = useRelayUser(open && parsed ? parsed.url : null)
+
   useEffect(() => {
     if (open) {
       setName('')
+      setInput(lastUrl())
       setRoom('')
-      setUrl(lastUrl())
     }
   }, [open])
-  const ok = name.trim() && url.trim() && room.trim()
+  // 邀請連結：顯示是誰邀請加入哪裡
+  const code = parsed?.code ?? null
+  const url = parsed?.url ?? null
+  useEffect(() => {
+    setInvite(null)
+    if (!url || !code) return
+    let alive = true
+    void host.relayCall<RelayInvite>(url, 'GET', `/api/invites/${encodeURIComponent(code)}`).then((r) => {
+      if (!alive) return
+      if (r.ok) {
+        setInvite(r.data)
+        if (r.data.roomName) setName((n) => n || r.data.roomName!)
+      } else toast.error(r.message)
+    })
+    return () => {
+      alive = false
+    }
+  }, [host, url, code])
+  // 登入後、沒有邀請：列出我能進的工作區
+  useEffect(() => {
+    setRooms(null)
+    if (!url || code || !user) return
+    let alive = true
+    void relayApi<RelayRoom[]>(host, url, 'GET', '/api/rooms').then(
+      (r) => alive && setRooms(r),
+      (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    )
+    return () => {
+      alive = false
+    }
+  }, [host, url, code, user])
+
+  const join = async () => {
+    if (!url) return
+    setBusy(true)
+    try {
+      let target = rooms?.find((r) => r.id === room) ?? null
+      if (code) {
+        // 接受邀請（剛用邀請碼註冊的人已經是成員，再接受一次也沒關係：保留比較高的權限）
+        const r = await relayApi<{ room: RelayRoom | null }>(host, url, 'POST', `/api/invites/${encodeURIComponent(code)}/accept`)
+        target = r.room
+      }
+      if (!target) return
+      await onJoin(name.trim() || target.name || t('sync.unnamedRoom'), { url, room: target.id })
+      localStorage.setItem(LAST_URL_KEY, url)
+      onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const signedIn = user !== null && user !== undefined
+  const canJoin = signedIn && (code ? !!invite?.roomId : !!room)
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="join-dialog">
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (!ok) return
-            setBusy(true)
-            try {
-              await onJoin(name.trim(), { url: url.trim(), room: room.trim() })
-              localStorage.setItem(LAST_URL_KEY, url.trim())
-              onClose()
-            } catch (err) {
-              toast.error(err instanceof Error ? err.message : String(err))
-            } finally {
-              setBusy(false)
-            }
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{t('sync.joinTitle')}</DialogTitle>
-            <DialogDescription>{t('sync.joinDescription')}</DialogDescription>
-          </DialogHeader>
+        <DialogHeader>
+          <DialogTitle>{t('sync.joinTitle')}</DialogTitle>
+          <DialogDescription>{t('sync.joinDescription')}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="join-url">{t('sync.joinLink')}</Label>
+          <Input id="join-url" autoFocus value={input} onChange={(e) => setInput(e.target.value)} data-testid="join-url" />
+          <p className="text-xs text-muted-foreground">{t('sync.joinLinkHint')}</p>
+        </div>
+        {invite && (
+          <p className="text-sm" data-testid="join-invite-info">
+            {invite.roomId
+              ? t('sync.invitedBy', { name: invite.invitedBy, room: invite.roomName || t('sync.unnamedRoom'), role: invite.role ? t(`account.roles.${invite.role}`) : '' })
+              : t('sync.inviteRegister', { name: invite.invitedBy })}
+          </p>
+        )}
+        {url && user === null && <AuthForm url={url} invite={code} onDone={refresh} />}
+        {signedIn && <p className="text-xs text-muted-foreground">{t('account.signedInAs', { email: user.email })}</p>}
+        {signedIn && !code && rooms && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm">{t('sync.chooseRoom')}</span>
+            {rooms.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t('sync.noRooms')}</p>
+            ) : (
+              <div className="flex max-h-48 flex-col gap-1 overflow-auto" role="radiogroup">
+                {rooms.map((r) => (
+                  <label key={r.id} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm has-checked:border-primary" data-testid="join-room-option">
+                    <input
+                      type="radio"
+                      name="join-room"
+                      value={r.id}
+                      checked={room === r.id}
+                      onChange={() => {
+                        setRoom(r.id)
+                        setName((n) => n || r.name)
+                      }}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{r.name || t('sync.unnamedRoom')}</span>
+                    <span className="text-xs text-muted-foreground">{t(`account.roles.${r.role}`)}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {signedIn && (code || rooms?.length) ? (
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="join-name">{t('workspace.namePlaceholder')}</Label>
-            <Input id="join-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} data-testid="join-name" />
+            <Input id="join-name" value={name} onChange={(e) => setName(e.target.value)} data-testid="join-name" />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="join-url">{t('sync.url')}</Label>
-            <Input id="join-url" value={url} onChange={(e) => setUrl(e.target.value)} data-testid="join-url" />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="join-room">{t('sync.room')}</Label>
-            <Input id="join-room" value={room} onChange={(e) => setRoom(e.target.value)} data-testid="join-room" />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" disabled={!ok || busy} data-testid="join-submit">
-              {t('sync.join')}
-            </Button>
-          </DialogFooter>
-        </form>
+        ) : null}
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="button" disabled={!canJoin || busy} onClick={() => void join()} data-testid="join-submit">
+            {code ? t('sync.acceptInvite') : t('sync.join')}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

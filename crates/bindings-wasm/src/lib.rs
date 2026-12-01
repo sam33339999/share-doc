@@ -109,6 +109,12 @@ impl WasmWorkspace {
         sd_core::sync::hello(room, client).encode()
     }
 
+    /// 緊接在 Hello 後面送的登入 token（協定 v2）。
+    #[wasm_bindgen(js_name = syncAuth)]
+    pub fn sync_auth(&self, token: &str) -> Vec<u8> {
+        sd_core::sync::auth(token).encode()
+    }
+
     #[wasm_bindgen(js_name = syncManifest)]
     pub fn sync_manifest(&mut self) -> Result<Vec<u8>, JsError> {
         Ok(self.inner.sync_manifest().map_err(js_err)?.encode())
@@ -138,6 +144,18 @@ impl WasmWorkspace {
             Received::Awareness { payload } => {
                 set("kind", &"awareness".into());
                 set("payload", &Uint8Array::from(payload.as_slice()).into());
+            }
+            Received::Access { role, docs } => {
+                set("kind", &"access".into());
+                set("role", &role.into());
+                let list = Array::new();
+                for (id, role) in docs {
+                    let pair = Array::new();
+                    pair.push(&JsValue::from_str(&id));
+                    pair.push(&JsValue::from_str(&role));
+                    list.push(&pair);
+                }
+                set("docs", &list);
             }
             Received::Sync(out) => {
                 set("kind", &"sync".into());
