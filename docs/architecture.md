@@ -245,7 +245,16 @@ Awareness（共編游標、誰在看哪篇，2026-12-01）：
 - 分享連結是 kind = `doc` 的邀請（不會過期，產生新的時舊的失效；只存雜湊，只有建立時看得到），接受後變成 grant，也能用來註冊。
 - 只有工作區的 owner 能分享。客戶端 `SyncStatus` 多了 `guest`、`docs`、`accessRev`；`useReadOnly(docId)` 依單篇權限決定唯讀。
 
-還沒做：E2EE（blob 也要加密）、多個分頁同時開同一個 Web 工作區。
+E2EE 見第 6 節。
+
+Web 版同一個工作區開在好幾個分頁（v0.21，`packages/host-wasm/src/index.ts` 的 tabs）：
+- 每個分頁有自己的 wasm 正本，共用同一份 IndexedDB。寫進 IndexedDB 的 update 用 `BroadcastChannel`（`<prefix>-ws-<id>`）告訴其他分頁，
+  它們套用到自己的正本、轉給 UI（不再寫一次）。打開工作區前先開頻道，打開期間收到的先存著，打開後再套用，不會漏掉。
+- 只有拿到 Web Lock（`<prefix>-leader-<id>`）的分頁連 Relay、清 blob、GitHub 自動推送。其他分頁的修改、游標、上傳圖片、
+  缺的圖片、需要 E2EE session 的呼叫（訪客的頁面清單、分享連結的金鑰）都經過頻道交給它；它把遠端的修改、同步狀態、別人的游標廣播出去。
+  領頭的分頁關掉時鎖會釋放，下一個分頁接手連線。
+- 合併快照在同一個 readwrite transaction 裡先套用所有 update 再寫快照、刪 update（transaction 會排隊），別的分頁剛寫、
+  還沒廣播到的 update 也會算進去。
 
 ## 6. E2EE
 

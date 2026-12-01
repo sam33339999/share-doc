@@ -1,5 +1,5 @@
 import { runGitHubContract, runHostContract, runSyncContract } from '@share-doc/host-api/contract'
-import { describe, expect, inject, it } from 'vitest'
+import { describe, expect, inject, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { createWasmHost } from '../src'
 
@@ -40,6 +40,52 @@ describe('host-wasm', () => {
     })
     expect(count).toBeLessThan(200)
     db.close()
+  })
+
+  it('同一個工作區開在兩個分頁：互相收到修改；合併快照時不會弄丟另一個分頁剛寫的', async () => {
+    const prefix = `sd-tabs-${Date.now()}`
+    const a = createWasmHost({ prefix })
+    const w = await a.createWorkspace('w')
+    await a.openWorkspace(w.id)
+    const b = createWasmHost({ prefix }) // 同一份 IndexedDB、同一個 BroadcastChannel：等同另一個分頁
+    await b.openWorkspace(w.id)
+    const seenByB: Uint8Array[] = []
+    b.onUpdate('n', (u) => seenByB.push(u))
+
+    const da = new Y.Doc()
+    const db = new Y.Doc()
+    const pa: Promise<void>[] = []
+    const pb: Promise<void>[] = []
+    da.on('update', (u: Uint8Array, origin: unknown) => origin !== 'remote' && pa.push(a.pushUpdate('n', u)))
+    db.on('update', (u: Uint8Array, origin: unknown) => origin !== 'remote' && pb.push(b.pushUpdate('n', u)))
+    // B 寫的會廣播給 A
+    for (let i = 0; i < 5; i++) db.getText('b').insert(i, 'B')
+    await Promise.all(pb)
+    // 另一個分頁剛寫進 IndexedDB、廣播還沒到 A 的修改（直接寫進去，不廣播）
+    const late = new Y.Doc()
+    late.getText('c').insert(0, '還沒廣播到')
+    const idb = await new Promise<IDBDatabase>((r) => {
+      const req = indexedDB.open(`${prefix}-ws-${w.id}`)
+      req.onsuccess = () => r(req.result)
+    })
+    await new Promise<void>((r) => {
+      const tx = idb.transaction('updates', 'readwrite')
+      tx.objectStore('updates').add({ docId: 'n', data: Y.encodeStateAsUpdate(late) })
+      tx.oncomplete = () => r()
+    })
+    idb.close()
+    // A 寫到超過合併的門檻：合併時要把 IndexedDB 裡別的分頁的修改也算進快照
+    for (let i = 0; i < 230; i++) da.getText('a').insert(i, 'A')
+    await Promise.all(pa)
+    await vi.waitFor(() => expect(seenByB.length).toBeGreaterThan(0)) // B 即時收到 A 的修改
+
+    const again = createWasmHost({ prefix })
+    await again.openWorkspace(w.id)
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, await again.openDoc('n'))
+    expect(copy.getText('a').toString()).toBe('A'.repeat(230))
+    expect(copy.getText('b').toString()).toBe('BBBBB')
+    expect(copy.getText('c').toString()).toBe('還沒廣播到')
   })
 
   it('舊版（IndexedDB 版本 1）的工作區打開時升級，原本的資料還在，可以清理 blob', async () => {

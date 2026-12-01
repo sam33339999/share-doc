@@ -156,12 +156,14 @@ class OpenWorkspace {
 
   /** 把某份文件的 update 合併成快照（同一個 transaction 裡寫快照、刪 update）。 */
   async compact(docId: string) {
-    const state = this.ws.loadDoc(docId)
+    // 同一個工作區可能開在好幾個分頁：別的分頁剛寫進去、這個分頁還沒收到廣播的 update 也要算進快照，
+    // 所以在同一個 transaction 裡先把所有 update 套用到這裡的正本，再寫快照、刪 update（IndexedDB 的 readwrite transaction 會排隊，不會插隊）
     const tx = this.db.transaction(['snapshots', 'updates'], 'readwrite')
-    tx.objectStore('snapshots').put({ docId, data: state })
     const idx = tx.objectStore('updates').index('docId')
-    const keys = await req(idx.getAllKeys(docId))
-    for (const k of keys) tx.objectStore('updates').delete(k)
+    const rows = (await req(idx.getAll(docId))) as UpdateRow[]
+    for (const r of rows) this.ws.applyUpdate(docId, r.data)
+    tx.objectStore('snapshots').put({ docId, data: this.ws.loadDoc(docId) })
+    for (const r of rows) tx.objectStore('updates').delete(r.seq!)
     await done(tx)
     this.counts.set(docId, 0)
   }
@@ -443,7 +445,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   let gcTimer: ReturnType<typeof setTimeout> | null = null
   const scheduleGc = (w: OpenWorkspace, delay: number) => {
     gcTimer = setTimeout(() => {
-      if (current !== w) return
+      if (current !== w || !isLeader()) return
       w.collectUnusedBlobs(Date.now(), BLOB_GRACE_MS)
         .then((r) => {
           if (r.deleted.length) console.info(`[blob] 清掉 ${r.deleted.length} 個沒人用的檔案（${(r.freed / 1048576).toFixed(1)} MB）`)
@@ -488,7 +490,156 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     syncState = s
     for (const l of statusListeners) l(s)
   }
+
+  // ── 同一個工作區開在好幾個分頁（同一個瀏覽器、同一份 IndexedDB） ──
+  // 每個分頁有自己的 wasm 正本：寫進 IndexedDB 的 update 用 BroadcastChannel 告訴其他分頁。
+  // 只有一個分頁（拿到 Web Lock 的「領頭」分頁）連 Relay；其他分頁的修改、游標、圖片交給它，
+  // 它把遠端的修改、同步狀態、別人的游標廣播出去。領頭的分頁關掉時，下一個分頁接手。
+  type TabMsg =
+    | { t: 'update'; docId: string; update: Uint8Array; kind: 'local' | 'remote' }
+    | { t: 'status'; status: SyncStatus }
+    | { t: 'hello' }
+    | { t: 'aw-out'; payload: Uint8Array }
+    | { t: 'aw-in'; payload: Uint8Array }
+    | { t: 'blob-up'; id: string; mime: string }
+    | { t: 'blob-fetch'; id: string; req: string }
+    | { t: 'config' }
+    | { t: 'rpc'; method: 'relaySharedNodes' | 'e2eeLinkKey'; args: unknown[]; req: string }
+    | { t: 'reply'; req: string; value: unknown }
+  interface Tabs {
+    id: string
+    channel: BroadcastChannel | null
+    leader: boolean
+    release: () => void
+    waiting: Map<string, (v: unknown) => void>
+  }
+  let tabs: Tabs | null = null
+  const isLeader = () => tabs?.leader !== false
+  const post = (m: TabMsg) => tabs?.channel?.postMessage(m)
+  /** 問領頭的分頁（10 秒沒回就當作 undefined）。 */
+  type Ask = { t: 'blob-fetch'; id: string } | { t: 'rpc'; method: 'relaySharedNodes' | 'e2eeLinkKey'; args: unknown[] }
+  const ask = (m: Ask): Promise<unknown> => {
+    const t = tabs
+    if (!t?.channel) return Promise.resolve(undefined)
+    const req = crypto.randomUUID()
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        t.waiting.delete(req)
+        resolve(undefined)
+      }, 10_000)
+      t.waiting.set(req, (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      })
+      t.channel!.postMessage({ ...m, req } as TabMsg)
+    })
+  }
+  const onTabMessage = async (w: OpenWorkspace, m: TabMsg) => {
+    switch (m.t) {
+      case 'update':
+        try {
+          w.ws.applyUpdate(m.docId, m.update) // 別的分頁已經寫進 IndexedDB 了
+        } catch (e) {
+          console.warn('[tabs] 套用別的分頁的修改失敗', e)
+          return
+        }
+        docSubs.get(m.docId)?.forEach((cb) => cb(m.update))
+        if (isLeader() && m.kind === 'local') {
+          sync?.pushLocal(m.docId, m.update)
+          if (syncState.e2ee) e2ee?.touched()
+          github?.schedule()
+        }
+        return
+      case 'status':
+        if (!isLeader()) setSyncState(m.status)
+        return
+      case 'hello':
+        if (isLeader()) post({ t: 'status', status: syncState })
+        return
+      case 'aw-out':
+        if (isLeader()) sync?.pushAwareness(m.payload)
+        return
+      case 'aw-in':
+        if (!isLeader()) for (const l of awarenessListeners) l(m.payload)
+        return
+      case 'blob-up': {
+        if (!isLeader() || !blobs || syncState.state !== 'online') return
+        const b = await w.getLocalBlob(m.id)
+        if (!b) return
+        const up = syncState.e2ee && syncState.guest && e2ee ? e2ee.guestUpload(m.id, b.mime, b.data) : blobs.upload(m.id, b.mime, b.data)
+        await up.catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e))
+        return
+      }
+      case 'blob-fetch': {
+        if (!isLeader()) return
+        const ok = blobs ? await blobs.download(m.id).then((b) => !!b, () => false) : false
+        post({ t: 'reply', req: m.req, value: ok })
+        return
+      }
+      case 'config':
+        if (isLeader()) {
+          stopSync()
+          startSync(w, (await listWorkspaces()).find((x) => x.id === w.id)?.sync)
+        }
+        return
+      case 'rpc': {
+        if (!isLeader()) return
+        const value = m.method === 'relaySharedNodes' ? await host.relaySharedNodes() : await host.e2eeLinkKey(m.args[0] as string)
+        post({ t: 'reply', req: m.req, value })
+        return
+      }
+      case 'reply':
+        tabs?.waiting.get(m.req)?.(m.value)
+        tabs?.waiting.delete(m.req)
+    }
+  }
+  /** 打開工作區之前先開頻道（打開期間別的分頁寫的 update 先收著，打開後再套用），再搶領頭。 */
+  const joinTabs = (id: string) => {
+    const t: Tabs = { id, channel: null, leader: true, release: () => {}, waiting: new Map() }
+    const early: TabMsg[] = []
+    let ready: OpenWorkspace | null = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      t.channel = new BroadcastChannel(`${prefix}-ws-${id}`)
+      t.channel.onmessage = (ev: MessageEvent<TabMsg>) => {
+        if (tabs !== t) return
+        if (ready) void onTabMessage(ready, ev.data)
+        else early.push(ev.data)
+      }
+    }
+    tabs = t
+    return {
+      opened(w: OpenWorkspace) {
+        ready = w
+        for (const m of early.splice(0)) void onTabMessage(w, m)
+        const locks = (globalThis.navigator as Navigator | undefined)?.locks
+        if (!locks || !t.channel) return void becomeLeader(w, t)
+        t.leader = false
+        post({ t: 'hello' })
+        void locks.request(`${prefix}-leader-${id}`, () => {
+          if (tabs !== t) return
+          becomeLeader(w, t)
+          return new Promise<void>((resolve) => (t.release = resolve))
+        })
+      },
+    }
+  }
+  const becomeLeader = (w: OpenWorkspace, t: Tabs) => {
+    t.leader = true
+    w.fetchMissing = null // 領頭的分頁自己下載（開始同步時設定）
+    scheduleGc(w, BLOB_GC_FIRST_DELAY_MS)
+    void listWorkspaces().then((all) => {
+      if (tabs === t && current === w) startSync(w, all.find((x) => x.id === w.id)?.sync)
+    })
+  }
+  const leaveTabs = () => {
+    const t = tabs
+    tabs = null
+    if (!t) return
+    t.channel?.close()
+    t.release() // 讓下一個分頁接手
+  }
   const stopSync = () => {
+    if (!isLeader()) return // 跟著領頭的分頁的狀態
     persistE2ee()
     current?.ws.e2eeStop()
     e2ee?.dispose()
@@ -501,6 +652,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     setSyncState({ state: 'off' })
   }
   const startSync = (w: OpenWorkspace, config: SyncConfig | undefined) => {
+    if (!isLeader()) return void post({ t: 'config' }) // 只有領頭的分頁連 Relay
     if (!config) return
     const engine = w.e2eeEngine()
     const session = (e2ee = new E2eeSession({
@@ -541,16 +693,21 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       e2ee: () => session.start(),
       onActivity: schedulePersist,
       onApplied(docId, update) {
-        void w.persist(docId, update).catch((e) => console.error('[sync] 寫入 IndexedDB 失敗', e))
+        void w
+          .persist(docId, update)
+          .then(() => post({ t: 'update', docId, update, kind: 'remote' }))
+          .catch((e) => console.error('[sync] 寫入 IndexedDB 失敗', e))
         docSubs.get(docId)?.forEach((cb) => cb(update))
         github?.schedule()
         b.scheduleReconcile() // 別人可能貼了新圖片
       },
       onAwareness(payload) {
         for (const l of awarenessListeners) l(payload)
+        post({ t: 'aw-in', payload })
       },
       onStatus(s) {
         setSyncState(s)
+        post({ t: 'status', status: s })
         // 連上 Relay：補齊雙方缺的圖片
         if (s.state === 'online') b.reconcile().catch((e) => console.warn('[blob] 補齊失敗', e))
       },
@@ -588,18 +745,23 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     stopSync()
     if (gcTimer) clearTimeout(gcTimer)
     gcTimer = null
+    leaveTabs()
+    setSyncState({ state: 'off' })
     current?.close()
     current = null
+    const joined = joinTabs(id)
     opening = OpenWorkspace.open(prefix, id)
     try {
       current = await opening
     } finally {
       opening = null
     }
-    scheduleGc(current, BLOB_GC_FIRST_DELAY_MS)
-    startSync(current, (await listWorkspaces()).find((w) => w.id === id)?.sync)
+    const w = current
+    // 不是領頭的分頁：本地沒有的圖片請領頭的分頁下載（存進共用的 IndexedDB）
+    w.fetchMissing = async (blobId) => ((await ask({ t: 'blob-fetch', id: blobId })) ? w.getLocalBlob(blobId) : null)
     github?.dispose()
     github = createGitHub(id)
+    joined.opened(w)
   }
 
   // 接受了帶金鑰的分享連結、還沒處理的（網址 #k= 後面的連結金鑰），依 Relay 和 room 存在 localStorage
@@ -654,6 +816,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       })
     },
     async e2eeLinkKey(docId) {
+      if (!isLeader()) return ((await ask({ t: 'rpc', method: 'e2eeLinkKey', args: [docId] })) as RelayResult<string> | undefined) ?? { ok: false, code: 'tabs', message: '別的分頁沒有回應' }
       const session = e2ee
       if (!session || !syncState.e2ee) return { ok: false, code: 'not-e2ee', message: '這個工作區沒有開啟端對端加密' }
       return result(() => session.linkKey(docId))
@@ -698,6 +861,8 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     openDoc: async (docId) => (await ws()).loadDoc(docId),
     async pushUpdate(docId, update) {
       await (await ws()).pushUpdate(docId, update)
+      post({ t: 'update', docId, update, kind: 'local' })
+      if (!isLeader()) return // 領頭的分頁收到廣播後送出
       sync?.pushLocal(docId, update)
       if (syncState.e2ee) e2ee?.touched()
       github?.schedule()
@@ -746,7 +911,8 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       return () => statusListeners.delete(cb)
     },
     sendAwareness(payload) {
-      sync?.pushAwareness(payload)
+      if (isLeader()) sync?.pushAwareness(payload)
+      else post({ t: 'aw-out', payload })
     },
     onAwareness(cb) {
       awarenessListeners.add(cb)
@@ -758,6 +924,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     relayLogout: (url) => accounts.logout(url),
     relayCall: (url, method, path, body) => accounts.call(url, method, path, body),
     async relaySharedNodes() {
+      if (!isLeader()) return ((await ask({ t: 'rpc', method: 'relaySharedNodes', args: [] })) as RelayResult<RelaySharedNode[]> | undefined) ?? { ok: false, code: 'tabs', message: '別的分頁沒有回應' }
       const w = await ws()
       const c = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
       if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步' }
@@ -821,6 +988,10 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     async putBlob(data, mime) {
       const ref = await (await ws()).putBlob(data, mime)
       // 同步中的話順便上傳（最多等 10 秒，失敗的話下次補齊時再傳）
+      if (!isLeader()) {
+        post({ t: 'blob-up', id: ref.id, mime }) // 領頭的分頁上傳
+        return ref
+      }
       if (blobs && syncState.state === 'online') {
         // E2EE 的訪客沒有工作區的命名金鑰：走收件匣（見 E2eeSession.guestUpload）
         const up = syncState.e2ee && syncState.guest && e2ee ? e2ee.guestUpload(ref.id, mime, data) : blobs.upload(ref.id, mime, data)
