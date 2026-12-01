@@ -113,4 +113,46 @@ describe('live preview', () => {
     await vi.waitFor(() => expect(v.dom.querySelector<HTMLImageElement>('.cm-sd-image img')?.src).toMatch(/^data:/))
     expect(resolveImage).toHaveBeenCalledWith('blob:abc')
   })
+
+  it('表格：游標不在時渲染成表格，移進去時顯示原始碼', () => {
+    const doc = '前言\n\n| 名稱 | 價格 |\n| --- | --- |\n| 蘋果 | 30 |\n\n後記'
+    const v = make(doc, {}, doc.length)
+    expect(v.dom.querySelector('[data-testid="table-preview"] td')?.textContent).toBe('蘋果')
+    v.dispatch({ selection: { anchor: doc.indexOf('蘋果') } })
+    expect(v.dom.querySelector('[data-testid="table-preview"]')).toBeNull()
+    expect(v.contentDOM.textContent).toContain('| 蘋果 | 30 |')
+  })
+
+  it('表格：點哪一列，游標就到那一列', () => {
+    const doc = '| 名稱 | 價格 |\n| --- | --- |\n| 蘋果 | 30 |\n| 香蕉 | 10 |\n\n後記'
+    const v = make(doc, {}, doc.length)
+    const cell = [...v.dom.querySelectorAll('[data-testid="table-preview"] td')].find((td) => td.textContent === '香蕉')!
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    expect(v.state.doc.lineAt(v.state.selection.main.head).text).toBe('| 香蕉 | 10 |')
+    // 點表頭：第一行
+    v.dispatch({ selection: { anchor: doc.length } })
+    v.dom.querySelector('[data-testid="table-preview"] th')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    expect(v.state.doc.lineAt(v.state.selection.main.head).number).toBe(1)
+  })
+
+  it('程式碼區塊：游標不在時藏起 ``` 圍欄，移進去時顯示', () => {
+    const doc = '前言\n\n```js\nlet a = 1\n```\n\n後記'
+    const v = make(doc, {}, doc.length)
+    const texts = () => [...v.contentDOM.querySelectorAll('.cm-line')].map((l) => l.textContent)
+    expect(texts()).not.toContain('```js')
+    expect(texts()).not.toContain('```')
+    expect(texts()).toContain('let a = 1')
+    v.dispatch({ selection: { anchor: doc.indexOf('let') } })
+    expect(texts()).toContain('```js')
+    expect(texts()).toContain('```')
+  })
+
+  it('程式碼區塊：還沒打結尾圍欄、或是空的區塊，不藏圍欄（不然看不到也點不到）', () => {
+    const open = make('```js\nlet a = 1', {}, 0)
+    open.dispatch({ effects: setPreviewFocus.of(false) })
+    expect(open.contentDOM.textContent).toContain('```js')
+    view?.destroy()
+    const empty = make('```\n```\n\n後記')
+    expect(empty.contentDOM.textContent).toContain('``````')
+  })
 })

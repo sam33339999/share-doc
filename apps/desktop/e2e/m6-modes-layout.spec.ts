@@ -195,3 +195,27 @@ test('程式碼上色：原始碼模式和預覽模式都有顏色', async () =>
   expect(light).toMatch(/^#/)
   expect(color).not.toBe(await page.getByTestId('markdown-preview').evaluate((el) => getComputedStyle(el).color))
 })
+
+test('混合模式：表格渲染成表格、程式碼區塊藏起圍欄；點進去就回到原始碼', async () => {
+  const { page } = s
+  await createNote(page, '表格和程式碼')
+  await setBody(page, '| 名稱 | 價格 |\n| --- | --- |\n| 蘋果 | 30 |\n| 香蕉 | 10 |\n\n```js\nlet a = 1\n```\n\n結尾')
+  await page.getByTestId('note-title').click() // 游標離開編輯器：全部顯示渲染後的樣子
+
+  const table = page.getByTestId('table-preview')
+  await expect(table.locator('td', { hasText: '香蕉' })).toBeVisible()
+  const lines = editor(page).locator('.cm-line')
+  await expect(lines.filter({ hasText: 'let a = 1' })).toHaveCount(1)
+  await expect(lines.filter({ hasText: /^```/ })).toHaveCount(0)
+
+  // 點「香蕉」那一格：換回原始碼，游標在那一列，可以直接改
+  await table.locator('td', { hasText: '香蕉' }).click()
+  await expect(table).toBeHidden()
+  await page.keyboard.press('End')
+  await page.keyboard.type('5')
+  await expect(editor(page)).toContainText('| 香蕉 | 10 |5')
+
+  // 點進程式碼：圍欄出現
+  await lines.filter({ hasText: 'let a = 1' }).click()
+  await expect(lines.filter({ hasText: /^```js$/ })).toHaveCount(1)
+})

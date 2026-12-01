@@ -17,12 +17,14 @@ beforeAll(() => loadDiagramEngine())
 
 /** 渲染出來應該找得到的元素（CSS selector）。 */
 type Selector = string
+/** 找得到 selector，而且畫面上的文字是 text（例如程式碼區塊的 ``` 圍欄要藏起來）。 */
+type Shows = { selector: string; text: string }
 /** 原樣顯示就是渲染結果（例如有序清單的數字），不用另外渲染。 */
 type AsIs = { asIs: string }
 /** 已知差異：還沒做到。測試會確認它「真的還沒做到」，做好之後測試失敗，提醒把這裡改成 selector。 */
 type Gap = { gap: string }
 
-const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | AsIs | Gap; preview: Selector }> = {
+const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | AsIs | Gap; preview: Selector }> = {
   h1: { md: '# 標題一', hybrid: '.cm-sd-h1', preview: 'h1' },
   h2: { md: '## 標題二', hybrid: '.cm-sd-h2', preview: 'h2' },
   h3: { md: '### 標題三', hybrid: '.cm-sd-h3', preview: 'h3' },
@@ -30,9 +32,9 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | AsIs | Ga
   numbered: { md: '1. 項目', hybrid: { asIs: '數字本身就是編號' }, preview: 'ol > li' },
   todo: { md: '- [ ] 待辦', hybrid: 'input[type=checkbox]', preview: 'input[type=checkbox]' },
   quote: { md: '> 引用', hybrid: '.cm-sd-quote', preview: 'blockquote' },
-  code: { md: '```js\nlet a = 1\n```', hybrid: { gap: '混合模式的程式碼區塊一直顯示 ``` 圍欄' }, preview: 'pre > code.language-js' },
+  code: { md: '```js\nlet a = 1\n```', hybrid: { selector: '.cm-sd-codeblock', text: 'let a = 1' }, preview: 'pre > code.language-js' },
   mermaid: { md: '```mermaid\nflowchart LR\n  A --> B\n```', hybrid: '.cm-sd-mermaid svg', preview: '.sd-mermaid svg' },
-  table: { md: '| a | b |\n| --- | --- |\n| 1 | 2 |', hybrid: { gap: '混合模式還沒有渲染表格' }, preview: 'table td' },
+  table: { md: '| a | b |\n| --- | --- |\n| 1 | 2 |', hybrid: '.cm-sd-table table td', preview: 'table td' },
   divider: { md: '段落\n\n---', hybrid: '.cm-sd-hr', preview: 'hr' },
   center: { md: ':::center\n置中\n:::', hybrid: '.sd-align-center', preview: '.sd-align-center' },
   right: { md: ':::right\n靠右\n:::', hybrid: '.sd-align-right', preview: '.sd-align-right' },
@@ -88,13 +90,25 @@ describe('預覽模式（也是分割模式的右邊）', () => {
 })
 
 describe('混合模式', () => {
-  const rendered = ids.filter((id) => typeof RENDERS[id].hybrid === 'string')
-  const asIs = ids.filter((id) => typeof RENDERS[id].hybrid === 'object' && 'asIs' in (RENDERS[id].hybrid as object))
-  const gaps = ids.filter((id) => typeof RENDERS[id].hybrid === 'object' && 'gap' in (RENDERS[id].hybrid as object))
+  const kind = (id: SlashCommandId) => {
+    const h = RENDERS[id].hybrid
+    return typeof h === 'string' ? 'selector' : 'selector' in h ? 'shows' : 'asIs' in h ? 'asIs' : 'gap'
+  }
+  const rendered = ids.filter((id) => kind(id) === 'selector')
+  const shows = ids.filter((id) => kind(id) === 'shows')
+  const asIs = ids.filter((id) => kind(id) === 'asIs')
+  const gaps = ids.filter((id) => kind(id) === 'gap')
 
   it.each(rendered)('%s', (id) => {
     const { md, hybrid: sel } = RENDERS[id]
     expect(hybrid(md).querySelector(sel as string), sel as string).not.toBeNull()
+  })
+
+  it.each(shows)('%s', (id) => {
+    const { selector, text } = RENDERS[id].hybrid as Shows
+    const dom = hybrid(RENDERS[id].md)
+    expect(dom.querySelector(selector), selector).not.toBeNull()
+    expect(dom.textContent).toBe(text)
   })
 
   it.each(asIs)('%s：原樣顯示', (id) => {

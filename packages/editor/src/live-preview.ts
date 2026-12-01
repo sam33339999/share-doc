@@ -180,39 +180,56 @@ class MermaidWidget extends WidgetType {
   }
 }
 
-/** 版面容器（:::center、:::row…）：整塊渲染成對齊或並排的樣子。 */
-const layoutCleanups = new WeakMap<HTMLElement, () => void>()
+/**
+ * 整塊渲染的區塊：版面容器（:::center、:::row…）渲染成對齊或並排的樣子，表格渲染成表格。
+ * 游標移進去就換回原始碼。
+ */
+const renderedCleanups = new WeakMap<HTMLElement, () => void>()
 
-class LayoutWidget extends WidgetType {
+class RenderedBlockWidget extends WidgetType {
   /** 建立時的延遲載入版本：裡面的程式碼語言、圖表引擎載完後要重畫。 */
   readonly lazy = lazyVersion()
-  constructor(readonly source: string, readonly opts: LivePreviewOptions, readonly renderer: DiagramRenderer) {
+  constructor(
+    readonly kind: 'layout' | 'table',
+    readonly source: string,
+    readonly opts: LivePreviewOptions,
+    readonly renderer: DiagramRenderer,
+  ) {
     super()
   }
-  eq(o: LayoutWidget) {
-    return o.source === this.source && o.lazy === this.lazy
+  eq(o: RenderedBlockWidget) {
+    return o.kind === this.kind && o.source === this.source && o.lazy === this.lazy
   }
   toDOM(view: EditorView) {
     const box = document.createElement('div')
-    box.className = 'cm-sd-layout'
-    box.dataset.testid = 'layout-block'
+    box.className = `cm-sd-${this.kind}`
+    box.dataset.testid = this.kind === 'layout' ? 'layout-block' : 'table-preview'
     const inner = document.createElement('div')
     inner.className = 'sd-preview'
     box.appendChild(inner)
-    layoutCleanups.set(box, mountRendered(inner, renderMarkdown(this.source, this.renderer), this.opts))
-    // 點空白處進入編輯（游標移到容器第一行）
+    renderedCleanups.set(box, mountRendered(inner, renderMarkdown(this.source, this.renderer), this.opts))
+    // 點一下進入編輯：游標移到第一行（表格是點到的那一列）
     box.addEventListener('mousedown', (e) => {
-      if ((e.target as HTMLElement).closest('a, .sd-media, input')) return
+      const target = e.target as HTMLElement
+      if (target.closest('a, .sd-media, input')) return
       e.preventDefault()
-      const pos = view.posAtDOM(box)
-      view.dispatch({ selection: { anchor: view.state.doc.lineAt(pos).to } })
+      const first = view.state.doc.lineAt(view.posAtDOM(box)).number
+      let offset = 0
+      const tr = this.kind === 'table' ? target.closest('tr') : null
+      if (tr) {
+        // 表頭是第 0 行，第 1 行是 | --- |，資料列從第 2 行開始
+        const i = [...box.querySelectorAll('tr')].indexOf(tr)
+        offset = i <= 0 ? 0 : i + 1
+      }
+      const line = view.state.doc.line(Math.min(first + offset, view.state.doc.lines))
+      view.dispatch({ selection: { anchor: line.to } })
       view.focus()
     })
     return box
   }
   destroy(dom: HTMLElement) {
-    layoutCleanups.get(dom)?.()
-    layoutCleanups.delete(dom)
+    renderedCleanups.get(dom)?.()
+    renderedCleanups.delete(dom)
   }
   /** 連結、媒體播放器自己處理事件；其他交給上面的 mousedown。 */
   ignoreEvent() {
@@ -387,7 +404,7 @@ function inlinePreview(opts: LivePreviewOptions) {
   )
 }
 
-// ── 區塊（Mermaid）的 live preview：block 裝飾只能來自 StateField ──
+// ── 區塊（版面容器、表格、Mermaid、程式碼圍欄）的 live preview：block 裝飾只能來自 StateField ──
 
 function buildBlocks(state: EditorState, renderer: DiagramRenderer, opts: LivePreviewOptions): DecorationSet {
   const tree = ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)
@@ -403,26 +420,46 @@ function buildBlocks(state: EditorState, renderer: DiagramRenderer, opts: LivePr
     for (let i = a; i <= b && !editing; i++) editing = active.has(i)
     if (editing) continue
     replaced.push(r)
-    decos.push(Decoration.replace({ widget: new LayoutWidget(r.source, opts, renderer), block: true }).range(r.from, r.to))
+    decos.push(Decoration.replace({ widget: new RenderedBlockWidget('layout', r.source, opts, renderer), block: true }).range(r.from, r.to))
   }
   const inReplaced = (pos: number) => replaced.some((r) => pos >= r.from && pos <= r.to)
 
   tree.iterate({
     enter: (ref) => {
-      if (ref.name !== 'FencedCode') return
+      if (ref.name !== 'FencedCode' && ref.name !== 'Table') return
       const n = ref.node
       if (inReplaced(n.from)) return false
-      const info = n.getChild('CodeInfo')
-      const lang = info ? state.doc.sliceString(info.from, info.to).trim().toLowerCase() : ''
-      if (lang !== 'mermaid') return false
       const firstLine = state.doc.lineAt(n.from)
       const lastLine = state.doc.lineAt(n.to)
       for (let i = firstLine.number; i <= lastLine.number; i++) if (active.has(i)) return false
-      const text = n.getChild('CodeText')
-      const source = text ? state.doc.sliceString(text.from, text.to) : ''
-      decos.push(
-        Decoration.replace({ widget: new MermaidWidget(source, renderer), block: true }).range(firstLine.from, lastLine.to),
-      )
+
+      // 表格：整塊渲染
+      if (ref.name === 'Table') {
+        const source = state.doc.sliceString(firstLine.from, lastLine.to)
+        decos.push(
+          Decoration.replace({ widget: new RenderedBlockWidget('table', source, opts, renderer), block: true }).range(firstLine.from, lastLine.to),
+        )
+        return false
+      }
+
+      const info = n.getChild('CodeInfo')
+      const lang = info ? state.doc.sliceString(info.from, info.to).trim().toLowerCase() : ''
+      if (lang === 'mermaid') {
+        const text = n.getChild('CodeText')
+        const source = text ? state.doc.sliceString(text.from, text.to) : ''
+        decos.push(
+          Decoration.replace({ widget: new MermaidWidget(source, renderer), block: true }).range(firstLine.from, lastLine.to),
+        )
+        return false
+      }
+
+      // 一般程式碼區塊：藏起 ``` 圍欄那兩行，程式碼照樣可以直接編輯。
+      // 沒有結尾圍欄（還在打）或是空的區塊就不藏，不然整塊會看不到、點不到。
+      const closed = lastLine.number > firstLine.number && /^\s{0,3}(`{3,}|~{3,})\s*$/.test(lastLine.text)
+      if (closed && lastLine.number - firstLine.number >= 2) {
+        decos.push(Decoration.replace({ block: true }).range(firstLine.from, firstLine.to))
+        decos.push(Decoration.replace({ block: true }).range(lastLine.from, lastLine.to))
+      }
       return false
     },
   })

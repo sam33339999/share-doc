@@ -83,6 +83,12 @@
 .cm-sd-layout { padding: 4px 32px; cursor: text; container-type: inline-size; }
 .cm-sd-layout:hover { outline: 1px dashed var(--border); outline-offset: -2px; border-radius: 6px; }
 
+/* 混合模式裡的表格（游標不在表格裡時）：可以左右捲，不撐開編輯器 */
+.cm-sd-table { padding: 4px 32px; cursor: text; overflow-x: auto; }
+/* 編輯器是 white-space: pre-wrap，渲染出來的 HTML 裡標籤之間的換行會變成空白行；這裡改回一般排版 */
+.cm-sd-layout .sd-preview, .cm-sd-table .sd-preview { white-space: normal; }
+.cm-sd-table table { margin: 0; }
+
 /* :::block —— 把多個內容包成一組 */
 .sd-block { margin: 0.5em 0; }
 .sd-block > :first-child { margin-top: 0; }
