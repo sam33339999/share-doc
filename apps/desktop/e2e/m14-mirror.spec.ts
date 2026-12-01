@@ -30,9 +30,13 @@ test('鏡像資料夾：修改後自動寫出 Markdown，改名跟著變，重�
   await expect.poll(() => read('鏡像筆記.md')).toBe('第一行')
 
   // 繼續打字：一小段時間後寫出
+  // 先確定編輯器拿到焦點、游標在最後，Enter 分開按（macOS 的 CI 上換行偶爾被吃掉）
   await editor(page).click()
+  await expect(editor(page)).toBeFocused()
   await page.keyboard.press('ControlOrMeta+End')
-  await page.keyboard.type('\n第二行')
+  await page.keyboard.press('Enter')
+  await expect(editor(page).locator('.cm-line')).toHaveCount(2)
+  await page.keyboard.type('第二行')
   await expect.poll(() => read('鏡像筆記.md')).toBe('第一行\n第二行')
 
   // 改名：舊檔刪掉

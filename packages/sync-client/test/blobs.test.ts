@@ -127,5 +127,5 @@ describe('BlobSync', () => {
     expect(b.list()).toEqual([used])
     // 按需下載不受影響
     expect((await new BlobSync(c, b, opts()).download(sha(extra)))?.data).toEqual(extra)
-  })
+  }, 20_000) // 跟真的 Relay 來回好幾次，Windows 的 CI 比較慢
 })
