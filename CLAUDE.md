@@ -9,10 +9,22 @@
 - 在 `SLASH_COMMANDS` 加一項：`id`、分組（`basic` / `layout` / `inline`）、英文 `keywords`、右邊顯示的 `syntax`、`snippet()` 範本
 - 在 `packages/i18n/src/locales/zh-TW.json` 和 `en.json` 的 `slash.commands` 補上名稱
 - 在 `packages/editor/test/slash-commands.test.ts` 的 `INSERTS` 表補上選了之後插入的內容和游標位置（`‸`）
+- 在 `packages/editor/test/render-parity.test.ts` 的 `RENDERS` 表補上混合模式和預覽模式各渲染成什麼
 
-後兩項有測試會擋：`INSERTS` 的型別是 `Record<SlashCommandId, …>`，漏寫 typecheck 就失敗；
+後三項有測試會擋：`INSERTS`、`RENDERS` 的型別是 `Record<SlashCommandId, …>`，漏寫 typecheck 就失敗；
 `packages/app-shell/test/slash-labels.test.ts` 檢查每個指令、分組在每種語言都有名稱。
 第一項（新語法有沒有進 `/` 選單）沒有自動檢查，要自己記得。
+
+## 編輯模式（原始碼、混合、分割、預覽）要一致
+
+新功能不能只做在其中一個模式。
+
+- **編輯功能**（`/` 選單、`[[` 自動完成、貼上檔案、版面工具列…）加在 `packages/app-shell/src/editor-setup.tsx` 的 `editing`，
+  不要加在 `livePreview` 或某個模式的元件裡。所有能編輯正文的地方（三種編輯模式、資料列正文）都經過 `EditableMarkdown`，所以會一起拿到。
+- **顯示**：新語法在混合模式（`livePreview`）和預覽（`renderMarkdown`，分割模式右邊也是它）都要渲染，寫進 `RENDERS`。
+  還沒做到的一邊標成 `{ gap: '原因' }`，不要省略。
+- E2E `apps/desktop/e2e/m19-mode-parity.spec.ts` 從畫面上的模式切換讀出所有模式，每個編輯器、每個預覽跑同一組操作；
+  新的編輯功能也加一步到它的 `checkEditing`。
 
 ## 版本號和更新紀錄（SemVer）
 

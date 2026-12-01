@@ -1,15 +1,14 @@
 // Live preview：游標不在的那幾行隱藏 Markdown 標記、顯示渲染後的樣子；游標移進來就顯示原始碼。
-import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
-import { fileDrop } from './file-drop'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { scanLayout } from './layout'
 import { mountRendered, renderMarkdown } from './render'
 
+/** 混合模式「怎麼顯示」的選項。編輯功能（`[[` 自動完成、貼上檔案、`/` 選單）不在這裡，每種編輯模式另外掛。 */
 export interface LivePreviewOptions {
   diagrams?: DiagramRenderer
   /** 把圖片網址（例如 `blob:<id>`）轉成可以顯示的 URL。 */
@@ -21,19 +20,6 @@ export interface LivePreviewOptions {
   mountMedia?: (el: HTMLElement, url: string, alt: string) => () => void
   /** 點擊連結；`wikilink` 是 `[[標題]]`。`from` 是被點的元素（`[[#t=2]]` 這種同一篇的連結要靠它找到是哪一篇）。 */
   onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
-  /** 貼上或拖曳檔案時呼叫，回傳要插入的 Markdown（null 代表不處理）。 */
-  uploadFile?: (file: File) => Promise<string | null>
-  /** `[[` 自動完成的候選：筆記和資料庫。 */
-  linkCandidates?: () => LinkCandidate[]
-  /** 選了資料庫之後（`[[資料庫/`），列出它的資料列標題。 */
-  rowCandidates?: (dbTitle: string) => Promise<string[]> | string[]
-  /** 自動完成右邊的說明文字（介面語言由呼叫端決定）。 */
-  linkDetails?: { database?: string; pickRow?: string; row?: string }
-}
-
-export interface LinkCandidate {
-  title: string
-  kind: 'note' | 'database'
 }
 
 // ── 小工具 ──
@@ -472,75 +458,6 @@ function events(opts: LivePreviewOptions) {
   })
 }
 
-const sameTitle = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase()
-
-/**
- * `[[` 的自動完成，分兩步：
- * 1. 筆記和資料庫；資料庫另外有一個「資料庫/」的選項，選了接著列出它的資料列
- * 2. `[[資料庫/` 之後：那個資料庫的資料列（資料庫標題本身有 `/` 也行，每個 `/` 都試）
- */
-function wikilinkCompletion(opts: WikilinkOptions) {
-  return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
-    const m = ctx.matchBefore(/\[\[[^[\]\n|#]*$/)
-    if (!m || !opts.linkCandidates) return null
-    // 後面已經有 ]]（或 #片段]]，例如 / 選單插入的 [[#t=]]）時不再補 ]]
-    const after = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2)
-    const closing = after === ']]' || after.startsWith('#')
-    const close = (title: string) => (closing ? title : `${title}]]`)
-    const query = m.text.slice(2)
-    const candidates = opts.linkCandidates()
-
-    if (opts.rowCandidates) {
-      for (let i = query.indexOf('/'); i !== -1; i = query.indexOf('/', i + 1)) {
-        const db = candidates.find((c) => c.kind === 'database' && sameTitle(c.title, query.slice(0, i)))
-        if (!db) continue
-        const rows = await opts.rowCandidates(db.title)
-        if (ctx.aborted) return null
-        return {
-          from: m.from + 2 + i + 1,
-          options: [...new Set(rows.filter((r) => r.trim()))].map((title) => ({ label: title, type: 'row', detail: opts.linkDetails?.row, apply: close(title) })),
-          validFor: /^[^[\]\n|#]*$/,
-          filter: true,
-        }
-      }
-    }
-
-    const options: Completion[] = []
-    for (const c of candidates) {
-      if (c.kind === 'database') {
-        options.push({ label: c.title, type: 'database', detail: opts.linkDetails?.database, apply: close(c.title) })
-        if (opts.rowCandidates) {
-          options.push({
-            label: `${c.title}/`,
-            type: 'database',
-            detail: opts.linkDetails?.pickRow,
-            boost: -1,
-            apply: (view, _completion, from, to) => {
-              const insert = `${c.title}/`
-              view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } })
-              startCompletion(view)
-            },
-          })
-        }
-      } else options.push({ label: c.title, type: 'note', apply: close(c.title) })
-    }
-    // 打了 / 就重新判斷（可能要換成資料列清單）
-    return { from: m.from + 2, options, validFor: /^[^[\]\n|#/]*$/, filter: true }
-  }
-}
-
-export type WikilinkOptions = Pick<LivePreviewOptions, 'linkCandidates' | 'rowCandidates' | 'linkDetails'>
-
-/**
- * `[[` 自動完成（筆記、資料庫、資料列）。livePreview 已經包含；原始碼、分割模式沒有 livePreview，要另外掛這個。
- * 用 language data 掛上去（而不是 override），才能和 slash 選單等其他來源並存。
- */
-export function wikilinkAutocomplete(opts: WikilinkOptions): Extension[] {
-  // 只建一次：autocomplete 用函式的 identity 辨認來源，每次換新的會一直停在 pending。
-  const wikilinks = [{ autocomplete: wikilinkCompletion(opts) }]
-  return [autocompletion(), EditorState.languageData.of(() => wikilinks)]
-}
-
 export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
   return [
     focusTracking,
@@ -548,7 +465,5 @@ export function livePreview(opts: LivePreviewOptions = {}): Extension[] {
     inlinePreview(opts),
     blockPreview(opts.diagrams ?? defaultDiagramRenderer, opts),
     events(opts),
-    opts.uploadFile ? fileDrop(opts.uploadFile) : [],
-    wikilinkAutocomplete(opts),
   ]
 }

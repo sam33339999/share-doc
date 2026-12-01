@@ -1,0 +1,133 @@
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { cleanup, launch, type Launched } from './fixtures'
+import { createNote, editor, treeItem } from './helpers'
+
+// 每個模式的功能要一樣：模式清單從畫面上的模式切換讀出來（以後加新模式也會被測到），
+// 每個模式裡的每個編輯器都跑同一組編輯操作，每個預覽都檢查連結點得開。
+// 資料列的正文也是編輯器，一起測。
+
+let s: Launched
+test.beforeEach(async () => {
+  s = await launch()
+})
+test.afterEach(async () => {
+  await s.app.close()
+  cleanup(s.userData)
+})
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+const completion = (page: Page) => page.locator('.cm-tooltip-autocomplete li')
+
+/** 等選中的項目是 label，再按 Enter（CodeMirror 會忽略選單剛更新 75ms 內的 Enter）。 */
+async function choose(page: Page, label: string) {
+  await expect(page.locator('.cm-tooltip-autocomplete [aria-selected="true"]')).toContainText(label)
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+}
+
+/**
+ * 每個編輯器都要有的編輯功能：/ 選單、[[ 自動完成、貼上圖片、版面工具列、右鍵版面選單。
+ * `where` 只是錯誤訊息裡的名稱。
+ */
+async function checkEditing(page: Page, ed: Locator, where: string) {
+  await ed.click()
+  await page.keyboard.press('ControlOrMeta+End')
+
+  // / 選單
+  await page.keyboard.type('\n\n/h2')
+  await choose(page, '標題 2')
+  await page.keyboard.type('小節')
+  await expect(ed, `${where}：/ 選單`).toContainText('## 小節')
+
+  // [[ 自動完成
+  await page.keyboard.type('\n\n[[目')
+  await expect(completion(page).filter({ hasText: '目標' }), `${where}：[[ 自動完成`).toHaveCount(1)
+  await completion(page).filter({ hasText: '目標' }).click()
+  await expect(ed, `${where}：[[ 自動完成`).toContainText('[[目標]]')
+
+  // 貼上圖片
+  await page.keyboard.press('Enter')
+  await ed.evaluate((el, b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], 'pixel.png', { type: 'image/png' }))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  }, PNG)
+  await expect(ed, `${where}：貼上圖片`).toContainText(/!\[pixel\.png\]\(blob:[0-9a-f]{64}\)/)
+
+  // 選取好幾個區塊：版面工具列
+  await page.keyboard.press('ControlOrMeta+a')
+  await expect(page.getByTestId('layout-toolbar'), `${where}：版面工具列`).toContainText(/已選 \d+ 個區塊/)
+  await page.keyboard.press('ControlOrMeta+End')
+
+  // 右鍵：版面選單
+  await ed.locator('.cm-line').first().click({ button: 'right' })
+  await expect(page.getByTestId('layout-menu'), `${where}：右鍵版面選單`).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('layout-menu')).toBeHidden()
+}
+
+/** 點 [[目標]] 會打開「目標」，再用 back() 回到原本的地方。 */
+async function checkLinkOpens(page: Page, link: Locator, where: string, back: () => Promise<void>) {
+  await link.click()
+  await expect(page.getByTestId('note-title'), `${where}：點連結`).toHaveValue('目標')
+  await back()
+}
+
+test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都點得開', async () => {
+  const { page } = s
+  await createNote(page, '目標')
+
+  const modes = await page
+    .locator('[data-region="mode-switch"] [role="radio"]')
+    .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid!.replace(/^mode-/, '')))
+  expect(modes.length).toBeGreaterThanOrEqual(4)
+
+  for (const mode of modes) {
+    const title = `模式-${mode}`
+    await createNote(page, title, '開頭 [[目標]]')
+    await page.keyboard.press('Escape')
+    await page.getByTestId(`mode-${mode}`).click()
+    const back = async () => {
+      await treeItem(page, title).click()
+      await expect(page.getByTestId('note-title')).toHaveValue(title)
+    }
+
+    const editors = page.locator('[data-editor-display] .cm-content')
+    const previews = page.getByTestId('markdown-preview')
+    const nEditors = await editors.count()
+    const nPreviews = await previews.count()
+    expect(nEditors + nPreviews, `${mode} 模式至少要有編輯器或預覽`).toBeGreaterThan(0)
+
+    for (let i = 0; i < nEditors; i++) {
+      const ed = editors.nth(i)
+      const display = await page.locator('[data-editor-display]').nth(i).getAttribute('data-editor-display')
+      await checkEditing(page, ed, `${mode} 模式的編輯器（${display}）`)
+      if (display === 'hybrid') {
+        await page.getByTestId('note-title').click() // 游標離開，連結才渲染成可以點的樣子
+        await checkLinkOpens(page, ed.locator('.cm-sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的編輯器`, back)
+      }
+    }
+    for (let i = 0; i < nPreviews; i++) {
+      await checkLinkOpens(page, previews.nth(i).locator('.sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的預覽`, back)
+    }
+  }
+})
+
+test('資料列的正文也有一樣的編輯功能', async () => {
+  const { page } = s
+  await createNote(page, '目標')
+  await page.getByTestId('new-database').click()
+  await expect(page.getByTestId('database-page')).toBeVisible()
+  await page.getByTestId('note-title').fill('任務')
+  await page.getByTestId('new-row').click()
+  const row = page.getByTestId('row-page')
+  await row.getByTestId('row-title').fill('寫報告')
+
+  const ed = row.locator('[data-editor-display] .cm-content')
+  await expect(ed).toBeVisible()
+  await checkEditing(page, ed, '資料列正文')
+  await row.getByTestId('row-title').click()
+  await checkLinkOpens(page, ed.locator('.cm-sd-wikilink', { hasText: '目標' }).first(), '資料列正文', async () => {})
+  await expect(editor(page)).toBeVisible()
+})

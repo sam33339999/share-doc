@@ -302,6 +302,9 @@ importers:
 
   packages/app-shell:
     dependencies:
+      '@codemirror/state':
+        specifier: 6.7.6
+        version: 6.7.6
       '@codemirror/view':
         specifier: 6.44.2
         version: 6.44.2

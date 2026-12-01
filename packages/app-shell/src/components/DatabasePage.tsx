@@ -1,5 +1,4 @@
 import { DatabaseView } from '@share-doc/database-view'
-import { MarkdownEditor } from '@share-doc/editor'
 import { useT } from '@share-doc/i18n'
 import { isInTrash, rowLinkPath, type TreeNode } from '@share-doc/model'
 import { useMemo } from 'react'
@@ -10,14 +9,13 @@ import { useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { Backlinks, RowBacklinks } from './Backlinks'
-import { Breadcrumbs, TitleInput, TrashBanner, useEditorOptions, useSlashCommands } from './NotePage'
+import { EditableMarkdown } from './EditorModes'
+import { Breadcrumbs, TitleInput, TrashBanner } from './NotePage'
 
 function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
   const t = useT()
   const doc = useYDoc(rowId)
   const awareness = useAwareness(rowId, doc)
-  const { extension } = useEditorOptions()
-  const slash = useSlashCommands()
   const { tree } = useWorkspace()
   const rows = useDbRows(dbId)
   const dbTitle = tree.get(dbId)?.title.trim() ?? ''
@@ -27,7 +25,8 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
   // data-doc-id / data-link-path：GIF 時間點連結（跳轉、複製連結）用
   return (
     <div data-doc-id={rowId} data-link-path={linkPath}>
-      <MarkdownEditor key={rowId} text={doc.getText('body')} awareness={awareness} extensions={[extension, slash]} placeholder={t('note.bodyPlaceholder')} />
+      {/* 資料列正文固定用混合模式 */}
+      <EditableMarkdown key={rowId} docId={rowId} text={doc.getText('body')} awareness={awareness} display="hybrid" placeholder={t('note.bodyPlaceholder')} />
       <RowBacklinks dbId={dbId} rowId={rowId} />
     </div>
   )

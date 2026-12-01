@@ -1,0 +1,109 @@
+// 混合模式和預覽模式要支援一樣的語法：`/` 選單的每個指令（= 目前支援的每種語法）在兩邊都要渲染出來。
+// 分割模式右邊和預覽模式是同一個 MarkdownPreview（renderMarkdown），所以預覽這欄也涵蓋分割模式。
+//
+// 型別是 Record<SlashCommandId, …>：`/` 選單加了新語法卻沒寫這裡，typecheck 就會失敗。
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { ensureSyntaxTree } from '@codemirror/language'
+import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { loadDiagramEngine } from '../src/diagram'
+import { livePreview, setPreviewFocus } from '../src/live-preview'
+import { renderMarkdown } from '../src/render'
+import { SLASH_COMMANDS, type SlashCommandId } from '../src/slash-commands'
+import { editorTheme } from '../src/theme'
+
+beforeAll(() => loadDiagramEngine())
+
+/** 渲染出來應該找得到的元素（CSS selector）。 */
+type Selector = string
+/** 原樣顯示就是渲染結果（例如有序清單的數字），不用另外渲染。 */
+type AsIs = { asIs: string }
+/** 已知差異：還沒做到。測試會確認它「真的還沒做到」，做好之後測試失敗，提醒把這裡改成 selector。 */
+type Gap = { gap: string }
+
+const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | AsIs | Gap; preview: Selector }> = {
+  h1: { md: '# 標題一', hybrid: '.cm-sd-h1', preview: 'h1' },
+  h2: { md: '## 標題二', hybrid: '.cm-sd-h2', preview: 'h2' },
+  h3: { md: '### 標題三', hybrid: '.cm-sd-h3', preview: 'h3' },
+  bullet: { md: '- 項目', hybrid: '.cm-sd-bullet', preview: 'ul > li' },
+  numbered: { md: '1. 項目', hybrid: { asIs: '數字本身就是編號' }, preview: 'ol > li' },
+  todo: { md: '- [ ] 待辦', hybrid: 'input[type=checkbox]', preview: 'input[type=checkbox]' },
+  quote: { md: '> 引用', hybrid: '.cm-sd-quote', preview: 'blockquote' },
+  code: { md: '```js\nlet a = 1\n```', hybrid: { gap: '混合模式的程式碼區塊一直顯示 ``` 圍欄' }, preview: 'pre > code.language-js' },
+  mermaid: { md: '```mermaid\nflowchart LR\n  A --> B\n```', hybrid: '.cm-sd-mermaid svg', preview: '.sd-mermaid svg' },
+  table: { md: '| a | b |\n| --- | --- |\n| 1 | 2 |', hybrid: { gap: '混合模式還沒有渲染表格' }, preview: 'table td' },
+  divider: { md: '段落\n\n---', hybrid: '.cm-sd-hr', preview: 'hr' },
+  center: { md: ':::center\n置中\n:::', hybrid: '.sd-align-center', preview: '.sd-align-center' },
+  right: { md: ':::right\n靠右\n:::', hybrid: '.sd-align-right', preview: '.sd-align-right' },
+  row: { md: ':::row\n左\n|||\n右\n:::', hybrid: '.sd-row .sd-col + .sd-col', preview: '.sd-row .sd-col + .sd-col' },
+  group: { md: ':::block\n區塊\n:::', hybrid: '.sd-block', preview: '.sd-block' },
+  wikilink: { md: '[[首頁]]', hybrid: '[data-wikilink="首頁"]', preview: '[data-wikilink="首頁"]' },
+  rowlink: { md: '[[任務/寫報告]]', hybrid: '[data-wikilink="任務/寫報告"]', preview: '[data-wikilink="任務/寫報告"]' },
+  giftime: { md: '[[示範#t=2.5]]', hybrid: '[data-wikilink="示範#t=2.5"]', preview: '[data-wikilink="示範#t=2.5"]' },
+  link: { md: '[官網](https://example.com)', hybrid: '[data-href="https://example.com"]', preview: 'a[href="https://example.com"]' },
+  bold: { md: '**粗**', hybrid: '.cm-sd-strong', preview: 'strong' },
+  italic: { md: '*斜*', hybrid: '.cm-sd-em', preview: 'em' },
+  strike: { md: '~~刪~~', hybrid: '.cm-sd-strike', preview: 's' },
+  inlineCode: { md: '`code`', hybrid: '.cm-sd-code', preview: 'code' },
+}
+
+let view: EditorView | null = null
+afterEach(() => {
+  view?.destroy()
+  view = null
+})
+
+/** 混合模式、編輯器沒有焦點（每一行都顯示渲染後的樣子）。 */
+function hybrid(md: string) {
+  const parent = document.createElement('div')
+  parent.style.width = '800px'
+  document.body.appendChild(parent)
+  view = new EditorView({
+    parent,
+    state: EditorState.create({ doc: md, extensions: [markdown({ base: markdownLanguage }), livePreview(), editorTheme] }),
+  })
+  ensureSyntaxTree(view.state, view.state.doc.length, 1000)
+  view.dispatch({ effects: setPreviewFocus.of(false) })
+  return view.contentDOM
+}
+
+function preview(md: string) {
+  const el = document.createElement('div')
+  el.innerHTML = renderMarkdown(md)
+  return el
+}
+
+const ids = SLASH_COMMANDS.map((c) => c.id)
+
+it('每個指令都有寫預期的渲染結果', () => {
+  expect(Object.keys(RENDERS).sort()).toEqual([...ids].sort())
+})
+
+describe('預覽模式（也是分割模式的右邊）', () => {
+  it.each(ids)('%s', (id) => {
+    const { md, preview: sel } = RENDERS[id]
+    expect(preview(md).querySelector(sel), sel).not.toBeNull()
+  })
+})
+
+describe('混合模式', () => {
+  const rendered = ids.filter((id) => typeof RENDERS[id].hybrid === 'string')
+  const asIs = ids.filter((id) => typeof RENDERS[id].hybrid === 'object' && 'asIs' in (RENDERS[id].hybrid as object))
+  const gaps = ids.filter((id) => typeof RENDERS[id].hybrid === 'object' && 'gap' in (RENDERS[id].hybrid as object))
+
+  it.each(rendered)('%s', (id) => {
+    const { md, hybrid: sel } = RENDERS[id]
+    expect(hybrid(md).querySelector(sel as string), sel as string).not.toBeNull()
+  })
+
+  it.each(asIs)('%s：原樣顯示', (id) => {
+    expect(hybrid(RENDERS[id].md).textContent).toBe(RENDERS[id].md)
+  })
+
+  // 還沒做到的：Markdown 原樣顯示（沒有被渲染）。做好之後這裡會失敗 → 把 RENDERS 改成 selector。
+  it.each(gaps)('%s：已知差異，還沒做到', (id) => {
+    const dom = hybrid(RENDERS[id].md)
+    expect(dom.textContent, (RENDERS[id].hybrid as Gap).gap).toBe(RENDERS[id].md.replaceAll('\n', ''))
+  })
+})

@@ -1,18 +1,12 @@
 import { EditorView } from '@codemirror/view'
-import { fileDrop, livePreview, SLASH_COMMANDS, slashCommands, type SlashCommandId, type UploadFile, wikilinkAutocomplete, type WikilinkOptions } from '@share-doc/editor'
-import { t as tr, useT } from '@share-doc/i18n'
-import { ancestors, findByTitle, formatGifFragment, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
+import { useT } from '@share-doc/i18n'
+import { ancestors, isInTrash, renameNode, restoreNode, type TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
-import { useMemo, useRef } from 'react'
+import { useRef } from 'react'
 import { Backlinks } from './Backlinks'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
-import { toast } from 'sonner'
-import { createBlobResolver } from '../blob-urls'
-import { createMediaMounter, type CopyGifLink } from './MediaEmbed'
-import { useHost, useYDoc } from '../host-context'
-import { loadRows, openWikiLink } from '../links'
+import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
-import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 
 export function TrashBanner({ node }: { node: TreeNode }) {
@@ -71,90 +65,6 @@ export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => 
       }}
     />
   )
-}
-
-/** `/` 選單（每種編輯模式都用同一個）。 */
-export function useSlashCommands() {
-  const t = useT()
-  return useMemo(
-    () =>
-      slashCommands({
-        commands: Object.fromEntries(SLASH_COMMANDS.map((c) => [c.id, t(`slash.commands.${c.id}`)])) as Record<SlashCommandId, string>,
-        sections: { basic: t('slash.sections.basic'), layout: t('slash.sections.layout'), inline: t('slash.sections.inline') },
-      }),
-    [t],
-  )
-}
-
-/** 給 live preview 和預覽模式用的選項：圖片、連結、上傳、[[ 自動完成。 */
-export function useEditorOptions() {
-  const { host, registry } = useHost()
-  const ws = useWorkspace()
-  const open = useNav((s) => s.open)
-  const openRow = useNav((s) => s.openRow)
-  const latest = useRef(ws)
-  latest.current = ws
-  return useMemo(() => {
-    const resolveBlob = createBlobResolver(host)
-    // GIF 播放器的「複製這個時間點的連結」：連結路徑來自外層的 data-link-path（筆記標題或「資料庫/列」）
-    const copyGifLink: CopyGifLink = (el, alt, pos) => {
-      const path = el.closest<HTMLElement>('[data-link-path]')?.dataset.linkPath?.trim()
-      if (!path) return void toast.error(tr('gif.needTitle'))
-      const link = `[[${path}#${formatGifFragment({ name: alt.trim() || null, t: pos.timeMs / 1000 })}]]`
-      navigator.clipboard.writeText(link).then(
-        () => toast(tr('gif.linkCopied', { link })),
-        (e) => toast.error(String(e)),
-      )
-    }
-    const mountMedia = createMediaMounter(host, resolveBlob, copyGifLink)
-    const onOpenLink = (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => {
-        if (kind === 'url') {
-          if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
-          return
-        }
-        const { doc, tree } = latest.current
-        void openWikiLink(target, {
-          registry,
-          workspace: doc,
-          tree,
-          open,
-          openRow,
-          onCreated: (title) => toast(tr('note.linkNotFound', { title })),
-          from,
-        })
-    }
-    const uploadFile: UploadFile = async (file) => {
-      try {
-        const ref = await host.putBlob(new Uint8Array(await file.arrayBuffer()), file.type || 'application/octet-stream')
-        const name = file.name.replace(/[[\]]/g, '')
-        return file.type.startsWith('image/') ? `![${name}](blob:${ref.id})` : `[${name}](blob:${ref.id})`
-      } catch (e) {
-        toast.error(tr('note.uploadFailed', { message: String(e) }))
-        return null
-      }
-    }
-    const links: WikilinkOptions = {
-      linkCandidates: () =>
-        [...latest.current.tree.values()]
-          .filter((n) => n.kind !== 'folder' && n.title.trim() && !isInTrash(latest.current.tree, n.id))
-          .map((n) => ({ title: n.title, kind: n.kind === 'database' ? ('database' as const) : ('note' as const) })),
-      rowCandidates: async (dbTitle) => {
-        const db = findByTitle(latest.current.tree, dbTitle)
-        return db?.kind === 'database' ? (await loadRows(registry, db.id)).map((r) => r.title) : []
-      },
-      linkDetails: { database: tr('links.database'), pickRow: tr('links.pickRow'), row: tr('links.row') },
-    }
-    const extension = livePreview({
-      resolveImage: async (url) => (await resolveBlob(url))?.url ?? null,
-      mountMedia,
-      onOpenLink,
-      uploadFile,
-      ...links,
-    })
-    // 原始碼、分割模式沒有 livePreview：貼上／拖曳檔案和 [[ 自動完成另外掛（混合模式的已經在 livePreview 裡）
-    const source = [fileDrop(uploadFile), wikilinkAutocomplete(links)]
-    return { extension, source, mountMedia, onOpenLink }
-  }, [host, registry, open, openRow])
 }
 
 export function NotePage({ node }: { node: TreeNode }) {

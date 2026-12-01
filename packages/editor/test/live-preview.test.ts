@@ -113,13 +113,4 @@ describe('live preview', () => {
     await vi.waitFor(() => expect(v.dom.querySelector<HTMLImageElement>('.cm-sd-image img')?.src).toMatch(/^data:/))
     expect(resolveImage).toHaveBeenCalledWith('blob:abc')
   })
-
-  it('貼上圖片會呼叫 uploadFile 並插入 Markdown', async () => {
-    const uploadFile = vi.fn(async (f: File) => `![${f.name}](blob:123)`)
-    const v = make('', { uploadFile })
-    const dt = new DataTransfer()
-    dt.items.add(new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' }))
-    v.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(v.state.doc.toString()).toBe('![shot.png](blob:123)'))
-  })
 })

@@ -1,6 +1,5 @@
 import {
-  blockAt, blocksInRange, joinWithNext, layoutToolbar, MarkdownEditor, MarkdownPreview, rowFromRange, rowInfo, setAlign, setRatios,
-  sourceMode, splitRow, wrapRange,
+  blockAt, blocksInRange, joinWithNext, MarkdownEditor, MarkdownPreview, rowFromRange, rowInfo, setAlign, setRatios, splitRow, wrapRange,
 } from '@share-doc/editor'
 import { useT } from '@share-doc/i18n'
 import {
@@ -11,12 +10,19 @@ import { cn } from '@share-doc/ui-kit/lib/utils'
 import type { EditorView } from '@codemirror/view'
 import { AlignCenter, AlignLeft, AlignRight, Code, Columns2, Eye, PanelsLeftRight, PenLine, Rows2, SquareDashed, X } from 'lucide-react'
 import { lineToOffset, offsetToLine, previewAnchors } from '../scroll-sync'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Awareness } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
-import { useEditorOptions, useSlashCommands } from './NotePage'
+import { useEditorSetup, type EditorDisplay } from '../editor-setup'
 
-export type EditorMode = 'source' | 'hybrid' | 'split' | 'preview'
+export const EDITOR_MODES = ['source', 'hybrid', 'split', 'preview'] as const
+export type EditorMode = (typeof EDITOR_MODES)[number]
+
+/**
+ * 每個模式的編輯器用哪種顯示方式（預覽模式沒有編輯器）。
+ * 所有編輯器都經過 EditableMarkdown，編輯功能（`/`、`[[`、貼上檔案、版面工具列和右鍵選單）每個模式都一樣。
+ */
+export const MODE_EDITOR: Record<EditorMode, EditorDisplay | null> = { source: 'source', hybrid: 'hybrid', split: 'source', preview: null }
 const modeKey = (id: string) => `sd:mode:${id}`
 
 /** 每篇筆記記住自己的顯示模式，預設是混合模式。 */
@@ -44,12 +50,8 @@ export function useEditorMode(docId: string) {
 
 export function ModeSwitch({ mode, onChange }: { mode: EditorMode; onChange: (m: EditorMode) => void }) {
   const t = useT()
-  const items: { m: EditorMode; icon: typeof Code }[] = [
-    { m: 'source', icon: Code },
-    { m: 'hybrid', icon: PenLine },
-    { m: 'split', icon: PanelsLeftRight },
-    { m: 'preview', icon: Eye },
-  ]
+  const icons: Record<EditorMode, typeof Code> = { source: Code, hybrid: PenLine, split: PanelsLeftRight, preview: Eye }
+  const items = EDITOR_MODES.map((m) => ({ m, icon: icons[m] }))
   return (
     <div className="flex items-center rounded-md border p-0.5" role="radiogroup" aria-label={t('mode.label')} title={t('mode.toggleHint')} data-region="mode-switch">
       {items.map(({ m, icon: Icon }) => (
@@ -165,33 +167,13 @@ function LayoutMenu({ view, pos, children }: { view: EditorView | null; pos: num
   )
 }
 
-function useToolbar() {
-  const t = useT()
-  return useMemo(
-    () =>
-      layoutToolbar({
-        selected: (count) => t('layout.selected', { count }),
-        block: t('layout.block'),
-        left: t('layout.alignLeft'),
-        center: t('layout.alignCenter'),
-        right: t('layout.alignRight'),
-        row: (count) => t('layout.rowN', { count }),
-        rowNeedsTwo: t('layout.rowNeedsTwo'),
-      }),
-    [t],
-  )
-}
-
 const SPLIT_KEY = 'sd:split-ratio'
 
 /** 分割模式（像 HackMD）：左邊原始碼、右邊即時預覽，捲動同步，中間可以拖曳調整寬度。 */
 export function SplitEditor({ docId, text, awareness, placeholder }: { docId: string; text: Y.Text; awareness: Awareness | null; placeholder: string }) {
-  const live = useEditorOptions()
-  const toolbar = useToolbar()
-  const slash = useSlashCommands()
+  const { preview: previewOpts } = useEditorSetup()
   const value = useText(text)
   const [view, setView] = useState<EditorView | null>(null)
-  const [menuPos, setMenuPos] = useState<number | null>(null)
   const preview = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(() => Number(localStorage.getItem(SPLIT_KEY)) || 0.5)
@@ -259,16 +241,17 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
 
   return (
     <div ref={box} className="flex min-h-0 flex-1 border-t" data-region="split" data-testid="split-view">
-      <LayoutMenu view={view} pos={menuPos}>
-        <div
-          className="min-w-0 overflow-hidden"
-          style={{ width: `${ratio * 100}%` }}
-          data-testid="split-editor"
-          onContextMenu={(e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
-        >
-          <MarkdownEditor key={`${docId}:split`} text={text} awareness={awareness} extensions={[sourceMode, live.source, toolbar, slash]} placeholder={placeholder} onView={setView} className="h-full" />
-        </div>
-      </LayoutMenu>
+      <div className="min-w-0 overflow-hidden" style={{ width: `${ratio * 100}%` }} data-testid="split-editor">
+        <EditableMarkdown
+          docId={docId}
+          text={text}
+          awareness={awareness}
+          display={MODE_EDITOR.split!}
+          placeholder={placeholder}
+          onView={setView}
+          className="h-full"
+        />
+      </div>
       <div
         role="separator"
         aria-orientation="vertical"
@@ -277,45 +260,66 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
         data-testid="split-divider"
       />
       <div ref={preview} className="min-w-0 flex-1 overflow-auto" data-testid="split-preview">
-        <MarkdownPreview text={value} mountMedia={live.mountMedia} onOpenLink={live.onOpenLink} />
+        <MarkdownPreview text={value} {...previewOpts} />
       </div>
     </div>
   )
 }
 
-/** 依模式顯示原始碼編輯器、混合模式編輯器或預覽（分割模式見 SplitEditor）。 */
-export function ModalEditor({ docId, text, awareness, mode, placeholder, editorRef }: {
+/**
+ * 可以編輯的 Markdown：每個能編輯正文的地方（原始碼、混合、分割模式、資料列正文）都用這個，
+ * 編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、版面工具列、右鍵版面選單）才會到處都一樣。
+ */
+export function EditableMarkdown({ docId, text, awareness, display, placeholder, editorRef, onView, className }: {
   docId: string
   text: Y.Text
   awareness: Awareness | null
-  mode: EditorMode
+  display: EditorDisplay
   placeholder: string
   editorRef?: React.Ref<HTMLDivElement>
+  onView?: (view: EditorView | null) => void
+  className?: string
 }) {
-  const live = useEditorOptions()
-  const toolbar = useToolbar()
-  const slash = useSlashCommands()
-  const value = useText(text)
+  const { extensions } = useEditorSetup()
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)
-  if (mode === 'preview') {
-    return <MarkdownPreview text={value} mountMedia={live.mountMedia} onOpenLink={live.onOpenLink} />
-  }
   return (
     <LayoutMenu view={view} pos={menuPos}>
       <div
         ref={editorRef}
+        className={className}
+        data-editor-display={display}
         onContextMenu={(e) => setMenuPos(view?.posAtCoords({ x: e.clientX, y: e.clientY }, false) ?? null)}
       >
         <MarkdownEditor
-          key={`${docId}:${mode}`}
+          key={`${docId}:${display}`}
           text={text}
           awareness={awareness}
-          extensions={mode === 'source' ? [sourceMode, live.source, toolbar, slash] : [live.extension, toolbar, slash]}
+          extensions={[extensions[display]]}
           placeholder={placeholder}
-          onView={setView}
+          onView={(v) => {
+            setView(v)
+            onView?.(v)
+          }}
+          className={className}
         />
       </div>
     </LayoutMenu>
   )
+}
+
+/** 依模式顯示編輯器或預覽（分割模式見 SplitEditor）。 */
+export function ModalEditor({ docId, text, awareness, mode, placeholder, editorRef }: {
+  docId: string
+  text: Y.Text
+  awareness: Awareness | null
+  mode: Exclude<EditorMode, 'split'>
+  placeholder: string
+  editorRef?: React.Ref<HTMLDivElement>
+}) {
+  const { preview } = useEditorSetup()
+  const value = useText(text)
+  const display = MODE_EDITOR[mode]
+  if (!display) return <MarkdownPreview text={value} {...preview} />
+  return <EditableMarkdown docId={docId} text={text} awareness={awareness} display={display} placeholder={placeholder} editorRef={editorRef} />
 }

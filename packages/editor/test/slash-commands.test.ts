@@ -1,10 +1,10 @@
 import { CompletionContext, completionStatus, currentCompletions, type Completion, type CompletionResult } from '@codemirror/autocomplete'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree } from '@codemirror/language'
-import { EditorState } from '@codemirror/state'
+import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { livePreview, wikilinkAutocomplete } from '../src/live-preview'
+import { wikilinkAutocomplete } from '../src/wikilink-complete'
 import { sourceMode } from '../src/source-mode'
 import { SLASH_COMMANDS, slashCommands, slashCompletion, type SlashCommandId, type SlashCommandLabels } from '../src/slash-commands'
 
@@ -21,7 +21,7 @@ afterEach(() => {
   view = null
 })
 
-function make(doc: string, cursor = doc.length, extra = [] as ReturnType<typeof livePreview>) {
+function make(doc: string, cursor = doc.length, extra: Extension[] = []) {
   const parent = document.createElement('div')
   document.body.appendChild(parent)
   view = new EditorView({
@@ -168,7 +168,7 @@ describe('slash 選單：選了之後', () => {
   })
 
   it('連到頁面：插入 [[]] 後接著跳出頁面清單', async () => {
-    const v = make('/wiki', 5, livePreview({ linkCandidates: () => [{ title: '首頁', kind: 'note' }, { title: '筆記', kind: 'note' }] }))
+    const v = make('/wiki', 5, wikilinkAutocomplete({ linkCandidates: () => [{ title: '首頁', kind: 'note' }, { title: '筆記', kind: 'note' }] }))
     pick(v, 'wikilink')
     expect(v.state.doc.toString()).toBe('[[]]')
     expect(cursor(v)).toBe(2)
@@ -182,7 +182,7 @@ describe('slash 選單：選了之後', () => {
 
 describe('連到資料列（/ 選單）', () => {
   it('插入 [[]]，游標在中間，接著跳出清單（有「資料庫/」可以選）', async () => {
-    const v = make('/row', 4, livePreview({ linkCandidates: () => [{ title: '任務', kind: 'database' }], rowCandidates: () => ['寫報告'] }))
+    const v = make('/row', 4, wikilinkAutocomplete({ linkCandidates: () => [{ title: '任務', kind: 'database' }], rowCandidates: () => ['寫報告'] }))
     pick(v, 'rowlink')
     expect(v.state.doc.toString()).toBe('[[]]')
     expect(cursor(v)).toBe(2)
@@ -192,7 +192,7 @@ describe('連到資料列（/ 選單）', () => {
 
 describe('GIF 時間點連結（/ 選單）', () => {
   it('插入 [[#t=]]，游標在 [[ 後面，接著列出頁面；選了頁面不會多補 ]]，Tab 跳到秒數', async () => {
-    const v = make('/gif', 4, livePreview({ linkCandidates: () => [{ title: '示範', kind: 'note' }] }))
+    const v = make('/gif', 4, wikilinkAutocomplete({ linkCandidates: () => [{ title: '示範', kind: 'note' }] }))
     pick(v, 'giftime')
     expect(v.state.doc.toString()).toBe('[[#t=]]')
     expect(cursor(v)).toBe(2)
@@ -208,9 +208,9 @@ describe('GIF 時間點連結（/ 選單）', () => {
   })
 })
 
-describe('和 live preview 並存', () => {
+describe('和 [[ 自動完成並存', () => {
   it('同時掛 [[ 和 / 兩個來源不會衝突', () => {
-    const v = make('[[', 2, livePreview({ linkCandidates: () => [{ title: '首頁', kind: 'note' }] }))
+    const v = make('[[', 2, wikilinkAutocomplete({ linkCandidates: () => [{ title: '首頁', kind: 'note' }] }))
     expect(v.state.languageDataAt('autocomplete', 2)).toHaveLength(2)
   })
 })
@@ -236,7 +236,7 @@ describe('原始碼模式（沒有 live preview）', () => {
 
 describe('[[ 連到資料列：先選資料庫，再選列', () => {
   const opts = () =>
-    livePreview({
+    wikilinkAutocomplete({
       linkCandidates: () => [
         { title: '首頁', kind: 'note' },
         { title: '任務', kind: 'database' },

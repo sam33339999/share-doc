@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
     "@share-doc/database-view": "workspace:*",
     "@share-doc/editor": "workspace:*",
