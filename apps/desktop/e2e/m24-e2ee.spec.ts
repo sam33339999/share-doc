@@ -103,8 +103,9 @@ test('設定金鑰、開啟加密；新裝置用恢復碼還原後同步；Relay
 
   // Relay 的資料夾裡：明文的正本刪掉了，加密的檔案裡找不到內容
   await settle(a.page)
+  // 明文的正本：Windows 上要等連線都斷開（檔案關掉）才刪得掉，Relay 會在背景重試
+  await expect.poll(() => readdirSync(relay.data).includes(`${room}.db`), { timeout: 30_000 }).toBe(false)
   const files = readdirSync(relay.data)
-  expect(files).not.toContain(`${room}.db`)
   const bytes = Buffer.concat(files.filter((f) => f.startsWith(`${room}.e2ee.db`)).map((f) => readFileSync(joinPath(relay.data, f))))
   expect(bytes.length).toBeGreaterThan(0)
   for (const text of ['只有我們看得到', 'B 補充', '秘密']) expect(bytes.includes(Buffer.from(text))).toBe(false)

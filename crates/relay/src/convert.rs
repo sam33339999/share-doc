@@ -224,6 +224,21 @@ async fn commit(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room):
         r.kick(&room, "rekey", "工作區已經開啟端對端加密，重新連線");
         r.evict(&room);
         remove_plain_files(r.data_dir(), &room);
+        // Windows 不能刪還開著的檔案：連線、請求結束（room 卸下）之後才刪得掉，背景再試一分鐘；還不行就等定期清理
+        let plain = r.data_dir().join(format!("{room}.db"));
+        if plain.exists() {
+            let data = r.data_dir().to_path_buf();
+            let room = room.clone();
+            std::thread::spawn(move || {
+                for _ in 0..60 {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    remove_plain_files(&data, &room);
+                    if !plain.exists() {
+                        break;
+                    }
+                }
+            });
+        }
         Ok(json!({ "generation": 1 }))
     })
     .await
