@@ -50,16 +50,29 @@ async function drag(page: Page, from: Locator, to: Locator) {
     await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
     await page.waitForTimeout(200)
   }
-  const b = (await to.boundingBox())!
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 })
-  // 拖到邊緣時 dnd-kit 會自動捲動，目標可能已經移開：重新量位置，對準了再放開
-  for (let i = 0; i < 10; i++) {
-    await page.waitForTimeout(50)
-    const now = (await to.boundingBox())!
-    await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2, { steps: 2 })
-    await page.waitForTimeout(50)
+  // 像真人一樣拖：目標不在畫面中間時，游標停在那個方向的邊緣，讓 dnd-kit 自動捲動，捲到了再對準放開。
+  // （直接把游標移到畫面外的座標會放在錯的地方：目標在第幾週跟月份有關，CI 的字型又比較高，曾經因此只在某些月份失敗）
+  const scroller = page.getByTestId('calendar-view')
+  for (let i = 0; ; i++) {
+    if (i >= 80) throw new Error('拖曳時一直捲不到目標')
+    const c = (await scroller.boundingBox())!
+    const b = (await to.boundingBox())!
+    const x = b.x + b.width / 2
+    // 目標露出來的那一段（日曆看的是游標在哪一格上，不用整格都看得到）
+    const top = Math.max(b.y, c.y)
+    const bottom = Math.min(b.y + b.height, c.y + c.height)
+    if (bottom - top < 10) {
+      // 完全看不到：游標放在那個方向邊緣區的中段（dnd-kit 的邊緣區是 20%，越靠邊捲越快，太快會捲過頭）
+      const edge = c.height * 0.1
+      await page.mouse.move(x, b.y < c.y ? c.y + edge : c.y + c.height - edge, { steps: 3 })
+      await page.waitForTimeout(50)
+      continue
+    }
+    // 對準露出來的那段。在邊緣區時 dnd-kit 還會再捲一點，等位置不再變動才放開
+    await page.mouse.move(x, (top + bottom) / 2, { steps: 3 })
+    await page.waitForTimeout(100)
     const again = (await to.boundingBox())!
-    if (Math.abs(again.y - now.y) < 1) break
+    if (Math.abs(again.y - b.y) < 1) break
   }
   await page.mouse.up()
   // dnd-kit 放開後 50ms 內會攔下下一個 click（避免誤觸卡片），真人不會這麼快
@@ -68,8 +81,9 @@ async function drag(page: Page, from: Locator, to: Locator) {
 
 test('日曆檢視：依日期欄位排列，點格子新增、拖曳改日期、沒有日期的拖進來', async () => {
   const { page } = s
-  // 比 CI 的 Windows 節點（螢幕 1024×768）還小的視窗：月曆要捲動，拖曳時會觸發自動捲動
-  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1008, 600))
+  // 很矮的視窗：不管這個月的 20 號在第幾週，月曆都要捲動，拖曳一定會用到自動捲動
+  // （以前 600 高時，只有 20 號排在比較下面的月份才需要捲動，CI 在那些月份才失敗）
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1008, 460))
   await page.getByTestId('new-database').click()
   await expect(page.getByTestId('database-page')).toBeVisible()
   await page.getByTestId('note-title').fill('行事曆')
