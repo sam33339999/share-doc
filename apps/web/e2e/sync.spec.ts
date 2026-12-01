@@ -39,7 +39,12 @@ async function signIn(scope: Locator, account: Account, mode: 'login' | 'registe
 async function startSync(page: Page, account: Account) {
   await status(page).click()
   const dlg = page.getByTestId('sync-dialog')
+  // 預設位址連不上（CI 上沒有 127.0.0.1:8787）：顯示錯誤、沒有表單；換成真正的位址後錯誤要清掉
+  await dlg.getByTestId('sync-url').fill('ws://127.0.0.1:1/sync')
+  await expect(dlg.getByTestId('auth-error')).toBeVisible()
+  await expect(dlg.getByTestId('auth-form')).toHaveAttribute('data-ready', 'false')
   await dlg.getByTestId('sync-url').fill(relay.url)
+  await expect(dlg.getByTestId('auth-error')).toBeHidden()
   await signIn(dlg, account, 'register')
   await dlg.getByTestId('sync-start').click()
   await expect(dlg.getByTestId('sync-room')).toBeVisible()

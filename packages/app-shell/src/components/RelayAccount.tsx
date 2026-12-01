@@ -83,19 +83,24 @@ export function AuthForm({ url, invite, onDone }: { url: string; invite?: string
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  // 位址改了（使用者還在打字、或從預設位址換成真正的）：上一個位址的資訊和錯誤都不算數
+  const [infoError, setInfoError] = useState('')
   useEffect(() => {
     let alive = true
+    setInfo(null)
+    setInfoError('')
+    setError('')
     void host.relayCall<RelayInfo>(url, 'GET', '/api').then((r) => {
       if (!alive) return
       if (r.ok) {
         setInfo(r.data)
-        if (!r.data.hasUsers) setMode('register')
-      } else setError(r.message)
+        setMode(r.data.hasUsers ? (invite ? 'register' : 'login') : 'register')
+      } else setInfoError(r.message)
     })
     return () => {
       alive = false
     }
-  }, [host, url])
+  }, [host, url, invite])
   useEffect(() => setCode(invite ?? ''), [invite])
 
   const firstUser = info !== null && !info.hasUsers
@@ -119,12 +124,21 @@ export function AuthForm({ url, invite, onDone }: { url: string; invite?: string
   } catch {
     /* 顯示原本的字串 */
   }
-  // 還不知道這台 Relay 有沒有帳號、要不要邀請：先不顯示表單（避免先出現「登入」再跳成「建立管理員帳號」）
-  if (!info && !error) {
+  // 還不知道這台 Relay 有沒有帳號、要不要邀請（或連不上）：先不顯示表單
+  //（避免先出現「登入」再跳成「建立管理員帳號」；連不上時表單也沒用）
+  if (!info) {
     return (
       <div className="flex items-center gap-2 rounded-md border p-3 text-sm text-muted-foreground" data-testid="auth-form" data-ready="false">
-        <Loader2 className="size-4 animate-spin" />
-        {t('app.loading')}
+        {infoError ? (
+          <span className="text-destructive" role="alert" data-testid="auth-error">
+            {infoError}
+          </span>
+        ) : (
+          <>
+            <Loader2 className="size-4 animate-spin" />
+            {t('app.loading')}
+          </>
+        )}
       </div>
     )
   }
