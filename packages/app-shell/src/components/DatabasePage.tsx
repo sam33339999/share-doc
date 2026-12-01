@@ -10,6 +10,7 @@ import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { Backlinks, RowBacklinks } from './Backlinks'
 import { EditableMarkdown } from './EditorModes'
+import { ShareButton } from './ShareDialog'
 import { useReadOnly } from './SyncPanel'
 import { Breadcrumbs, TitleInput, TrashBanner } from './NotePage'
 
@@ -34,7 +35,7 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
 }
 
 export function DatabasePage({ node }: { node: TreeNode }) {
-  const readOnly = useReadOnly()
+  const readOnly = useReadOnly(node.id)
   const { host, registry, presence } = useHost()
   const { tree, doc: workspace } = useWorkspace()
   const pending = useNav((s) => s.pendingRow)
@@ -63,8 +64,11 @@ export function DatabasePage({ node }: { node: TreeNode }) {
         <>
           <TrashBanner node={node} />
           <Breadcrumbs node={node} />
-          <div className="px-6 pt-5 pb-2">
-            <TitleInput node={node} />
+          <div className="flex items-center gap-2 px-6 pt-5 pb-2">
+            <div className="min-w-0 flex-1">
+              <TitleInput node={node} />
+            </div>
+            <ShareButton node={node} />
           </div>
         </>
       }

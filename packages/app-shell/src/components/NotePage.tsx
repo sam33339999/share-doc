@@ -8,6 +8,7 @@ import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorMod
 import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
 import { useWorkspace } from '../workspace-context'
+import { ShareButton } from './ShareDialog'
 import { useReadOnly } from './SyncPanel'
 
 export function TrashBanner({ node }: { node: TreeNode }) {
@@ -88,6 +89,7 @@ export function NotePage({ node }: { node: TreeNode }) {
           <div className="min-w-0 flex-1">
             <TitleInput node={node} onEnter={() => focusEditorIn(document.querySelector('[data-testid="split-editor"]'))} />
           </div>
+          <ShareButton node={node} />
           <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />
         </div>
@@ -104,6 +106,7 @@ export function NotePage({ node }: { node: TreeNode }) {
       <TrashBanner node={node} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
+          <ShareButton node={node} />
           <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />
         </div>

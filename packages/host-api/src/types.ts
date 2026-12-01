@@ -110,8 +110,30 @@ export interface SyncStatus {
    * version = App 或 Relay 的版本太舊。UI 依此決定要不要顯示登入。
    */
   code?: string
-  /** 連上之後，自己在這個工作區的角色（Relay 送的 Access）。viewer 只能檢視。 */
+  /** 連上之後，自己在這個工作區的角色（Relay 送的 Access）。viewer 只能檢視。訪客（只有單篇權限）沒有。 */
   role?: Role
+  /** 訪客：不是成員，只看得到分享給自己的頁面（Relay 不送檔案樹，側欄的頁面清單另外向 Relay 要）。 */
+  guest?: boolean
+  /** 單篇權限：文件 ID → 角色。成員只列出比工作區角色高的；訪客是全部能存取的文件（包括資料庫的每一列）。 */
+  docs?: Record<string, Role>
+  /** 每收到一次 Access 加一（訪客看得到的頁面標題改了也會再送一次），用來知道要重新抓清單。 */
+  accessRev?: number
+}
+
+/** 訪客側欄的一個頁面（`GET /api/rooms/{room}/shared`）。parent 不在清單裡時是空字串。 */
+export interface RelaySharedNode {
+  id: string
+  kind: 'folder' | 'note' | 'database'
+  title: string
+  parent: string
+  order: string
+  role: Role
+}
+
+/** 某一頁分享給了誰（只有擁有者看得到）。link：分享連結開著的話是它給的權限。 */
+export interface RelayDocShares {
+  users: { userId: string; email: string; name: string; role: Role }[]
+  link: Role | null
 }
 
 // ── Relay 的帳號和權限 ──
@@ -160,7 +182,10 @@ export interface RelayToken {
 }
 
 export interface RelayInvite {
-  kind: 'register' | 'workspace'
+  kind: 'register' | 'workspace' | 'doc'
+  /** 分享連結：分享的是哪一頁。 */
+  docId: string | null
+  docTitle: string | null
   roomId: string | null
   roomName: string | null
   role: Role | null

@@ -119,8 +119,14 @@ export class SyncClient {
     this.socket.send(this.opts.engine.encodeAwareness(payload))
   }
 
+  /** 上次收到的權限（斷線、重新連線時保留，避免 UI 在那一瞬間變成可以編輯）。 */
+  private access(): Pick<SyncStatus, 'role' | 'guest' | 'docs' | 'accessRev'> {
+    const { role, guest, docs, accessRev } = this.status
+    return { role, guest, docs, accessRev }
+  }
+
   private setStatus(s: SyncStatus) {
-    if (s.state === this.status.state && s.message === this.status.message && s.role === this.status.role && s.code === this.status.code) return
+    if (s.state === this.status.state && s.message === this.status.message && s.role === this.status.role && s.code === this.status.code && s.guest === this.status.guest && s.accessRev === this.status.accessRev) return
     this.status = s
     this.opts.onStatus?.(s)
   }
@@ -132,7 +138,7 @@ export class SyncClient {
       this.setStatus({ state: 'error', code: 'auth', message: '需要登入這台 Relay' })
       return
     }
-    this.setStatus({ state: 'connecting', role: this.status.role })
+    this.setStatus({ ...this.access(), state: 'connecting' })
     let socket: SocketLike
     try {
       socket = this.opts.createSocket ? this.opts.createSocket(this.opts.config.url) : (new WebSocket(this.opts.config.url) as unknown as SocketLike)
@@ -158,7 +164,7 @@ export class SyncClient {
       this.socket = null
       this.ready = false
       if (this.stopped || this.status.state === 'error') return
-      this.setStatus({ state: 'offline', role: this.status.role })
+      this.setStatus({ ...this.access(), state: 'offline' })
       const wait = (this.opts.backoff ?? defaultBackoff)(this.attempt++)
       this.timer = setTimeout(() => this.connect(), wait)
     }
@@ -175,11 +181,17 @@ export class SyncClient {
         this.ready = true
         this.attempt = 0
         socket.send(this.opts.engine.manifest())
-        this.setStatus({ state: 'online', role: this.status.role })
+        this.setStatus({ ...this.access(), state: 'online' })
         break
-      case 'access':
-        this.setStatus({ state: this.status.state, role: ROLES.has(r.role) ? (r.role as Role) : undefined })
+      case 'access': {
+        const docs: Record<string, Role> = {}
+        for (const [id, role] of r.docs) if (ROLES.has(role)) docs[id] = role as Role
+        const role = ROLES.has(r.role) ? (r.role as Role) : undefined
+        // 一定送出（不比對）：訪客的頁面標題改了也會收到同樣的 Access，UI 靠 accessRev 知道要重新抓清單
+        this.status = { state: this.status.state, role, guest: !role, docs, accessRev: (this.status.accessRev ?? 0) + 1 }
+        this.opts.onStatus?.(this.status)
         break
+      }
       case 'error':
         if (FATAL.has(r.code)) {
           this.setStatus({ state: 'error', code: r.code, message: r.message })

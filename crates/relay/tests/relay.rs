@@ -44,6 +44,13 @@ impl Client {
     }
 
     async fn connect_as(url: &str, room: &str, token: &str, ws: Workspace) -> (Client, String) {
+        let (c, role, docs) = Self::connect_full(url, room, token, ws).await;
+        assert!(docs.is_empty(), "成員沒有單篇權限：{docs:?}");
+        (c, role)
+    }
+
+    /// 連上並登入，回傳 Access 的角色和單篇權限。
+    async fn connect_full(url: &str, room: &str, token: &str, ws: Workspace) -> (Client, String, Vec<(String, String)>) {
         let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
         socket.send(Ws::binary(hello(room, "test").encode())).await.unwrap();
         socket.send(Ws::binary(auth(token).encode())).await.unwrap();
@@ -55,16 +62,13 @@ impl Client {
             }
             other => panic!("預期 Welcome，收到 {other:?}"),
         }
-        let role = match c.recv().await {
-            Message::Access { role, docs } => {
-                assert!(docs.is_empty());
-                role
-            }
+        let (role, docs) = match c.recv().await {
+            Message::Access { role, docs } => (role, docs),
             other => panic!("預期 Access，收到 {other:?}"),
         };
         let manifest = c.ws.sync_manifest().unwrap();
         c.send(manifest).await;
-        (c, role)
+        (c, role, docs)
     }
 
     async fn send(&mut self, m: Message) {
@@ -578,3 +582,157 @@ async fn invite_page_explains_how_to_join() {
     let (_, _, bad) = http(&url, "GET", "/invite/nope", &[], b"").await;
     assert!(String::from_utf8(bad).unwrap().contains("無效"));
 }
+
+// ── 單篇權限 ──
+
+/// owner 在本地建一棵檔案樹送上去：folder/{note-a, db（列 r1）}、note-b。
+async fn seed_tree(c: &mut Client) {
+    use sd_core::schema::{insert_node, NodeInfo, NodeKind, NODES, WORKSPACE_DOC};
+    let d = new_doc();
+    let m = d.get_or_insert_map(NODES);
+    {
+        let mut txn = d.transact_mut();
+        for (i, (id, kind, parent)) in [("folder", NodeKind::Folder, ""), ("note-a", NodeKind::Note, "folder"), ("db", NodeKind::Database, "folder"), ("note-b", NodeKind::Note, "")].into_iter().enumerate() {
+            insert_node(&mut txn, &m, &NodeInfo { id: id.into(), kind, title: format!("{id} 的標題"), parent: parent.into(), order: format!("a{i}"), trashed: false });
+        }
+    }
+    let u = d.transact().encode_state_as_update_v1(&Default::default());
+    c.ws.apply_update(WORKSPACE_DOC, &u).unwrap();
+    c.send(Message::Update { doc: WORKSPACE_DOC.into(), update: u }).await;
+    add_row(c, "db", "r1").await;
+    c.type_text("note-a", "A 的內容").await;
+    c.type_text("note-b", "不分享的內容").await;
+    c.type_text("r1", "第一列的正文").await;
+}
+
+/// 在資料庫新增一列（寫進資料庫 Doc 的 rows）。
+async fn add_row(c: &mut Client, db: &str, row: &str) {
+    use yrs::Map;
+    let d = new_doc();
+    let state = c.ws.load_doc(db).unwrap();
+    d.transact_mut().apply_update(yrs::Update::decode_v1(&state).unwrap()).unwrap();
+    let sv = d.transact().state_vector();
+    let rows = d.get_or_insert_map("rows");
+    rows.insert(&mut d.transact_mut(), row, yrs::MapPrelim::default());
+    let u = d.transact().encode_state_as_update_v1(&sv);
+    c.ws.apply_update(db, &u).unwrap();
+    c.send(Message::Update { doc: db.into(), update: u }).await;
+}
+
+#[tokio::test]
+async fn guests_only_get_shared_pages_and_follow_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop, _relay) = start(dir.path()).await;
+    let owner = signup(&url, "owner@example.com").await;
+    let mut o = Client::connect(&url, "room-1", &owner, mem()).await;
+    o.pump().await;
+    seed_tree(&mut o).await;
+    o.pump().await;
+
+    // 分享資料夾給已經註冊的人（viewer）
+    let guest = signup(&url, "g@example.com").await;
+    let (st, err) = api(&url, "POST", "/api/rooms/room-1/docs/folder/share", &owner, r#"{"email":"nobody@example.com","role":"viewer"}"#).await;
+    assert_eq!((st, err["error"].as_str()), (404, Some("not-found")), "沒註冊的人要用分享連結");
+    assert_eq!(api(&url, "POST", "/api/rooms/room-1/docs/folder/share", &guest, r#"{"email":"g@example.com","role":"editor"}"#).await.0, 403, "只有 owner 能分享");
+    assert_eq!(api(&url, "POST", "/api/rooms/room-1/docs/folder/share", &owner, r#"{"email":"g@example.com","role":"viewer"}"#).await.0, 200);
+    let (_, shares) = api(&url, "GET", "/api/rooms/room-1/docs/folder/share", &owner, "").await;
+    assert_eq!(shares["users"][0]["email"], "g@example.com");
+
+    // 訪客：只收到資料夾底下的文件，沒有檔案樹，也沒有不分享的那篇
+    let (mut g, role, docs) = Client::connect_full(&url, "room-1", &guest, mem()).await;
+    assert_eq!(role, "", "訪客沒有工作區角色");
+    let ids: Vec<&str> = docs.iter().map(|(d, _)| d.as_str()).collect();
+    assert_eq!(ids, ["db", "folder", "note-a", "r1"]);
+    g.pump().await;
+    let mut have = g.ws.list_docs().unwrap();
+    have.sort();
+    assert_eq!(have, ["db", "note-a", "r1"], "空的資料夾 Doc 沒有內容，不會送");
+    assert_eq!(g.body("note-a"), "A 的內容");
+    let (_, nodes) = api(&url, "GET", "/api/rooms/room-1/shared", &guest, "").await;
+    let titles: Vec<&str> = nodes.as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["folder 的標題", "note-a 的標題", "db 的標題"]);
+    let (_, rooms) = api(&url, "GET", "/api/shared", &guest, "").await;
+    assert_eq!(rooms[0]["id"], "room-1");
+
+    // viewer 不能寫；看不到的文件更不能寫
+    g.type_text("note-a", "偷改").await;
+    expect_error(&mut g, "read-only").await;
+    g.type_text("note-b", "偷寫").await;
+    expect_error(&mut g, "forbidden-doc").await;
+
+    // owner 在分享的資料庫加一列、改了不分享的那篇：訪客收到新的列，收不到另一篇
+    add_row(&mut o, "db", "r2").await;
+    o.type_text("r2", "第二列").await;
+    o.type_text("note-b", "更多秘密").await;
+    g.pump().await;
+    assert_eq!(g.body("r2"), "第二列");
+    assert_eq!(g.body("note-b"), "偷寫", "只有自己被拒絕的那段，收不到 owner 的內容");
+
+    // 提高成 editor：連線中收到新的 Access，可以寫了
+    api(&url, "POST", "/api/rooms/room-1/docs/folder/share", &owner, r#"{"email":"g@example.com","role":"editor"}"#).await;
+    loop {
+        if let Message::Access { docs, .. } = g.recv().await {
+            assert!(docs.iter().all(|(_, r)| r == "editor"));
+            break;
+        }
+    }
+    // Relay 請訪客補送之前被拒絕的修改（真正的 SyncClient 會自動回覆），之後的修改才接得上
+    g.pump().await;
+    g.type_text("note-a", "，訪客補充").await;
+    o.pump().await;
+    assert_eq!(o.body("note-a"), "A 的內容偷改，訪客補充", "兩邊收斂成訪客畫面上的內容");
+    assert_eq!(g.body("note-a"), o.body("note-a"));
+
+    // 收回：訪客被斷線
+    let (_, shares) = api(&url, "GET", "/api/rooms/room-1/docs/folder/share", &owner, "").await;
+    let gid = shares["users"][0]["userId"].as_str().unwrap().to_owned();
+    assert_eq!(api(&url, "DELETE", &format!("/api/rooms/room-1/docs/folder/share/{gid}"), &owner, "").await.0, 200);
+    expect_error(&mut g, "forbidden").await;
+}
+
+#[tokio::test]
+async fn share_links_register_guests_and_grants_raise_member_roles() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop, _relay) = start(dir.path()).await;
+    let owner = signup(&url, "owner@example.com").await;
+    let mut o = Client::connect(&url, "room-1", &owner, mem()).await;
+    o.pump().await;
+    seed_tree(&mut o).await;
+    o.pump().await;
+
+    // 分享連結：沒帳號的人用它註冊，直接成為那一頁的訪客
+    assert_eq!(api(&url, "POST", "/api/rooms/room-1/docs/missing/link", &owner, r#"{"role":"viewer"}"#).await.0, 404);
+    let (_, link) = api(&url, "POST", "/api/rooms/room-1/docs/note-a/link", &owner, r#"{"role":"viewer"}"#).await;
+    let code = link["code"].as_str().unwrap().to_owned();
+    let (_, info) = api(&url, "GET", &format!("/api/invites/{code}"), "", "").await;
+    assert_eq!((info["kind"].as_str(), info["docTitle"].as_str(), info["role"].as_str()), (Some("doc"), Some("note-a 的標題"), Some("viewer")));
+    let body = format!(r#"{{"email":"new@example.com","password":"password1","name":"新人","invite":"{code}"}}"#);
+    let (_, reg) = api(&url, "POST", "/api/register", "", &body).await;
+    let newbie = reg["token"].as_str().unwrap().to_owned();
+    let (_, _, docs) = Client::connect_full(&url, "room-1", &newbie, mem()).await;
+    assert_eq!(docs, [("note-a".to_string(), "viewer".to_string())]);
+    let (_, shares) = api(&url, "GET", "/api/rooms/room-1/docs/note-a/share", &owner, "").await;
+    assert_eq!(shares["link"], "viewer");
+    // 關掉連結：之後的人不能用
+    api(&url, "DELETE", "/api/rooms/room-1/docs/note-a/link", &owner, "").await;
+    let (st, _) = api(&url, "GET", &format!("/api/invites/{code}"), "", "").await;
+    assert_eq!(st, 404);
+
+    // 工作區的 viewer 在某一頁被提高成 editor：只有那一頁能寫
+    let (_, inv) = api(&url, "POST", "/api/rooms/room-1/invites", &owner, r#"{"role":"viewer"}"#).await;
+    let member = signup(&url, "m@example.com").await;
+    api(&url, "POST", &format!("/api/invites/{}/accept", inv["code"].as_str().unwrap()), &member, "").await;
+    api(&url, "POST", "/api/rooms/room-1/docs/db/share", &owner, r#"{"email":"m@example.com","role":"editor"}"#).await;
+    let (mut m, role, docs) = Client::connect_full(&url, "room-1", &member, mem()).await;
+    assert_eq!(role, "viewer");
+    assert_eq!(docs.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>(), ["db", "r1"], "資料庫和它的列");
+    m.pump().await;
+    assert_eq!(m.body("note-b"), "不分享的內容", "成員看得到全部");
+    m.type_text("r1", "，成員補充").await;
+    m.type_text("note-b", "不行").await;
+    expect_error(&mut m, "read-only").await;
+    o.pump().await;
+    assert_eq!(o.body("r1"), "第一列的正文，成員補充");
+    assert_eq!(o.body("note-b"), "不分享的內容");
+}
+

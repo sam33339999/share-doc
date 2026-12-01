@@ -233,7 +233,19 @@ Awareness（共編游標、誰在看哪篇，2026-12-01）：
 - 客戶端：token 只放在 Host 端（桌面版 main process 用 safeStorage 加密，Web 版 localStorage），依 Relay 的位址分開存；
   UI 透過 `Host.relayLogin / relayRegister / relayCall` 操作，拿不到 token。共用的實作在 `packages/sync-client/src/accounts.ts`。
 
-還沒做：單篇文件層級的權限（訪客、分享連結）、E2EE（blob 也要加密）、多個分頁同時開同一個 Web 工作區。
+單篇權限（2026-12-01）：
+- `grants(room, doc, user, role)`：對檔案樹的節點（資料夾、資料庫、筆記）給某人 editor / viewer，只會「加」權限，沒有私人頁面。
+  實際權限 = max(工作區角色, 這個節點和祖先上的 grant)；資料列的正文 Doc 跟著它的資料庫（`crates/relay/src/access.rs`）。
+- 訪客（沒有工作區角色、只有 grant）：Relay **不送 Workspace Doc**（其他頁面的標題不會洩漏）。`Access { role: "", docs }` 列出能存取的
+  每份文件和角色；Manifest 的回應、轉播（Update 和 awareness，awareness 從 payload 解析文件 ID）、收到的修改都依它過濾。
+  側欄的頁面清單另外向 `GET /api/rooms/{room}/shared` 要（客戶端存在 localStorage，離線也看得到）。訪客不能新增、改名、搬移頁面。
+- 檔案樹或分享的資料庫有修改時，每條連線重新計算：多了能看的文件就送完整內容，權限或標題變了就再送 Access（客戶端的 `accessRev` 加一，
+  訪客據此重新抓清單）。什麼都看不到了（grant 全部收回）就送 `Error { forbidden }` 斷線。
+- 權限從只能看變成可以寫時，Relay 對那些文件送 `SyncStep1`，讓客戶端補送之前被拒絕的修改；不補的話之後的修改會接不上（缺前面的 item）。
+- 分享連結是 kind = `doc` 的邀請（不會過期，產生新的時舊的失效；只存雜湊，只有建立時看得到），接受後變成 grant，也能用來註冊。
+- 只有工作區的 owner 能分享。客戶端 `SyncStatus` 多了 `guest`、`docs`、`accessRev`；`useReadOnly(docId)` 依單篇權限決定唯讀。
+
+還沒做：E2EE（blob 也要加密）、多個分頁同時開同一個 Web 工作區。
 
 ## 6. E2EE
 

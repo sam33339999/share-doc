@@ -13,6 +13,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::access::Access;
 use crate::auth::{AuthError, Registration, Role, User};
 use crate::{signed_in, Relay};
 
@@ -34,6 +35,11 @@ pub fn routes() -> Router<Arc<Relay>> {
         .route("/api/invites/{code}", get(invite_info))
         .route("/api/invites/{code}/accept", post(accept_invite))
         .route("/api/admin/invites", post(register_invite))
+        .route("/api/shared", get(shared_rooms))
+        .route("/api/rooms/{room}/shared", get(shared_nodes))
+        .route("/api/rooms/{room}/docs/{doc}/share", get(doc_shares).post(share_doc))
+        .route("/api/rooms/{room}/docs/{doc}/share/{user}", delete(unshare_doc))
+        .route("/api/rooms/{room}/docs/{doc}/link", post(create_link).delete(revoke_link))
         .route("/invite/{code}", get(invite_page))
 }
 
@@ -44,6 +50,7 @@ fn escape(s: &str) -> String {
 /// 在瀏覽器打開邀請連結時的說明頁：邀請要在 App 裡用。
 async fn invite_page(State(relay): State<Arc<Relay>>, Path(code): Path<String>) -> Response {
     let detail = match run(&relay, move |r| r.accounts.invite_info(&code)).await {
+        Ok(i) if i.doc_id.is_some() => format!("{} 分享了一頁給你（{}）。", escape(&i.invited_by), i.role.map_or("", Role::as_str)),
         Ok(i) => match (&i.room_name, i.role) {
             (Some(room), Some(role)) => format!("{} 邀請你加入「{}」（{}）。", escape(&i.invited_by), escape(if room.is_empty() { "未命名的工作區" } else { room }), role.as_str()),
             _ => format!("{} 邀請你註冊這台 Relay。", escape(&i.invited_by)),
@@ -234,9 +241,83 @@ async fn register_invite(State(relay): State<Arc<Relay>>, headers: HeaderMap, Js
 }
 
 async fn invite_info(State(relay): State<Arc<Relay>>, Path(code): Path<String>) -> Response {
-    reply(run(&relay, move |r| r.accounts.invite_info(&code)).await)
+    reply(run(&relay, move |r| with_doc_title(r, r.accounts.invite_info(&code)?)).await)
+}
+
+/// 分享連結：補上分享的頁面的標題。
+fn with_doc_title(r: &Relay, mut i: crate::auth::InviteInfo) -> Result<crate::auth::InviteInfo, AuthError> {
+    if let (Some(room), Some(doc)) = (&i.room_id, &i.doc_id) {
+        i.doc_title = r.node(room, doc).map(|(_, t)| t);
+    }
+    Ok(i)
 }
 
 async fn accept_invite(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(code): Path<String>) -> Response {
     authed(relay, &headers, move |r, user, _| r.accounts.accept_invite(&code, &user).map(|room| json!({ "room": room }))).await
 }
+
+// ── 單篇分享 ──
+
+/// 有頁面分享給我、但我不是成員的工作區。
+async fn shared_rooms(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> Response {
+    authed(relay, &headers, |r, user, _| {
+        Ok(r.accounts.shared_rooms(&user)?.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>())
+    })
+    .await
+}
+
+/// 訪客的側欄：分享給我的頁面（成員回空陣列，他們有完整的檔案樹）。
+async fn shared_nodes(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>) -> Response {
+    authed(relay, &headers, move |r, user, _| {
+        let (role, grants) = r.accounts.access_full(&room, &user)?;
+        if role.is_some() {
+            return Ok(json!([]));
+        }
+        let access = r.with_tree(&room, |ws| Access::compute(ws, role, &grants)).map_err(|e| AuthError { code: "internal", message: e })?;
+        Ok(json!(access.shared_nodes()))
+    })
+    .await
+}
+
+/// 要分享的節點一定要在檔案樹裡（不能拿任意 ID 去分享）。
+fn require_node(r: &Relay, room: &str, doc: &str) -> Result<(), AuthError> {
+    match r.node(room, doc) {
+        Some(_) => Ok(()),
+        None => Err(AuthError { code: "not-found", message: "找不到這一頁".into() }),
+    }
+}
+
+async fn doc_shares(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, doc)): Path<(String, String)>) -> Response {
+    authed(relay, &headers, move |r, user, _| r.accounts.doc_shares(&room, &user, &doc)).await
+}
+
+#[derive(Deserialize)]
+struct ShareBody {
+    email: String,
+    role: String,
+}
+
+async fn share_doc(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, doc)): Path<(String, String)>, Json(b): Json<ShareBody>) -> Response {
+    authed(relay, &headers, move |r, user, _| {
+        require_node(r, &room, &doc)?;
+        r.accounts.share_doc(&room, &user, &doc, &b.email, parse_role(&b.role)?)
+    })
+    .await
+}
+
+async fn unshare_doc(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, doc, target)): Path<(String, String, String)>) -> Response {
+    authed(relay, &headers, move |r, user, _| r.accounts.unshare_doc(&room, &user, &doc, &target).map(|_| json!({}))).await
+}
+
+async fn create_link(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, doc)): Path<(String, String)>, Json(b): Json<RoleBody>) -> Response {
+    authed(relay, &headers, move |r, user, _| {
+        require_node(r, &room, &doc)?;
+        r.accounts.create_doc_link(&room, &user, &doc, parse_role(&b.role)?).map(|code| json!({ "code": code }))
+    })
+    .await
+}
+
+async fn revoke_link(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, doc)): Path<(String, String)>) -> Response {
+    authed(relay, &headers, move |r, user, _| r.accounts.revoke_doc_link(&room, &user, &doc).map(|_| json!({}))).await
+}
+

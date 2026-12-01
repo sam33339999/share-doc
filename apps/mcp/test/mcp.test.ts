@@ -103,6 +103,44 @@ describe('MCP server（經過 Relay）', () => {
     expect(r.text).toContain('只能檢視')
   })
 
+  it('訪客：只看得到分享給他的頁面；viewer 不能改、不能新增頁面；editor 可以改那一頁', async () => {
+    const room = randomUUID()
+    const owner = await app(room)
+    const shared = createNode(owner.workspace, { kind: 'note', title: '分享的頁面' })
+    createNode(owner.workspace, { kind: 'note', title: '秘密' })
+    await owner.withDoc(shared, (d) => d.getText('body').insert(0, '給訪客看的'))
+    await owner.flush()
+
+    const base = inject('relayUrl').replace(/^ws/, 'http').replace(/\/sync$/, '')
+    const guest = await signUp(inject('relayUrl'), '訪客')
+    const share = (role: string) =>
+      fetch(`${base}/api/rooms/${room}/docs/${shared}/share`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: guest.email, role }),
+      })
+    expect((await share('viewer')).ok).toBe(true)
+
+    const s = await open(room, { token: guest.token })
+    expect(s.status).toMatchObject({ state: 'online', guest: true })
+    const call = await mcp(s)
+    const pages = (await call('list_pages')).text
+    expect(pages).toContain('分享的頁面')
+    expect(pages).not.toContain('秘密')
+    expect((await call('read_page', { page: '分享的頁面' })).text).toContain('給訪客看的')
+    expect((await call('read_page', { page: '秘密' })).text).toContain('找不到')
+    expect((await call('edit_page', { page: '分享的頁面', action: 'append', text: '不行' })).text).toContain('只能檢視')
+    expect((await call('create_page', { title: '新的' })).text).toContain('訪客')
+
+    // 改成可編輯：MCP 收到新的權限後就能改
+    await share('editor')
+    await vi.waitFor(() => expect(s.status.docs?.[shared]).toBe('editor'))
+    expect((await call('edit_page', { page: '分享的頁面', action: 'append', text: '訪客補充' })).isError).toBe(false)
+    const doc = await owner.registry.acquire(shared)
+    await vi.waitFor(() => expect(doc.getText('body').toString()).toBe('給訪客看的\n\n訪客補充'))
+    owner.registry.release(shared)
+  })
+
   it('建立筆記：App 收到檔案樹和正文，看得到 Claude 的頭像和游標', async () => {
     const room = randomUUID()
     const viewer = await app(room)

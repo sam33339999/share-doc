@@ -286,7 +286,7 @@ export function EditableMarkdown({ docId, text, awareness, display, placeholder,
 }) {
   const { extensions } = useEditorSetup()
   // 只能檢視（viewer）：編輯器唯讀，也沒有右鍵的版面選單。角色改變時重建編輯器
-  const readOnly = useReadOnly()
+  const readOnly = useReadOnly(docId)
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)
   const editor = (

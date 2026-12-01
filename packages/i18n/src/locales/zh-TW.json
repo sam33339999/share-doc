@@ -361,7 +361,10 @@
     "chooseRoom": "選擇工作區",
     "noRooms": "你在這台 Relay 上還沒有任何工作區。請別人傳邀請連結給你。",
     "unnamedRoom": "未命名的工作區",
-    "role": "你的權限"
+    "role": "你的權限",
+    "guest": "訪客",
+    "sharedWithMe": "分享給你的頁面",
+    "sharedBy": "{{name}} 分享了「{{title}}」給你（{{role}}）"
   },
   "account": {
     "title": "帳號",
@@ -399,7 +402,7 @@
     "passwordChanged": "密碼已更新，其他裝置已登出",
     "adminInvite": "產生註冊邀請",
     "registerInviteCreated": "註冊邀請連結（只能用一次）：",
-    "readOnly": "你在這個工作區只能檢視，修改不會儲存。"
+    "readOnly": "你只能檢視這一頁，修改不會儲存。"
   },
   "members": {
     "title": "成員",
@@ -411,6 +414,25 @@
     "inviteRole": "加入後的權限",
     "createInvite": "產生邀請連結",
     "inviteHint": "把連結傳給對方（7 天內有效，最多 20 人）。沒有帳號的人可以直接用它註冊。"
+  },
+  "share": {
+    "button": "分享",
+    "title": "分享「{{title}}」",
+    "description": "讓不是成員的人也能打開這一頁（資料夾、資料庫會連同底下的內容），或讓只能檢視的成員可以編輯這一頁。",
+    "email": "對方的 Email（要已經註冊）",
+    "add": "分享",
+    "added": "已分享給 {{name}}",
+    "removed": "已取消分享給 {{name}}",
+    "remove": "取消分享",
+    "empty": "還沒有分享給任何人。",
+    "link": "分享連結",
+    "linkOff": "連結沒有開啟。",
+    "linkOn": "連結開啟中（{{role}}）。連結只在產生時顯示一次，要再拿一次請產生新的。",
+    "createLink": "產生連結",
+    "regenerate": "產生新的連結",
+    "revokeLink": "關閉連結",
+    "linkHint": "拿到連結的人登入（或用它註冊）之後就能打開這一頁。產生新的連結時，舊的會失效。",
+    "guestHint": "訪客只看得到分享給他的頁面，不能新增、改名或搬移頁面。"
   },
   "mode": {
     "label": "顯示模式",

@@ -4,6 +4,9 @@
 //! - session token 90 天沒用就失效（每次使用都會延長）；個人存取 token（PAT，給 MCP 之類的工具）不會自動失效，可以撤銷
 //! - 第一個註冊的人是管理員。註冊模式預設只限邀請：管理員的註冊邀請、工作區邀請都能用來註冊
 //! - room 還沒有主人時，第一個連進來（或用 HTTP 存取）的登入使用者成為 owner
+//! - 單篇權限（grants）：對檔案樹的某個節點（資料夾、資料庫、筆記）給某人 editor / viewer。只會「加」權限：
+//!   成員的實際權限是工作區角色和 grant 取高的；不是成員、只有 grant 的人是訪客，只看得到分享給他的頁面。
+//!   分享連結是 kind = 'doc' 的邀請（接受後變成 grant，也能用來註冊）
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -98,8 +101,30 @@ pub struct Member {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct DocShare {
+    #[serde(rename = "userId")]
+    pub user_id: String,
+    pub email: String,
+    pub name: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DocShares {
+    pub users: Vec<DocShare>,
+    /// 分享連結開著的話，連結給的權限。連結本身只有建立時看得到。
+    pub link: Option<Role>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct InviteInfo {
     pub kind: String,
+    /// 分享連結（kind = doc）：分享的是哪個節點。
+    #[serde(rename = "docId")]
+    pub doc_id: Option<String>,
+    /// 分享的節點的標題（由 API 從檔案樹填入）。
+    #[serde(rename = "docTitle")]
+    pub doc_title: Option<String>,
     #[serde(rename = "roomId")]
     pub room_id: Option<String>,
     #[serde(rename = "roomName")]
@@ -239,6 +264,15 @@ CREATE TABLE IF NOT EXISTS members (
   role TEXT NOT NULL,
   PRIMARY KEY (room, user_id)
 );
+CREATE TABLE IF NOT EXISTS grants (
+  room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  doc TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY (room, doc, user_id)
+);
 CREATE TABLE IF NOT EXISTS invites (
   hash TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -259,6 +293,8 @@ pub enum Change {
     Role { room: String, user_id: String, role: Option<Role> },
     /// 某人的 token 失效（登出、撤銷、改密碼）。
     Token { hash: String },
+    /// room 的單篇權限變了：連線中的人重新計算能看到哪些文件。
+    Grants { room: String },
 }
 
 pub struct Accounts {
@@ -273,6 +309,11 @@ impl Accounts {
         let conn = Connection::open(path).map_err(|e| format!("無法打開 {}：{e}", path.display()))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;").map_err(|e| e.to_string())?;
         conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        // v0.12 的資料庫：invites 沒有 doc 欄位
+        let has_doc: bool = conn.prepare("SELECT 1 FROM pragma_table_info('invites') WHERE name = 'doc'").and_then(|mut st| st.exists([])).map_err(|e| e.to_string())?;
+        if !has_doc {
+            conn.execute_batch("ALTER TABLE invites ADD COLUMN doc TEXT").map_err(|e| e.to_string())?;
+        }
         Ok(Self { conn: Mutex::new(conn), registration, fails: Mutex::new(HashMap::new()), changes: Mutex::new(vec![]) })
     }
 
@@ -324,8 +365,8 @@ impl Accounts {
         let user = User { id: new_id(), email, name, is_admin: first };
         tx.execute("INSERT INTO users (id, email, name, pw_hash, is_admin, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![user.id, user.email, user.name, pw_hash, first as i64, now_ms()])
             .map_err(db_err)?;
-        if let Some((hash, room, role)) = invite {
-            Self::use_invite(&tx, &hash, &user.id, room.as_deref(), role)?;
+        if let Some((hash, room, role, doc)) = invite {
+            Self::use_invite(&tx, &hash, &user.id, room.as_deref(), role, doc.as_deref())?;
         }
         let token = Self::issue(&tx, &user.id, "session", "")?;
         tx.commit().map_err(db_err)?;
@@ -604,21 +645,27 @@ impl Accounts {
         Ok(code)
     }
 
-    /// 還能用的邀請：(hash, room, role)。
-    fn valid_invite(conn: &Connection, code: &str) -> R<(String, Option<String>, Option<Role>)> {
+    /// 還能用的邀請：(hash, room, role, doc)。
+    fn valid_invite(conn: &Connection, code: &str) -> R<(String, Option<String>, Option<Role>, Option<String>)> {
         let hash = hash_token(code.trim());
-        let row: Option<(Option<String>, Option<String>, i64, i64, i64)> = conn
-            .query_row("SELECT room, role, expires, max_uses, uses FROM invites WHERE hash = ?1", [&hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        let row: Option<(Option<String>, Option<String>, i64, i64, i64, Option<String>)> = conn
+            .query_row("SELECT room, role, expires, max_uses, uses, doc FROM invites WHERE hash = ?1", [&hash], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            })
             .optional()
             .map_err(db_err)?;
         match row {
-            Some((room, role, expires, max, uses)) if expires >= now_ms() && uses < max => Ok((hash, room, role.and_then(|r| Role::parse(&r)))),
+            Some((room, role, expires, max, uses, doc)) if expires >= now_ms() && uses < max => Ok((hash, room, role.and_then(|r| Role::parse(&r)), doc)),
             _ => Err(AuthError::new("invite-invalid", "邀請連結無效或已過期")),
         }
     }
 
-    fn use_invite(conn: &Connection, hash: &str, user_id: &str, room: Option<&str>, role: Option<Role>) -> R<()> {
+    fn use_invite(conn: &Connection, hash: &str, user_id: &str, room: Option<&str>, role: Option<Role>, doc: Option<&str>) -> R<()> {
         conn.execute("UPDATE invites SET uses = uses + 1 WHERE hash = ?1", [hash]).map_err(db_err)?;
+        if let (Some(room), Some(role), Some(doc)) = (room, role, doc) {
+            // 分享連結：變成這一頁的 grant（已經有的話保留比較高的）
+            return Self::put_grant(conn, room, doc, user_id, role, user_id);
+        }
         if let (Some(room), Some(role)) = (room, role) {
             // 已經是成員：保留比較高的角色
             let current = Self::role_in(conn, room, user_id)?;
@@ -632,7 +679,7 @@ impl Accounts {
 
     pub fn invite_info(&self, code: &str) -> R<InviteInfo> {
         let conn = self.db();
-        let (hash, room, role) = Self::valid_invite(&conn, code)?;
+        let (hash, room, role, doc) = Self::valid_invite(&conn, code)?;
         let (kind, invited_by): (String, String) = conn
             .query_row("SELECT i.kind, u.name FROM invites i JOIN users u ON u.id = i.created_by WHERE i.hash = ?1", [&hash], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(db_err)?;
@@ -640,28 +687,159 @@ impl Accounts {
             Some(id) => conn.query_row("SELECT name FROM rooms WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(db_err)?,
             None => None,
         };
-        Ok(InviteInfo { kind, room_id: room, room_name, role, invited_by })
+        Ok(InviteInfo { kind, doc_id: doc, doc_title: None, room_id: room, room_name, role, invited_by })
     }
 
     /// 已經登入的人接受工作區邀請。回傳加入的工作區。
     pub fn accept_invite(&self, code: &str, user: &User) -> R<Option<RoomInfo>> {
         let mut conn = self.db();
         let tx = conn.transaction().map_err(db_err)?;
-        let (hash, room, role) = Self::valid_invite(&tx, code)?;
-        Self::use_invite(&tx, &hash, &user.id, room.as_deref(), role)?;
+        let (hash, room, role, doc) = Self::valid_invite(&tx, code)?;
+        Self::use_invite(&tx, &hash, &user.id, room.as_deref(), role, doc.as_deref())?;
         let info = match &room {
             Some(id) => {
                 let name: String = tx.query_row("SELECT name FROM rooms WHERE id = ?1", [id], |r| r.get(0)).map_err(db_err)?;
-                let role = Self::role_in(&tx, id, &user.id)?.unwrap_or(Role::Viewer);
+                // 分享連結：顯示這一頁的權限（是成員的話取高的）
+                let role = Self::role_in(&tx, id, &user.id)?.max(role.filter(|_| doc.is_some())).unwrap_or(Role::Viewer);
                 Some(RoomInfo { id: id.clone(), name, role })
             }
             None => None,
         };
         tx.commit().map_err(db_err)?;
         if let Some(r) = &info {
-            self.changed(Change::Role { room: r.id.clone(), user_id: user.id.clone(), role: Some(r.role) });
+            if doc.is_some() {
+                self.changed(Change::Grants { room: r.id.clone() });
+            } else {
+                self.changed(Change::Role { room: r.id.clone(), user_id: user.id.clone(), role: Some(r.role) });
+            }
         }
         Ok(info)
+    }
+
+    // ── 單篇權限（grants）和分享連結 ──
+
+    fn put_grant(conn: &Connection, room: &str, doc: &str, user_id: &str, role: Role, by: &str) -> R<()> {
+        let current: Option<String> = conn.query_row("SELECT role FROM grants WHERE room = ?1 AND doc = ?2 AND user_id = ?3", [room, doc, user_id], |r| r.get(0)).optional().map_err(db_err)?;
+        if current.and_then(|c| Role::parse(&c)).is_some_and(|c| c >= role) {
+            return Ok(());
+        }
+        conn.execute(
+            "INSERT INTO grants (room, doc, user_id, role, created_by, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (room, doc, user_id) DO UPDATE SET role = excluded.role",
+            params![room, doc, user_id, role.as_str(), by, now_ms()],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 某人在 room 裡的單篇權限：(節點 ID, 角色)。
+    pub fn grants_for(&self, room: &str, user_id: &str) -> R<Vec<(String, Role)>> {
+        let conn = self.db();
+        let mut st = conn.prepare("SELECT doc, role FROM grants WHERE room = ?1 AND user_id = ?2").map_err(db_err)?;
+        let rows = st
+            .query_map([room, user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(db_err)?
+            .filter_map(|r| r.ok())
+            .filter_map(|(d, r)| Role::parse(&r).map(|r| (d, r)))
+            .collect();
+        Ok(rows)
+    }
+
+    /// 連線用：工作區角色（room 還沒有主人時由他認領）和單篇權限。兩個都沒有就不能進。
+    pub fn access_full(&self, room: &str, user: &User) -> R<(Option<Role>, Vec<(String, Role)>)> {
+        let role = match self.access(room, user) {
+            Ok(r) => Some(r),
+            Err(e) if e.code == "forbidden" => None,
+            Err(e) => return Err(e),
+        };
+        let grants = self.grants_for(room, &user.id)?;
+        if role.is_none() && grants.is_empty() {
+            return Err(AuthError::new("forbidden", "你不是這個工作區的成員，也沒有分享給你的頁面"));
+        }
+        Ok((role, grants))
+    }
+
+    /// 某一頁分享給了誰（只有 owner 看得到）。
+    pub fn doc_shares(&self, room: &str, actor: &User, doc: &str) -> R<DocShares> {
+        self.require(room, actor, Role::Owner)?;
+        let conn = self.db();
+        let mut st = conn
+            .prepare("SELECT u.id, u.email, u.name, g.role FROM grants g JOIN users u ON u.id = g.user_id WHERE g.room = ?1 AND g.doc = ?2 ORDER BY u.name, u.email")
+            .map_err(db_err)?;
+        let users = st
+            .query_map([room, doc], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+            .map_err(db_err)?
+            .filter_map(|r| r.ok())
+            .filter_map(|(user_id, email, name, role)| Role::parse(&role).map(|role| DocShare { user_id, email, name, role }))
+            .collect();
+        let link: Option<String> = conn
+            .query_row("SELECT role FROM invites WHERE kind = 'doc' AND room = ?1 AND doc = ?2 AND expires >= ?3 ORDER BY created DESC LIMIT 1", params![room, doc, now_ms()], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        Ok(DocShares { users, link: link.and_then(|r| Role::parse(&r)) })
+    }
+
+    /// 把某一頁分享給已經註冊的人（只有 owner 能分享；owner 不能透過分享給出 owner）。
+    pub fn share_doc(&self, room: &str, actor: &User, doc: &str, email: &str, role: Role) -> R<DocShare> {
+        self.require(room, actor, Role::Owner)?;
+        if role == Role::Owner {
+            return Err(AuthError::new("bad-role", "單篇分享只能給可編輯或只能檢視"));
+        }
+        let conn = self.db();
+        let Some((user, _)) = self.user_by(&conn, "email", &normalize_email(email))? else {
+            return Err(AuthError::new("not-found", "這個 email 還沒有註冊；改用分享連結，對方可以用它註冊"));
+        };
+        conn.execute(
+            "INSERT INTO grants (room, doc, user_id, role, created_by, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (room, doc, user_id) DO UPDATE SET role = excluded.role",
+            params![room, doc, user.id, role.as_str(), actor.id, now_ms()],
+        )
+        .map_err(db_err)?;
+        self.changed(Change::Grants { room: room.into() });
+        Ok(DocShare { user_id: user.id, email: user.email, name: user.name, role })
+    }
+
+    pub fn unshare_doc(&self, room: &str, actor: &User, doc: &str, user_id: &str) -> R<()> {
+        self.require(room, actor, Role::Owner)?;
+        self.db().execute("DELETE FROM grants WHERE room = ?1 AND doc = ?2 AND user_id = ?3", [room, doc, user_id]).map_err(db_err)?;
+        self.changed(Change::Grants { room: room.into() });
+        Ok(())
+    }
+
+    /// 開啟（或換一個新的）分享連結：舊的連結失效。連結不會過期，直到關掉。
+    pub fn create_doc_link(&self, room: &str, actor: &User, doc: &str, role: Role) -> R<String> {
+        self.require(room, actor, Role::Owner)?;
+        if role == Role::Owner {
+            return Err(AuthError::new("bad-role", "分享連結只能給可編輯或只能檢視"));
+        }
+        let code = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes::<18>());
+        let now = now_ms();
+        let conn = self.db();
+        conn.execute("DELETE FROM invites WHERE kind = 'doc' AND room = ?1 AND doc = ?2", [room, doc]).map_err(db_err)?;
+        conn.execute(
+            "INSERT INTO invites (hash, kind, room, role, doc, created_by, created, expires, max_uses) VALUES (?1, 'doc', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![hash_token(&code), room, role.as_str(), doc, actor.id, now, now + 100 * 365 * 24 * 60 * 60 * 1000, i64::MAX],
+        )
+        .map_err(db_err)?;
+        Ok(code)
+    }
+
+    /// 關掉分享連結（已經用連結加入的人不受影響，要個別移除）。
+    pub fn revoke_doc_link(&self, room: &str, actor: &User, doc: &str) -> R<()> {
+        self.require(room, actor, Role::Owner)?;
+        self.db().execute("DELETE FROM invites WHERE kind = 'doc' AND room = ?1 AND doc = ?2", [room, doc]).map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 有頁面分享給我、但我不是成員的工作區。
+    pub fn shared_rooms(&self, user: &User) -> R<Vec<(String, String)>> {
+        let conn = self.db();
+        let mut st = conn
+            .prepare(
+                "SELECT DISTINCT r.id, r.name FROM grants g JOIN rooms r ON r.id = g.room
+                 WHERE g.user_id = ?1 AND NOT EXISTS (SELECT 1 FROM members m WHERE m.room = g.room AND m.user_id = ?1) ORDER BY r.created",
+            )
+            .map_err(db_err)?;
+        let rows = st.query_map([&user.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?.filter_map(|r| r.ok()).collect();
+        Ok(rows)
     }
 }
 

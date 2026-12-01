@@ -25,24 +25,29 @@ const DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/
 export class Tools {
   constructor(private readonly s: Session) {}
 
-  /** 寫入前檢查：只能檢視時直接告訴模型，不要寫了才被 Relay 擋下。 */
-  private writable() {
-    if (this.s.readOnly) throw new ToolError('你在這個工作區只能檢視（viewer），不能修改。請工作區的擁有者把你的角色改成 editor。')
+  /** 寫入前檢查：不能寫時直接告訴模型，不要寫了才被 Relay 擋下。不給 docId = 新增頁面（要動到檔案樹）。 */
+  private writable(docId?: string) {
+    if (this.s.canWrite(docId)) return
+    if (docId === undefined && this.s.guest) throw new ToolError('你是訪客（只有分享給你的頁面），不能新增頁面。可以修改分享給你、而且權限是可編輯的頁面。')
+    throw new ToolError('你只能檢視這個頁面，不能修改。請工作區的擁有者把權限改成可編輯。')
   }
 
   private get typing() {
     return { delayMs: this.s.opts.typingMs }
   }
 
-  private tree() {
-    return readTree(this.s.workspace)
+  /** 檔案樹；訪客的是空的，改用分享給他的頁面。 */
+  private async tree() {
+    const tree = readTree(this.s.workspace)
+    for (const n of await this.s.sharedNodes()) if (!tree.has(n.id)) tree.set(n.id, n)
+    return tree
   }
 
   // ── 找頁面 ──
 
   /** ID、標題、或「資料庫/列」。 */
   async resolve(ref: string): Promise<Target> {
-    const tree = this.tree()
+    const tree = await this.tree()
     const want = ref.trim()
     const byId = tree.get(want)
     if (byId) return { kind: 'node', node: byId }
@@ -74,8 +79,8 @@ export class Tools {
 
   // ── 讀 ──
 
-  listPages(): string {
-    const tree = this.tree()
+  async listPages(): Promise<string> {
+    const tree = await this.tree()
     const lines: string[] = []
     const walk = (parent: string, depth: number) => {
       for (const n of children(tree, parent)) {
@@ -95,7 +100,7 @@ export class Tools {
       return [`# ${t.title || '未命名'}`, `資料列 · 資料庫「${t.db.title}」 · id: ${t.rowId}`, '', props, '', body || '（正文是空的）'].join('\n')
     }
     const n = t.node
-    if (n.kind === 'folder') return `# ${n.title}\n資料夾 · id: ${n.id}\n\n${children(this.tree(), n.id).map((c) => `- [${KIND_LABEL[c.kind]}] ${c.title} (id: ${c.id})`).join('\n') || '（空的）'}`
+    if (n.kind === 'folder') return `# ${n.title}\n資料夾 · id: ${n.id}\n\n${children(await this.tree(), n.id).map((c) => `- [${KIND_LABEL[c.kind]}] ${c.title} (id: ${c.id})`).join('\n') || '（空的）'}`
     if (n.kind === 'database') return this.readDatabase(n.id)
     const body = await this.s.withDoc(n.id, (d) => d.getText('body').toString())
     return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}`, '', body || '（正文是空的）'].join('\n')
@@ -105,7 +110,7 @@ export class Tools {
     await this.s.flush()
     const hits = await this.s.host.search(query, limit)
     if (!hits.length) return `沒有符合「${query}」的結果。`
-    const tree = this.tree()
+    const tree = await this.tree()
     return hits
       .map((h) => {
         const where = h.dbId ? `資料庫「${tree.get(h.dbId)?.title ?? h.dbId}」的資料列` : h.kind
@@ -142,10 +147,10 @@ export class Tools {
    * anchor 必須在正文裡剛好出現一次；set 整篇換掉。
    */
   async editPage(input: { page: string; action: 'append' | 'prepend' | 'insert_after' | 'insert_before' | 'replace' | 'set'; text: string; anchor?: string }): Promise<string> {
-    this.writable()
     const t = await this.resolve(input.page)
     if (t.kind === 'node' && t.node.kind !== 'note') throw new ToolError(`${this.label(t)}是${KIND_LABEL[t.node.kind]}，沒有正文可以改。資料庫請用 add_row / update_row。`)
     const docId = t.kind === 'row' ? t.rowId : t.node.id
+    this.writable(docId)
     const { doc, awareness } = await this.s.editing(docId)
     const body = doc.getText('body')
     const current = body.toString()
@@ -270,8 +275,8 @@ export class Tools {
   }
 
   async addRow(input: { database: string; values?: Record<string, unknown>; content?: string }): Promise<string> {
-    this.writable()
     const db = await this.resolveKind(input.database, 'database')
+    this.writable(db.id)
     const rowId = await this.s.withDoc(db.id, async (doc) => {
       const values = await this.cellValues(doc, db, input.values ?? {})
       return addRow(doc, values)
@@ -285,7 +290,6 @@ export class Tools {
   }
 
   async updateRow(input: { row: string; database?: string; values: Record<string, unknown> }): Promise<string> {
-    this.writable()
     const t = await this.resolve(input.database ? `${input.database}/${input.row}` : input.row).catch(async (e) => {
       // 給了資料庫時，row 也可能是 ID
       if (!input.database) throw e
@@ -295,6 +299,7 @@ export class Tools {
       return { kind: 'row' as const, db, rowId: hit, title: '' }
     })
     if (t.kind !== 'row') throw new ToolError(`「${input.row}」不是資料列。用「資料庫/列」或列的 ID。`)
+    this.writable(t.db.id)
     await this.s.withDoc(t.db.id, async (doc) => {
       const values = await this.cellValues(doc, t.db, input.values)
       doc.transact(() => {

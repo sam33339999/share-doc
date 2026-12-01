@@ -15,6 +15,7 @@ sd-storage = { path = "../storage" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+yrs.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

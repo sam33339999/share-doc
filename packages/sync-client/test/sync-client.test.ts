@@ -46,7 +46,8 @@ const engine: SyncEngine = {
     if (kind === 'welcome') return { kind, version: 1 }
     if (kind === 'error') return { kind, code: rest[0]!, message: rest.slice(1).join(' ') }
     if (kind === 'awareness') return { kind, payload: new TextEncoder().encode(rest.join(' ')) }
-    if (kind === 'access') return { kind, role: rest[0] ?? '', docs: [] }
+    // "access <role> doc:role,doc:role"
+    if (kind === 'access') return { kind, role: rest[0] === '-' ? '' : (rest[0] ?? ''), docs: (rest[1] ? rest[1].split(',') : []).map((p) => p.split(':') as [string, string]) }
     // "sync reply1,reply2 doc:text"
     const replies = rest[0] ? rest[0].split(',').map((r) => new TextEncoder().encode(r)) : []
     const applied = rest[1] ? [{ docId: rest[1].split(':')[0]!, update: new TextEncoder().encode(rest[1].split(':')[1]) }] : []
@@ -185,12 +186,18 @@ describe('SyncClient', () => {
     s.receive('welcome')
     s.receive('access viewer')
     await flush()
-    expect(d.current).toEqual({ state: 'online', role: 'viewer' })
+    expect(d.current).toMatchObject({ state: 'online', role: 'viewer', guest: false, docs: {}, accessRev: 1 })
     s.receive('access editor')
     await flush()
-    expect(d.current.role).toBe('editor')
+    expect(d.current).toMatchObject({ role: 'editor', accessRev: 2 })
+    // 訪客：沒有工作區角色，只有單篇權限
+    s.receive('access - n1:viewer,r1:editor,x:bogus')
+    await flush()
+    expect(d.current).toMatchObject({ state: 'online', role: undefined, guest: true, docs: { n1: 'viewer', r1: 'editor' }, accessRev: 3 })
+    s.receive('access editor')
+    await flush()
     s.drop()
-    expect(d.current).toEqual({ state: 'offline', role: 'editor' })
+    expect(d.current).toMatchObject({ state: 'offline', role: 'editor', accessRev: 4 })
 
     vi.advanceTimersByTime(100)
     const s2 = FakeSocket.all[1]!

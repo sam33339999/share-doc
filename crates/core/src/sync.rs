@@ -278,6 +278,11 @@ impl Workspace {
         Ok(self.doc(id)?.transact().encode_state_as_update_v1(&sv))
     }
 
+    /// 「我有這些」：請對方把我缺的送來（伺服器在權限變成可以寫時用，讓客戶端補送之前被拒絕的修改）。
+    pub fn sync_step1(&mut self, id: &str) -> Result<Message> {
+        Ok(Message::SyncStep1 { doc: id.to_owned(), sv: self.state_vector(id)? })
+    }
+
     /// 所有文件的 state vector（連線時送給 server）。
     pub fn sync_manifest(&mut self) -> Result<Message> {
         let mut docs = Vec::new();

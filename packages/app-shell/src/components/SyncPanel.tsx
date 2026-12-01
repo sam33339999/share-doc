@@ -1,4 +1,4 @@
-import type { RelayInvite, RelayRoom, RelayUser, SyncConfig, SyncStatus } from '@share-doc/host-api'
+import type { Host, RelayInvite, RelayRoom, RelayUser, Role, SyncConfig, SyncStatus } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
@@ -6,9 +6,10 @@ import { Input } from '@share-doc/ui-kit/components/input'
 import { Label } from '@share-doc/ui-kit/components/label'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
 import { AlertTriangle, Cloud, CloudOff, Copy, Eye, Loader2, LogOut, Users } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
+import { useNav } from '../stores'
 import { MembersDialog } from './MembersDialog'
 import { AuthForm, parseJoinInput, relayApi, useRelayUser } from './RelayAccount'
 
@@ -16,22 +17,57 @@ const LAST_URL_KEY = 'sd:last-relay-url'
 export const DEFAULT_RELAY_URL = 'ws://127.0.0.1:8787/sync'
 const lastUrl = () => localStorage.getItem(LAST_URL_KEY) ?? DEFAULT_RELAY_URL
 
+/** 每個 Host 只訂閱一次同步狀態，所有元件共用（檔案樹的每一項都會用到，不能每項各自訂閱）。 */
+const statusStores = new WeakMap<Host, { status: SyncStatus; listeners: Set<() => void> }>()
+
+function statusStore(host: Host) {
+  let store = statusStores.get(host)
+  if (!store) {
+    const s = { status: { state: 'off' } as SyncStatus, listeners: new Set<() => void>() }
+    host.onSyncStatus((status) => {
+      s.status = status
+      for (const l of s.listeners) l()
+    })
+    statusStores.set(host, s)
+    store = s
+  }
+  return store
+}
+
 export function useSyncStatus(): SyncStatus {
   const { host } = useHost()
-  const [status, setStatus] = useState<SyncStatus>({ state: 'off' })
-  useEffect(() => host.onSyncStatus(setStatus), [host])
-  return status
+  const store = statusStore(host)
+  return useSyncExternalStore(
+    (cb) => {
+      store.listeners.add(cb)
+      return () => store.listeners.delete(cb)
+    },
+    () => store.status,
+  )
 }
 
-/** 目前工作區只能檢視（Relay 上的角色是 viewer）：所有修改的操作都要藏起來。 */
-export function useReadOnly(): boolean {
-  return useSyncStatus().role === 'viewer'
+const RANK: Record<Role, number> = { viewer: 1, editor: 2, owner: 3 }
+
+/**
+ * 能不能修改：
+ * - 不給 docId：檔案樹和工作區層級的操作（新增、改名、搬移頁面）。viewer 和訪客都不行
+ * - 給 docId：那份文件（筆記、資料庫、資料列的正文）。工作區角色和單篇權限取高的
+ * 沒有同步（或還不知道權限）時都可以。
+ */
+export function useReadOnly(docId?: string): boolean {
+  const s = useSyncStatus()
+  if (!s.role && !s.guest) return false
+  if (docId === undefined) return !!s.guest || s.role === 'viewer'
+  const doc = s.docs?.[docId]
+  const best = Math.max(s.role ? RANK[s.role] : 0, doc ? RANK[doc] : 0)
+  return best < RANK.editor
 }
 
-/** 只能檢視時，頁面最上面的提示。 */
+/** 目前打開的頁面只能檢視時，頁面最上面的提示。 */
 export function ReadOnlyBanner() {
   const t = useT()
-  if (!useReadOnly()) return null
+  const current = useNav((s) => s.current)
+  if (!useReadOnly(current ?? undefined)) return null
   return (
     <div className="flex shrink-0 items-center gap-2 border-b bg-muted px-4 py-1.5 text-sm text-muted-foreground" role="status" data-testid="read-only-banner">
       <Eye className="size-4" />
@@ -138,7 +174,12 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
                 {t('sync.role')}：{t(`account.roles.${status.role}`)}
               </p>
             )}
-            {signedIn && <AccountLine url={config.url} user={user} onMembers={() => setMembers(true)} onLogout={refresh} />}
+            {signedIn && <AccountLine url={config.url} user={user} onMembers={status.role ? () => setMembers(true) : undefined} onLogout={refresh} />}
+            {status.guest && (
+              <p className="text-muted-foreground" data-testid="sync-role">
+                {t('sync.role')}：{t('sync.guest')}
+              </p>
+            )}
             {user === null && <AuthForm url={config.url} onDone={refresh} />}
             <p className="text-xs text-muted-foreground">{t('sync.shareHint')}</p>
             <MembersDialog open={members} onClose={() => setMembers(false)} config={config} me={user ?? null} />
@@ -191,7 +232,7 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
 }
 
 /** 已登入的帳號：成員、登出。 */
-function AccountLine({ url, user, onMembers, onLogout }: { url: string; user: RelayUser; onMembers: () => void; onLogout: () => void }) {
+function AccountLine({ url, user, onMembers, onLogout }: { url: string; user: RelayUser; onMembers?: () => void; onLogout: () => void }) {
   const t = useT()
   const { host } = useHost()
   return (
@@ -199,10 +240,12 @@ function AccountLine({ url, user, onMembers, onLogout }: { url: string; user: Re
       <span className="min-w-0 flex-1 truncate" data-testid="sync-account">
         {t('account.signedInAs', { email: user.email })}
       </span>
-      <Button size="sm" variant="outline" onClick={onMembers} data-testid="open-members">
-        <Users />
-        {t('sync.members')}
-      </Button>
+      {onMembers && (
+        <Button size="sm" variant="outline" onClick={onMembers} data-testid="open-members">
+          <Users />
+          {t('sync.members')}
+        </Button>
+      )}
       <Button size="sm" variant="ghost" onClick={() => void host.relayLogout(url).then(onLogout)} data-testid="relay-logout">
         <LogOut />
         {t('account.logout')}
@@ -248,7 +291,7 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [invite, setInvite] = useState<RelayInvite | null>(null)
-  const [rooms, setRooms] = useState<RelayRoom[] | null>(null)
+  const [rooms, setRooms] = useState<(RelayRoom & { guest?: boolean })[] | null>(null)
   const [room, setRoom] = useState('')
   const parsed = parseJoinInput(input)
   const { user, refresh } = useRelayUser(open && parsed ? parsed.url : null)
@@ -271,7 +314,8 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
       if (!alive) return
       if (r.ok) {
         setInvite(r.data)
-        if (r.data.roomName) setName((n) => n || r.data.roomName!)
+        const suggested = r.data.kind === 'doc' ? r.data.docTitle : r.data.roomName
+        if (suggested) setName((n) => n || suggested)
       } else toast.error(r.message)
     })
     return () => {
@@ -283,8 +327,9 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
     setRooms(null)
     if (!url || code || !user) return
     let alive = true
-    void relayApi<RelayRoom[]>(host, url, 'GET', '/api/rooms').then(
-      (r) => alive && setRooms(r),
+    // 我是成員的工作區，加上有頁面分享給我的（訪客）
+    void Promise.all([relayApi<RelayRoom[]>(host, url, 'GET', '/api/rooms'), relayApi<{ id: string; name: string }[]>(host, url, 'GET', '/api/shared')]).then(
+      ([own, shared]) => alive && setRooms([...own, ...shared.map((r) => ({ ...r, role: 'viewer' as Role, guest: true }))]),
       (e) => toast.error(e instanceof Error ? e.message : String(e)),
     )
     return () => {
@@ -329,7 +374,9 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
         </div>
         {invite && (
           <p className="text-sm" data-testid="join-invite-info">
-            {invite.roomId
+            {invite.kind === 'doc'
+              ? t('sync.sharedBy', { name: invite.invitedBy, title: invite.docTitle || t('note.titlePlaceholder'), role: invite.role ? t(`account.roles.${invite.role}`) : '' })
+              : invite.roomId
               ? t('sync.invitedBy', { name: invite.invitedBy, room: invite.roomName || t('sync.unnamedRoom'), role: invite.role ? t(`account.roles.${invite.role}`) : '' })
               : t('sync.inviteRegister', { name: invite.invitedBy })}
           </p>
@@ -356,7 +403,7 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
                       }}
                     />
                     <span className="min-w-0 flex-1 truncate">{r.name || t('sync.unnamedRoom')}</span>
-                    <span className="text-xs text-muted-foreground">{t(`account.roles.${r.role}`)}</span>
+                    <span className="text-xs text-muted-foreground">{r.guest ? t('sync.guest') : t(`account.roles.${r.role}`)}</span>
                   </label>
                 ))}
               </div>

@@ -543,6 +543,44 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await b.host.setSyncConfig(null)
     })
 
+    it('單篇分享：訪客只收到分享的那一頁，狀態是 guest；收回後停止同步', async () => {
+      const a = await device()
+      const tree = await a.reg.acquire('workspace')
+      for (const [id, title] of [['n1', '分享的'], ['n2', '不分享的']] as const) {
+        const m = new Y.Map<unknown>()
+        tree.getMap('nodes').set(id, m)
+        m.set('kind', 'note')
+        m.set('title', title)
+        m.set('parent', '')
+        m.set('order', id === 'n1' ? 'a0' : 'a1')
+        m.set('trashed', false)
+        ;(await a.reg.acquire(id)).getText('body').insert(0, `${title}的內容`)
+      }
+      await a.reg.flush()
+      await a.connect()
+      await a.online()
+
+      const b = await device({ room: a.ws.id })
+      const share = await a.host.relayCall(relayUrl(), 'POST', `/api/rooms/${a.ws.id}/docs/n1/share`, { email: b.account.email, role: 'viewer' })
+      expect(share.ok).toBe(true)
+      await b.connect()
+      await until(() => b.statuses.at(-1)?.state === 'online' && b.statuses.at(-1)?.guest === true, 'B 是訪客')
+      expect(b.statuses.at(-1)?.docs).toEqual({ n1: 'viewer' })
+      await until(async () => (await text(b.reg, 'n1')) === '分享的的內容', 'B 收到分享的那一頁')
+      await new Promise((r) => setTimeout(r, 300))
+      expect(await text(b.reg, 'n2')).toBe('')
+      expect((await b.reg.acquire('workspace')).getMap('nodes').size).toBe(0)
+      const nodes = await b.host.relayCall<{ id: string; title: string }[]>(relayUrl(), 'GET', `/api/rooms/${a.ws.id}/shared`)
+      expect(nodes.ok && nodes.data.map((n) => [n.id, n.title])).toEqual([['n1', '分享的']])
+
+      const shares = await a.host.relayCall<{ users: { userId: string }[] }>(relayUrl(), 'GET', `/api/rooms/${a.ws.id}/docs/n1/share`)
+      const uid = shares.ok ? shares.data.users[0]!.userId : ''
+      await a.host.relayCall(relayUrl(), 'DELETE', `/api/rooms/${a.ws.id}/docs/n1/share/${uid}`)
+      await until(() => b.statuses.at(-1)?.code === 'forbidden', '收回後停止同步')
+      await a.host.setSyncConfig(null)
+      await b.host.setSyncConfig(null)
+    })
+
     it('拒絕不合法的設定', async () => {
       const a = await device()
       await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)

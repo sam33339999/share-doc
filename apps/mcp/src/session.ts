@@ -3,11 +3,11 @@
 // 組法跟桌面版一樣（DesktopBackend → dispatch → createElectronHost），只是不經過 Electron IPC，
 // 所以同步、正本（SQLite）、搜尋、資料庫查詢都用同一套程式。
 import { mkdirSync } from 'node:fs'
-import { DocRegistry, Presence, relayOrigin, type Host, type PresenceUser, type SyncStatus } from '@share-doc/host-api'
+import { DocRegistry, Presence, relayOrigin, type Host, type PresenceUser, type RelaySharedNode, type SyncStatus } from '@share-doc/host-api'
 import { DesktopBackend, MemorySecrets, relayTokenKey } from '@share-doc/host-electron/backend'
 import { dispatch } from '@share-doc/host-electron/bridge'
 import { createElectronHost } from '@share-doc/host-electron/renderer'
-import { WORKSPACE_DOC_ID } from '@share-doc/model'
+import { WORKSPACE_DOC_ID, type TreeNode } from '@share-doc/model'
 import type { Awareness } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 
@@ -88,9 +88,33 @@ export class Session {
     return this.backend.syncStatus()
   }
 
-  /** 只能檢視（viewer）時，寫入的工具要拒絕：寫了也會被 Relay 擋下，使用者看不到。 */
-  get readOnly(): boolean {
-    return this.status.role === 'viewer'
+  /**
+   * 能不能寫（寫了也會被 Relay 擋下的，直接告訴模型）：
+   * 不給 docId = 檔案樹（新增頁面），viewer 和訪客都不行；給 docId = 那份文件，工作區角色和單篇權限取高的。
+   */
+  canWrite(docId?: string): boolean {
+    const s = this.status
+    if (!s.role && !s.guest) return true
+    if (docId === undefined) return !s.guest && s.role !== 'viewer'
+    return [s.role, s.docs?.[docId]].some((r) => r === 'editor' || r === 'owner')
+  }
+
+  get guest(): boolean {
+    return !!this.status.guest
+  }
+
+  private shared: { rev: number; nodes: TreeNode[] } | null = null
+
+  /** 訪客看得到的頁面（Relay 不送檔案樹，另外要清單）。權限或標題改了 accessRev 會變，就重新抓。 */
+  async sharedNodes(): Promise<TreeNode[]> {
+    const s = this.status
+    if (!s.guest) return []
+    const rev = s.accessRev ?? 0
+    if (this.shared?.rev === rev) return this.shared.nodes
+    const r = await this.host.relayCall<RelaySharedNode[]>(this.opts.relay, 'GET', `/api/rooms/${encodeURIComponent(this.opts.room)}/shared`)
+    const nodes = r.ok ? r.data.map((n) => ({ id: n.id, kind: n.kind, title: n.title, parent: n.parent, order: n.order, trashed: false, created: 0 })) : (this.shared?.nodes ?? [])
+    this.shared = { rev, nodes }
+    return nodes
   }
 
   /** 檔案樹所在的 Workspace Doc（整個工作階段都開著）。 */
@@ -114,8 +138,8 @@ export class Session {
         resolve(ok)
       }
       const off = this.backend.onSyncStatus((s) => {
-        // 等到收到 Access（角色）才算連上
-        if (s.state === 'online' && s.role) done(true)
+        // 等到收到 Access（工作區角色，或訪客的單篇權限）才算連上
+        if (s.state === 'online' && (s.role || s.guest)) done(true)
         else if (s.state === 'error') done(false)
       })
       const timer = setTimeout(() => done(false), this.opts.syncTimeoutMs)

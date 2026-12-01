@@ -8,7 +8,8 @@ import { ChevronRight, Database, FileText, Folder, FolderOpen } from 'lucide-rea
 import { useState, type DragEvent } from 'react'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
-import { useReadOnly } from './SyncPanel'
+import { ShareDialog } from './ShareDialog'
+import { useReadOnly, useSyncStatus } from './SyncPanel'
 
 const DND_TYPE = 'application/x-share-doc-node'
 
@@ -61,6 +62,8 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
   const { current, open, expanded, toggle, renaming, setRenaming } = useNav()
   const create = useCreateNode()
   const readOnly = useReadOnly()
+  const owner = useSyncStatus().role === 'owner'
+  const [sharing, setSharing] = useState(false)
   const [drop, setDrop] = useState<DropPosition | null>(null)
   const isFolder = node.kind === 'folder'
   const isOpen = expanded.has(node.id)
@@ -141,6 +144,11 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
             </>
           )}
           <ContextMenuItem onSelect={() => setRenaming(node.id)}>{t('tree.rename')}</ContextMenuItem>
+          {owner && (
+            <ContextMenuItem onSelect={() => setSharing(true)} data-testid="tree-share">
+              {t('share.button')}
+            </ContextMenuItem>
+          )}
           {node.parent && <ContextMenuItem onSelect={() => moveNode(doc, node.id, null)}>{t('tree.moveToRoot')}</ContextMenuItem>}
           <ContextMenuSeparator />
           <ContextMenuItem
@@ -155,6 +163,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
         </ContextMenuContent>
       </ContextMenu>
       )}
+      {owner && <ShareDialog open={sharing} onClose={() => setSharing(false)} node={node} />}
       {kids.length > 0 && (
         <ul role="group">
           {kids.map((k) => (

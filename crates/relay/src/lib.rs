@@ -17,6 +17,7 @@
 //!
 //! 還沒有 E2EE：伺服器看得到內容。
 
+pub mod access;
 pub mod api;
 pub mod auth;
 
@@ -42,6 +43,7 @@ use sd_core::sync::{negotiate, Message};
 use sd_core::workspace::is_valid_doc_id;
 use sd_core::Workspace;
 use sd_storage::SqliteStore;
+use access::Access;
 use auth::{Accounts, Change, Registration, Role, User};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc};
@@ -63,8 +65,8 @@ const BROADCAST_CAPACITY: usize = 1024;
 /// 等 Hello、Auth 的時間。
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 轉播給同一個 room 的訊息：(來源連線, 編碼後的訊息)。
-type Broadcast = (u64, Arc<Vec<u8>>);
+/// 轉播給同一個 room 的訊息：(來源連線, 哪份文件（游標的文件 ID 解析不出來時是 None）, 編碼後的訊息)。
+type Broadcast = (u64, Option<String>, Arc<Vec<u8>>);
 
 struct Room {
     ws: Mutex<Workspace>,
@@ -73,8 +75,8 @@ struct Room {
 
 /// 給 WebSocket 連線的通知：權限改了。
 enum Control {
-    /// 新的角色。
-    Role(Role),
+    /// 角色或單篇權限可能變了：重新查。
+    Recompute,
     /// 不能再連了（被移除、token 失效）。
     Close { code: &'static str, message: &'static str },
 }
@@ -111,6 +113,26 @@ impl Relay {
         }))
     }
 
+    /// 讀 room 的檔案樹做一件事（給 API 用：檢查要分享的節點存在、算訪客看得到的頁面）。
+    pub(crate) fn with_tree<T>(&self, room: &str, f: impl FnOnce(&mut Workspace) -> T) -> Result<T, String> {
+        let r = self.room(room)?;
+        let out = {
+            let mut ws = r.ws.lock().unwrap_or_else(|p| p.into_inner());
+            f(&mut ws)
+        };
+        self.release(room, &r);
+        Ok(out)
+    }
+
+    /// 檔案樹裡的某個節點（kind, title）。
+    pub(crate) fn node(&self, room: &str, id: &str) -> Option<(sd_core::schema::NodeKind, String)> {
+        self.with_tree(room, |ws| {
+            ws.doc(sd_core::schema::WORKSPACE_DOC).ok().and_then(|d| sd_core::schema::read_nodes(d).into_iter().find(|n| n.id == id)).map(|n| (n.kind, n.title))
+        })
+        .ok()
+        .flatten()
+    }
+
     /// 把帳號的權限變動轉給連線中的人（每次 API 修改之後呼叫）。
     pub fn notify(&self) {
         let changes = self.accounts.take_changes();
@@ -121,10 +143,9 @@ impl Relay {
         for c in changes {
             for conn in conns.values() {
                 let msg = match &c {
-                    Change::Role { room, user_id, role } if *room == conn.room && *user_id == conn.user_id => match role {
-                        Some(r) => Control::Role(*r),
-                        None => Control::Close { code: "forbidden", message: "你已經不是這個工作區的成員" },
-                    },
+                    // 被移除時如果還有分享給他的頁面，就變成訪客；都沒有了 Recompute 會斷線
+                    Change::Role { room, user_id, .. } if *room == conn.room && *user_id == conn.user_id => Control::Recompute,
+                    Change::Grants { room } if *room == conn.room => Control::Recompute,
                     Change::Token { hash } if *hash == conn.token_hash => Control::Close { code: "auth", message: "已經登出，請重新登入" },
                     _ => continue,
                 };
@@ -286,7 +307,9 @@ fn room_access(relay: &Relay, headers: &HeaderMap, room: &str, need: Role) -> Re
         return Err(bad(StatusCode::BAD_REQUEST, "room ID 只能有英數字、-、_、:"));
     }
     let (user, _) = signed_in(relay, headers)?;
-    let role = relay.accounts.access(room, &user).map_err(|e| api::error(&e))?;
+    // 訪客（只有單篇權限）也能讀那個 room 的 blob：ID 是內容雜湊，只有在分享的頁面裡看到才知道
+    let (ws_role, grants) = relay.accounts.access_full(room, &user).map_err(|e| api::error(&e))?;
+    let role = ws_role.max(grants.iter().map(|(_, r)| *r).max()).unwrap_or(Role::Viewer);
     if role < need {
         return Err(api::error(&auth::AuthError { code: "forbidden", message: "你只能檢視這個工作區".into() }));
     }
@@ -497,6 +520,72 @@ fn error(code: &str, message: impl Into<String>) -> WsMessage {
     WsMessage::Binary(Message::Error { code: code.into(), message: message.into() }.encode().into())
 }
 
+/// awareness payload 裡的文件 ID（格式見 packages/host-api/src/presence.ts：varuint 格式版本、varuint 旗標、varString 文件 ID…）。
+fn presence_doc(payload: &[u8]) -> Option<String> {
+    use yrs::encoding::read::{Cursor, Read};
+    let mut c = Cursor::new(payload);
+    let _format: u32 = c.read_var().ok()?;
+    let _flags: u32 = c.read_var().ok()?;
+    c.read_string().ok().map(str::to_owned)
+}
+
+/// 回覆是哪份文件的（SyncStep1 / SyncStep2）。
+fn reply_doc(m: &Message) -> Option<&str> {
+    match m {
+        Message::SyncStep1 { doc, .. } | Message::SyncStep2 { doc, .. } | Message::Update { doc, .. } => Some(doc),
+        _ => None,
+    }
+}
+
+/// 轉播的訊息是不是文件的修改（awareness 不會讓權限改變）。
+fn is_update(data: &[u8]) -> bool {
+    matches!(Message::decode(data), Ok(Message::Update { .. }))
+}
+
+type Sink = futures_util::stream::SplitSink<WebSocket, WsMessage>;
+
+/// 重新計算能存取的文件。變了就送新的 Access；新看得到的文件送完整內容（例如分享的資料夾底下多了一篇）。
+/// 回傳 false = 什麼都看不到了，連線要結束。
+async fn refresh(sink: &mut Sink, room: &Room, access: &mut Access, role: Option<Role>, grants: &[(String, Role)]) -> Result<bool, String> {
+    let (next, fresh) = {
+        let mut ws = room.ws.lock().unwrap_or_else(|p| p.into_inner());
+        let next = Access::compute(&mut ws, role, grants);
+        let mut fresh = vec![];
+        if next.guest() {
+            for doc in next.docs.keys().filter(|d| !access.can_read(d)) {
+                if let Ok(o) = ws.sync_handle(Message::SyncStep1 { doc: doc.clone(), sv: vec![] }) {
+                    fresh.extend(o.replies);
+                }
+            }
+        }
+        // 變成可以寫的文件：請客戶端把我們缺的補送上來（之前被拒絕的修改還在客戶端，不補的話之後的修改會接不上）
+        let docs: Vec<String> = if next.workspace.is_some_and(Role::can_write) && !access.workspace.is_some_and(Role::can_write) {
+            ws.list_docs().unwrap_or_default()
+        } else {
+            next.docs.keys().cloned().collect()
+        };
+        for doc in docs.iter().filter(|d| next.can_write(d) && !access.can_write(d)) {
+            if let Ok(m) = ws.sync_step1(doc) {
+                fresh.push(m);
+            }
+        }
+        (next, fresh)
+    };
+    if next.is_empty() {
+        let _ = sink.send(error("forbidden", "你已經沒有這個工作區的權限")).await;
+        return Ok(false);
+    }
+    let changed = next != *access;
+    *access = next;
+    if changed {
+        sink.send(WsMessage::Binary(access.message().encode().into())).await.map_err(|e| e.to_string())?;
+    }
+    for m in fresh {
+        sink.send(WsMessage::Binary(m.encode().into())).await.map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
 /// 等下一則 binary 訊息（給握手用）。
 async fn next_binary(stream: &mut futures_util::stream::SplitStream<WebSocket>, what: &str) -> Result<Bytes, String> {
     match tokio::time::timeout(HELLO_TIMEOUT, stream.next()).await {
@@ -539,7 +628,7 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
         let _ = sink.send(error("auth", "登入已失效，請重新登入")).await;
         return Err("token 無效".into());
     };
-    let mut role = match relay.accounts.access(&room_id, &user) {
+    let (mut role, mut grants) = match relay.accounts.access_full(&room_id, &user) {
         Ok(r) => r,
         Err(e) => {
             let _ = sink.send(error(if e.code == "forbidden" { "forbidden" } else { "internal" }, e.message.clone())).await;
@@ -548,6 +637,16 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
     };
 
     let room = relay.room(&room_id)?;
+    // 能存取哪些文件（單篇權限）：連上時算一次，檔案樹、資料庫、權限改變時重算
+    let mut access = {
+        let mut ws = room.ws.lock().unwrap_or_else(|p| p.into_inner());
+        Access::compute(&mut ws, role, &grants)
+    };
+    if access.is_empty() {
+        let _ = sink.send(error("forbidden", "分享給你的頁面已經不在了")).await;
+        relay.release(&room_id, &room);
+        return Err(format!("{} 在 {room_id} 沒有能看的頁面", user.email));
+    }
     let me = relay.next_conn.fetch_add(1, Ordering::Relaxed);
     let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
     relay.conns.lock().unwrap_or_else(|p| p.into_inner()).insert(
@@ -555,10 +654,9 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
         Conn { room: room_id.clone(), user_id: user.id.clone(), token_hash: auth::token_hash(&token), ctl: ctl_tx },
     );
     let mut rx = room.tx.subscribe();
-    let access = |role: Role| WsMessage::Binary(Message::Access { role: role.as_str().into(), docs: vec![] }.encode().into());
     let welcome = async {
         sink.send(WsMessage::Binary(Message::Welcome { version, room: room_id.clone() }.encode().into())).await?;
-        sink.send(access(role)).await
+        sink.send(WsMessage::Binary(access.message().encode().into())).await
     };
     if let Err(e) = welcome.await {
         relay.conns.lock().unwrap_or_else(|p| p.into_inner()).remove(&me);
@@ -582,16 +680,25 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                         continue;
                     }
                 };
-                if let Message::Awareness { .. } = msg {
-                    let _ = room.tx.send((me, Arc::new(data.to_vec())));
-                    continue;
-                }
-                // 只能檢視：修改一律拒絕（不套用、不轉播）
-                if matches!(msg, Message::Update { .. } | Message::SyncStep2 { .. }) && !role.can_write() {
-                    if let Err(e) = sink.send(error("read-only", "你只能檢視這個工作區，修改沒有儲存")).await {
-                        break Err(e.to_string());
+                match &msg {
+                    Message::Awareness { payload } => {
+                        // 游標只轉給看得到那份文件的人
+                        let doc = presence_doc(payload);
+                        if doc.as_deref().is_none_or(|d| access.can_read(d)) {
+                            let _ = room.tx.send((me, doc, Arc::new(data.to_vec())));
+                        }
+                        continue;
                     }
-                    continue;
+                    Message::SyncStep1 { doc, .. } if !access.can_read(doc) => continue,
+                    Message::Update { doc, .. } | Message::SyncStep2 { doc, .. } if !access.can_write(doc) => {
+                        // 只能檢視（或根本看不到）：不套用、不轉播
+                        let (code, message) = if access.can_read(doc) { ("read-only", "你只能檢視這份文件，修改沒有儲存") } else { ("forbidden-doc", "你沒有這份文件的權限") };
+                        if let Err(e) = sink.send(error(code, message)).await {
+                            break Err(e.to_string());
+                        }
+                        continue;
+                    }
+                    _ => {}
                 }
                 // 正本的修改在鎖裡同步完成（SQLite 寫入很短），不跨 await
                 let outcome = {
@@ -600,11 +707,13 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                 };
                 match outcome {
                     Ok(o) => {
+                        let affected = o.applied.iter().any(|(d, _)| access.affected_by(d));
                         for (doc, update) in o.applied {
-                            let _ = room.tx.send((me, Arc::new(Message::Update { doc, update }.encode())));
+                            let _ = room.tx.send((me, Some(doc.clone()), Arc::new(Message::Update { doc, update }.encode())));
                         }
+                        // Manifest 的回應只送看得到的文件
                         let mut failed = None;
-                        for r in o.replies {
+                        for r in o.replies.into_iter().filter(|r| reply_doc(r).is_none_or(|d| access.can_read(d))) {
                             if let Err(e) = sink.send(WsMessage::Binary(r.encode().into())).await {
                                 failed = Some(e.to_string());
                                 break;
@@ -613,6 +722,13 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                         if let Some(e) = failed {
                             break Err(e);
                         }
+                        if affected {
+                            match refresh(&mut sink, &room, &mut access, role, &grants).await {
+                                Ok(true) => {}
+                                Ok(false) => break Ok(()),
+                                Err(e) => break Err(e),
+                            }
+                        }
                     }
                     Err(e) => {
                         let _ = sink.send(error("rejected", e.to_string())).await;
@@ -620,10 +736,22 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                 }
             }
             c = ctl.recv() => match c {
-                Some(Control::Role(r)) => {
-                    role = r;
-                    if let Err(e) = sink.send(access(role)).await {
-                        break Err(e.to_string());
+                Some(Control::Recompute) => {
+                    // 角色或單篇權限改了：重新查（被移除、grant 都拿掉了就斷線）
+                    match relay.accounts.access_full(&room_id, &user) {
+                        Ok((r, g)) => {
+                            role = r;
+                            grants = g;
+                            match refresh(&mut sink, &room, &mut access, role, &grants).await {
+                                Ok(true) => {}
+                                Ok(false) => break Ok(()),
+                                Err(e) => break Err(e),
+                            }
+                        }
+                        Err(e) => {
+                            let _ = sink.send(error("forbidden", e.message)).await;
+                            break Ok(());
+                        }
                     }
                 }
                 Some(Control::Close { code, message }) => {
@@ -633,9 +761,24 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                 None => break Ok(()),
             },
             out = rx.recv() => match out {
-                Ok((from, data)) if from != me => {
-                    if let Err(e) = sink.send(WsMessage::Binary(data.to_vec().into())).await {
-                        break Err(e.to_string());
+                Ok((from, doc, data)) if from != me => {
+                    // 看不到的文件不轉（訪客也收不到不知道是哪份文件的游標）
+                    let visible = match &doc {
+                        Some(d) => access.can_read(d),
+                        None => !access.guest(),
+                    };
+                    if visible {
+                        if let Err(e) = sink.send(WsMessage::Binary(data.to_vec().into())).await {
+                            break Err(e.to_string());
+                        }
+                    }
+                    // 別人改了檔案樹或資料庫：能看的文件可能變了（分享的資料夾多了一篇、資料庫多了一列）
+                    if doc.as_deref().is_some_and(|d| access.affected_by(d)) && is_update(&data) {
+                        match refresh(&mut sink, &room, &mut access, role, &grants).await {
+                            Ok(true) => {}
+                            Ok(false) => break Ok(()),
+                            Err(e) => break Err(e),
+                        }
                     }
                 }
                 Ok(_) => {}

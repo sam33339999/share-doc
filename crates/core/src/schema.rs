@@ -87,6 +87,13 @@ pub fn read_nodes(doc: &Doc) -> Vec<NodeInfo> {
     out
 }
 
+/// Database Doc 裡所有資料列的 ID（每一列的正文是另一份同 ID 的 Note Doc）。
+pub fn row_ids(doc: &Doc) -> Vec<String> {
+    let rows = doc.get_or_insert_map("rows");
+    let txn = doc.transact();
+    rows.keys(&txn).map(str::to_owned).collect()
+}
+
 /// 在檔案樹加入一個節點（給匯入和測試使用；一般情況下由 UI 透過 Yjs 寫入）。
 pub fn insert_node(txn: &mut TransactionMut, nodes: &MapRef, node: &NodeInfo) {
     let m = nodes.insert(txn, node.id.as_str(), MapPrelim::default());

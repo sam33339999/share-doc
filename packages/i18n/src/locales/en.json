@@ -361,7 +361,10 @@
     "chooseRoom": "Choose a workspace",
     "noRooms": "You don't have any workspaces on this relay yet. Ask someone to send you an invite link.",
     "unnamedRoom": "Untitled workspace",
-    "role": "Your access"
+    "role": "Your access",
+    "guest": "Guest",
+    "sharedWithMe": "Shared with you",
+    "sharedBy": "{{name}} shared “{{title}}” with you ({{role}})"
   },
   "account": {
     "title": "Account",
@@ -399,7 +402,7 @@
     "passwordChanged": "Password updated. Other devices were signed out",
     "adminInvite": "Create sign-up invite",
     "registerInviteCreated": "Sign-up invite link (single use):",
-    "readOnly": "You can only view this workspace. Changes won't be saved."
+    "readOnly": "You can only view this page. Changes won't be saved."
   },
   "members": {
     "title": "Members",
@@ -411,6 +414,25 @@
     "inviteRole": "Access after joining",
     "createInvite": "Create invite link",
     "inviteHint": "Send the link (valid for 7 days, up to 20 people). People without an account can sign up with it."
+  },
+  "share": {
+    "button": "Share",
+    "title": "Share “{{title}}”",
+    "description": "Let people who aren't members open this page (folders and databases include everything inside), or let view-only members edit it.",
+    "email": "Their email (must already have an account)",
+    "add": "Share",
+    "added": "Shared with {{name}}",
+    "removed": "Stopped sharing with {{name}}",
+    "remove": "Stop sharing",
+    "empty": "Not shared with anyone yet.",
+    "link": "Share link",
+    "linkOff": "The link is off.",
+    "linkOn": "The link is on ({{role}}). It's only shown once when created — create a new one to see it again.",
+    "createLink": "Create link",
+    "regenerate": "Create new link",
+    "revokeLink": "Turn off link",
+    "linkHint": "Anyone with the link can open this page after signing in (or signing up with it). Creating a new link disables the old one.",
+    "guestHint": "Guests only see pages shared with them and can't add, rename, or move pages."
   },
   "mode": {
     "label": "View mode",
