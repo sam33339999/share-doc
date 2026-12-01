@@ -228,6 +228,17 @@ impl WasmWorkspace {
         self.engine.refresh_keys(keys).map_err(js_err)
     }
 
+    #[wasm_bindgen(js_name = e2eeInboxPublic)]
+    pub fn e2ee_inbox_public(&self) -> Result<String, JsError> {
+        let (generation, public) = self.engine.inbox_public().map_err(js_err)?;
+        Ok(serde_json::json!({ "generation": generation, "public": public }).to_string())
+    }
+
+    #[wasm_bindgen(js_name = e2eeOpenInbox)]
+    pub fn e2ee_open_inbox(&self, generation: u32, record: &str) -> Result<String, JsError> {
+        self.engine.open_inbox(generation, record).map_err(js_err)
+    }
+
     #[wasm_bindgen(js_name = e2eeIndex)]
     pub fn e2ee_index(&mut self) -> Result<String, JsError> {
         self.engine.index(&mut self.inner).map_err(js_err)
@@ -382,6 +393,22 @@ pub fn crypto_wrap_key(public: &str, key: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = e2eeSealSnapshot)]
 pub fn e2ee_seal_snapshot(room: &str, me: &str, account: &str, workspace_key: &str, doc: &str, state: &[u8]) -> Result<Vec<u8>, JsError> {
     engine::seal_snapshot(room, me, account, workspace_key, doc, state).map_err(js_err)
+}
+
+/// 訪客上傳圖片：回傳 [Relay 上的 ID, 給收件匣的紀錄, 密文]。
+#[wasm_bindgen(js_name = e2eeSealGuestUpload)]
+pub fn e2ee_seal_guest_upload(inbox: &str, plain_id: &str, data: &[u8]) -> Result<Array, JsError> {
+    let u = engine::seal_guest_upload(inbox, plain_id, data).map_err(js_err)?;
+    let out = Array::new();
+    out.push(&JsValue::from_str(&u.relay));
+    out.push(&JsValue::from_str(&u.record));
+    out.push(&Uint8Array::from(u.sealed.as_slice()));
+    Ok(out)
+}
+
+#[wasm_bindgen(js_name = e2eeOpenGuestUpload)]
+pub fn e2ee_open_guest_upload(record: &str, sealed: &[u8]) -> Result<Vec<u8>, JsError> {
+    engine::open_guest_upload(record, sealed).map_err(js_err)
 }
 
 #[wasm_bindgen(js_name = e2eeBlobRelayIdWith)]

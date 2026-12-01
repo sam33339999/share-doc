@@ -739,6 +739,53 @@ fn item_target<'a>(item: &'a str, kind: &str) -> Option<&'a str> {
     item.split_once(':').and_then(|(_, rest)| rest.strip_prefix(kind))
 }
 
+// ───────────────────────────── 訪客上傳的圖片（收件匣） ─────────────────────────────
+
+/// 收件匣的金鑰對：從工作區金鑰衍生，只有成員算得出私鑰。訪客把上傳的圖片的金鑰包給它的公鑰。
+pub fn inbox_keys(workspace_key: &Key, generation: u32) -> AccountKeys {
+    let a = crypto::doc_key(workspace_key, generation, "\0inbox:box");
+    let b = crypto::doc_key(workspace_key, generation, "\0inbox:sign");
+    let mut raw = [0u8; 64];
+    raw[..32].copy_from_slice(&a);
+    raw[32..].copy_from_slice(&b);
+    AccountKeys::from_bytes(&raw).expect("64 bytes")
+}
+
+/// 收件匣裡的一筆（用收件匣的公鑰 seal 的 JSON）：哪張圖、在 Relay 上的哪個 ID、用哪把金鑰加密的。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InboxRecord {
+    pub plain: String,
+    pub relay: String,
+    pub key: String,
+}
+
+/// 訪客上傳圖片：用一把隨機金鑰加密（綁定明文 ID），回傳（Relay 上的 ID = 密文的 SHA-256, 密文, 給收件匣的紀錄）。
+pub fn seal_guest_upload(inbox: &PublicKeys, plain_id: &str, data: &[u8]) -> (String, Vec<u8>, Vec<u8>) {
+    use base64::Engine;
+    let key = crypto::generate_key();
+    let sealed = crypto::encrypt(&key, plain_id.as_bytes(), data);
+    let relay = crate::blob::blob_id(&sealed);
+    let record = InboxRecord { plain: plain_id.to_owned(), relay: relay.clone(), key: base64::engine::general_purpose::STANDARD.encode(key) };
+    let record = crypto::seal(inbox, &serde_json::to_vec(&record).expect("JSON"));
+    (relay, sealed, record)
+}
+
+/// 成員：打開收件匣的一筆。
+pub fn open_inbox(inbox: &AccountKeys, record: &[u8]) -> Result<InboxRecord> {
+    serde_json::from_slice(&inbox.open(record)?).map_err(|e| Error::Invalid(format!("收件匣的紀錄格式錯誤：{e}")))
+}
+
+/// 成員：用收件匣紀錄裡的金鑰解開訪客上傳的圖片。
+pub fn open_guest_upload(record: &InboxRecord, sealed: &[u8]) -> Result<Vec<u8>> {
+    use base64::Engine;
+    let key: Key = base64::engine::general_purpose::STANDARD
+        .decode(&record.key)
+        .ok()
+        .and_then(|k| k.as_slice().try_into().ok())
+        .ok_or_else(|| Error::Invalid("收件匣的金鑰格式錯誤".into()))?;
+    crypto::decrypt(&key, record.plain.as_bytes(), sealed)
+}
+
 // ───────────────────────────── blob ─────────────────────────────
 
 /// E2EE 工作區的 blob 在 Relay 上的 ID：PRF(工作區的 blob 命名金鑰, 明文的 ID)（HKDF-Expand 當 PRF 用）。

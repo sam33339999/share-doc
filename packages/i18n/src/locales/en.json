@@ -453,7 +453,7 @@
     "revokeLink": "Turn off link",
     "linkHint": "Anyone with the link can open this page after signing in (or signing up with it). Creating a new link disables the old one.",
     "guestHint": "Guests only see pages shared with them and can't add, rename, or move pages.",
-    "e2eeHint": "This workspace is end-to-end encrypted: the other person sets up an account key in their app first, then your app (or another editor's) shares this page's key with them automatically when online. Guests can't upload images in encrypted workspaces."
+    "e2eeHint": "This workspace is end-to-end encrypted: the other person sets up an account key in their app first, then your app (or another editor's) shares this page's key with them automatically when online. Images a guest pastes become visible to others once a member's app has been online."
   },
   "mode": {
     "label": "View mode",

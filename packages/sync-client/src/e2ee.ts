@@ -31,6 +31,10 @@ export interface E2eeEngine {
   guestWraps(guests: string): string
   /** 解開權限索引裡的標題，回傳 `{title, order}` 的 JSON。 */
   openMeta(doc: string, meta: string): string
+  /** 收件匣的公鑰（成員）：`{generation, public}` 的 JSON。 */
+  inboxPublic(): string
+  /** 成員：打開收件匣的一筆，回傳 `{plain, relay, key}` 的 JSON。 */
+  openInbox(generation: number, record: string): string
 }
 
 export interface NewAccount {
@@ -52,6 +56,10 @@ export interface E2eeCrypto {
   sealSnapshot(room: string, me: string, account: string, workspaceKey: string, doc: string, state: Uint8Array): Uint8Array
   blobRelayIdWith(workspaceKey: string, plainId: string): string
   sealBlobDataWith(workspaceKey: string, plainId: string, data: Uint8Array): Uint8Array
+  /** 訪客上傳圖片：用隨機金鑰加密，金鑰包給收件匣的公鑰。 */
+  sealGuestUpload(inbox: string, plainId: string, data: Uint8Array): { relay: string; record: string; sealed: Uint8Array }
+  /** 成員：用收件匣的紀錄（JSON）解開訪客上傳的圖片。 */
+  openGuestUpload(record: string, sealed: Uint8Array): Uint8Array
 }
 
 /** 帳號私鑰的儲存（依 Relay 和使用者分開）。Web 版要用 WebCrypto 解密，所以可以是 async。 */
@@ -71,6 +79,7 @@ export interface RoomKeys {
   generation: number
   rotate: boolean
   guest?: { public: string; item: string; wrapped: string }[]
+  inbox?: { generation: number; public: string } | null
   mine: { generation: number; public: string; wrapped: string }[]
   holders: { userId: string; name: string; email: string; role: string; public: string; label: string; wrapped: boolean }[]
   signers: { userId: string; public: string }[]
@@ -203,6 +212,14 @@ export interface E2eeSessionOptions {
   secret?: () => string | null
   /** 訪客拿到新的文件金鑰：重新連線，讓 Relay 再送一次剛才解不開的內容。 */
   onNewKeys?: () => void
+  /** 訪客上傳的圖片（收件匣）：Relay 上的密文（不解密）、上傳、刪除。 */
+  blobs?: {
+    downloadRaw(relayId: string): Promise<Uint8Array | null>
+    uploadRaw(relayId: string, data: Uint8Array): Promise<void>
+    deleteRaw(relayId: string): Promise<void>
+  }
+  /** 成員：把訪客上傳的圖片存進本地並用工作區金鑰重新上傳。 */
+  importBlob?: (plainId: string, mime: string, data: Uint8Array) => Promise<void>
 }
 
 /** 連線期間多久檢查一次要不要補包、換金鑰（新成員設定好金鑰、有人被移除時，不用等誰重新連線）。 */
@@ -218,6 +235,8 @@ export class E2eeSession {
   private indexTimer: ReturnType<typeof setTimeout> | null = null
   /** 上次上傳的權限索引（明文算的 hash）。 */
   private indexHash = ''
+  /** 收件匣的公鑰（訪客上傳圖片用）。 */
+  private inbox: RoomKeys['inbox'] = null
 
   constructor(private readonly opts: E2eeSessionOptions) {
     this.room = opts.config.room
@@ -240,6 +259,7 @@ export class E2eeSession {
     const secret = this.opts.secret?.() ?? (await this.opts.e2eeAccounts.secret(this.url))?.secret
     if (!secret) throw new SyncError('e2ee-locked', '這個工作區開啟了端對端加密。請先在這台裝置設定金鑰，或用恢復碼還原')
     const keys = await this.keys()
+    this.inbox = keys.inbox ?? null
     try {
       this.opts.engine.start(this.room, user.id, secret, this.loadState(), JSON.stringify(keys))
     } catch (e) {
@@ -322,6 +342,7 @@ export class E2eeSession {
    */
   async maintain(): Promise<void> {
     const keys = await this.keys()
+    this.inbox = keys.inbox ?? null
     if (this.opts.engine.generations().length === 0) {
       // 訪客
       if (this.opts.engine.refreshKeys(JSON.stringify(keys)) > 0) this.opts.onNewKeys?.()
@@ -339,9 +360,57 @@ export class E2eeSession {
     const me = keys.holders.find((h) => h.userId === this.me)
     if (keys.rotate && me?.role === 'owner') return this.rotate(keys) // 換完會重連，之後再處理訪客
     if (me?.role === 'owner' || me?.role === 'editor') {
+      await this.publishInbox(keys)
+      await this.processInbox()
       await this.uploadIndex()
       await this.wrapGuests()
     }
+  }
+
+  /** 成員：發布目前這一代的收件匣公鑰（換金鑰之後要換）。 */
+  private async publishInbox(keys: RoomKeys) {
+    if (keys.inbox?.generation === keys.generation) return
+    const inbox = JSON.parse(this.opts.engine.inboxPublic()) as { generation: number; public: string }
+    if (inbox.generation !== keys.generation) return
+    fail(await this.opts.accounts.call(this.url, 'PUT', this.path('/inbox-key'), inbox))
+    this.inbox = inbox
+  }
+
+  /** 成員：把訪客上傳到收件匣的圖片解開、存進本地、用工作區金鑰重新上傳（之後就跟一般的圖片一樣，也會包給看得到那一頁的訪客）。 */
+  private async processInbox() {
+    const blobs = this.opts.blobs
+    if (!blobs || !this.opts.importBlob) return
+    const items = fail(await this.opts.accounts.call<{ relay: string; generation: number; record: string }[]>(this.url, 'GET', this.path('/inbox')))
+    for (const it of items) {
+      try {
+        const record = this.opts.engine.openInbox(it.generation, it.record)
+        const sealed = await blobs.downloadRaw(it.relay)
+        if (sealed) {
+          const { mime, data } = unframeBlob(this.opts.crypto.openGuestUpload(record, sealed))
+          await this.opts.importBlob((JSON.parse(record) as { plain: string }).plain, mime, data)
+          await blobs.deleteRaw(it.relay).catch(() => {})
+        }
+      } catch (e) {
+        console.warn('[e2ee] 處理訪客上傳的圖片失敗', e)
+        continue // 留著下次再試（例如還沒拿到那一代的金鑰）
+      }
+      fail(await this.opts.accounts.call(this.url, 'DELETE', this.path(`/inbox/${it.relay}`)))
+    }
+  }
+
+  /**
+   * 訪客上傳圖片：沒有工作區的命名金鑰，改用隨機金鑰加密後上傳，金鑰包給收件匣；
+   * 成員的 App 上線時會用工作區金鑰重新存，之後看得到那一頁的人都拿得到。
+   */
+  async guestUpload(plainId: string, mime: string, data: Uint8Array): Promise<void> {
+    const blobs = this.opts.blobs
+    if (!blobs) throw new SyncError('e2ee', '沒有同步')
+    if (!this.inbox) this.inbox = (await this.keys()).inbox ?? null
+    const inbox = this.inbox
+    if (!inbox) throw new SyncError('e2ee-no-inbox', '還沒有成員上線過，暫時不能上傳圖片（圖片先留在這台裝置上）')
+    const u = this.opts.crypto.sealGuestUpload(inbox.public, plainId, frameBlob(mime, data))
+    await blobs.uploadRaw(u.relay, u.sealed)
+    fail(await this.opts.accounts.call(this.url, 'POST', this.path('/inbox'), { relay: u.relay, generation: inbox.generation, record: u.record }))
   }
 
   /** 依本地的檔案樹，把訪客該拿到、還沒拿到的金鑰包給他（分享的頁面、底下新增的頁面、用到的圖片、換金鑰之後的新一代）。 */

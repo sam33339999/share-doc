@@ -694,6 +694,27 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       expect((await g.host.getBlob(img.id))?.data).toEqual(png)
       ;(await g.reg.acquire('n1')).getText('body').insert(0, '[G]')
       await until(async () => (await text(a.reg, 'n1')).startsWith('[G]'), 'A 收到 G 的修改')
+
+      // G 貼上圖片：用隨機金鑰加密、金鑰放進收件匣；A 的 App 檢查時改用工作區金鑰重新存，也包給 G
+      const gpng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 4, 2])
+      const gimg = await g.host.putBlob(gpng, 'image/png')
+      ;(await g.reg.acquire('n1')).getText('body').insert(0, `![](blob:${gimg.id})`)
+      await until(async () => (await text(a.reg, 'n1')).includes(gimg.id), 'A 收到含圖片的修改')
+      await until(async () => {
+        const r = await a.host.relayCall<unknown[]>(url, 'GET', `/api/rooms/${a.ws.id}/e2ee/inbox`)
+        return r.ok && r.data.length === 1
+      }, 'G 的圖片在收件匣')
+      await a.host.setSyncConfig(null)
+      await a.connect() // 連上時檢查收件匣（平常是定期）
+      await until(async () => (await a.host.getBlob(gimg.id))?.data.join() === gpng.join(), 'A 拿到 G 上傳的圖片', 15000)
+      await until(async () => {
+        const r = await a.host.relayCall<unknown[]>(url, 'GET', `/api/rooms/${a.ws.id}/e2ee/inbox`)
+        return r.ok && r.data.length === 0
+      }, '收件匣清空')
+      await until(async () => {
+        const r = await a.host.relayCall<{ has: string[] }[]>(url, 'GET', `/api/rooms/${a.ws.id}/e2ee/guests`)
+        return r.ok && r.data[0]!.has.some((i) => i.endsWith(`:blob:${gimg.id}`))
+      }, 'G 的圖片金鑰包給 G', 15000)
       for (const d of [a, g]) await d.host.setSyncConfig(null)
     }, 60_000)
 

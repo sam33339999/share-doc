@@ -42,6 +42,13 @@ pub struct RoomKeysJson {
     pub guest: Vec<GuestItemJson>,
 }
 
+/// 訪客上傳圖片的結果：Relay 上的 ID、密文、給收件匣的紀錄（base64）。
+pub struct GuestUpload {
+    pub relay: String,
+    pub sealed: Vec<u8>,
+    pub record: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct GuestItemJson {
     pub public: String,
@@ -259,6 +266,22 @@ impl SyncEngine {
         e2ee::open_blob_keyed(|g| keys.get(&g).copied(), plain_id, sealed)
     }
 
+    /// 收件匣的公鑰（成員；目前這一代），回傳（世代, base64）。
+    pub fn inbox_public(&self) -> Result<(u32, String)> {
+        let s = self.session.as_ref().filter(|s| s.is_member()).ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        let g = s.generation();
+        let wk = s.workspace_key(g).ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        Ok((g, b64(&e2ee::inbox_keys(&wk, g).public().to_bytes())))
+    }
+
+    /// 成員：打開收件匣的一筆（`generation` 是訪客包的時候的收件匣世代），回傳 InboxRecord 的 JSON。
+    pub fn open_inbox(&self, generation: u32, record: &str) -> Result<String> {
+        let s = self.session.as_ref().filter(|s| s.is_member()).ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        let wk = s.workspace_key(generation).ok_or_else(|| Error::Invalid(format!("沒有第 {generation} 代的工作區金鑰")))?;
+        let r = e2ee::open_inbox(&e2ee::inbox_keys(&wk, generation), &unb64(record)?)?;
+        Ok(serde_json::to_string(&r).expect("JSON"))
+    }
+
     /// 權限索引（成員）：檔案樹的節點和資料庫的列，節點附上加密的標題和排序。回傳 `{hash, entries}`。
     pub fn index(&self, ws: &mut Workspace) -> Result<String> {
         use crate::schema::{read_nodes, row_ids, NodeKind, WORKSPACE_DOC};
@@ -439,6 +462,19 @@ pub fn seal_snapshot(room: &str, me: &str, account: &str, workspace_key: &str, d
     let mut s = Session::new(room, me, AccountKeys::from_bytes(&unb64(account)?)?, b"");
     s.add_workspace_key(1, key32(workspace_key)?);
     Ok(Message::Snapshot { doc: doc.to_owned(), upto: 1, sealed: s.seal_snapshot(doc, state)? }.encode())
+}
+
+/// 訪客上傳圖片：`inbox` 是收件匣的公鑰（base64）。
+pub fn seal_guest_upload(inbox: &str, plain_id: &str, data: &[u8]) -> Result<GuestUpload> {
+    let pk = PublicKeys::from_bytes(&unb64(inbox)?)?;
+    let (relay, sealed, record) = e2ee::seal_guest_upload(&pk, plain_id, data);
+    Ok(GuestUpload { relay, sealed, record: b64(&record) })
+}
+
+/// 成員：用收件匣紀錄（InboxRecord 的 JSON）解開訪客上傳的圖片。
+pub fn open_guest_upload(record: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+    let r: e2ee::InboxRecord = serde_json::from_str(record).map_err(|e| Error::Invalid(format!("收件匣的紀錄格式錯誤：{e}")))?;
+    e2ee::open_guest_upload(&r, sealed)
 }
 
 /// 從明文轉換時用：blob 的 Relay ID 和第 1 代的密文。

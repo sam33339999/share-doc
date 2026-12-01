@@ -40,6 +40,9 @@ pub fn routes() -> Router<Arc<Relay>> {
         .route("/api/rooms/{room}/e2ee/wrap", post(wrap_keys))
         .route("/api/rooms/{room}/e2ee/rotate", post(rotate))
         .route("/api/rooms/{room}/e2ee/index", put(put_index))
+        .route("/api/rooms/{room}/e2ee/inbox-key", put(set_inbox_key))
+        .route("/api/rooms/{room}/e2ee/inbox", get(inbox).post(put_inbox))
+        .route("/api/rooms/{room}/e2ee/inbox/{relay}", axum::routing::delete(delete_inbox))
         .route("/api/rooms/{room}/e2ee/guests", get(guests))
         .route("/api/rooms/{room}/e2ee/guests/{user}", post(put_guest_keys))
         .route("/api/rooms/{room}/e2ee/begin", post(begin))
@@ -122,6 +125,28 @@ async fn rotate(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room):
 
 async fn put_index(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>, Json(b): Json<Vec<crate::keys::IndexIn>>) -> Response {
     authed(relay, &headers, move |r, user| r.accounts.put_index(&room, &user, &b).map(|_| json!({}))).await
+}
+
+#[derive(Deserialize)]
+struct InboxKeyBody {
+    generation: u32,
+    public: String,
+}
+
+async fn set_inbox_key(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>, Json(b): Json<InboxKeyBody>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.set_inbox_key(&room, &user, b.generation, &b.public).map(|_| json!({}))).await
+}
+
+async fn inbox(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.inbox(&room, &user)).await
+}
+
+async fn put_inbox(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>, Json(b): Json<crate::keys::InboxItem>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.put_inbox(&room, &user, &b).map(|_| json!({}))).await
+}
+
+async fn delete_inbox(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, id)): Path<(String, String)>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.delete_inbox(&room, &user, &id).map(|_| json!({}))).await
 }
 
 async fn guests(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>) -> Response {

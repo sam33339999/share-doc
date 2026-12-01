@@ -31,6 +31,11 @@ export const nativeCrypto: E2eeCrypto = {
   sealSnapshot: (room, me, account, wk, doc, state) => new Uint8Array(native.e2eeSealSnapshot(room, me, account, wk, doc, buf(state))),
   blobRelayIdWith: (wk, id) => native.e2eeBlobRelayIdWith(wk, id),
   sealBlobDataWith: (wk, id, data) => new Uint8Array(native.e2eeSealBlobDataWith(wk, id, buf(data))),
+  sealGuestUpload: (inbox, id, data) => {
+    const u = native.e2eeSealGuestUpload(inbox, id, buf(data))
+    return { relay: u.relay, record: u.record, sealed: new Uint8Array(u.sealed) }
+  },
+  openGuestUpload: (record, sealed) => new Uint8Array(native.e2eeOpenGuestUpload(record, buf(sealed))),
 }
 
 /** 存 token 之類的機密。Electron 用 safeStorage（系統鑰匙圈）加密；測試用記憶體。 */
@@ -542,6 +547,8 @@ export class DesktopBackend {
       index: () => ws.e2eeIndex(),
       guestWraps: (guests) => ws.e2eeGuestWraps(guests),
       openMeta: (doc, meta) => ws.e2eeOpenMeta(doc, meta),
+      inboxPublic: () => ws.e2eeInboxPublic(),
+      openInbox: (g, record) => ws.e2eeOpenInbox(g, record),
     }
     // E2EE 的同步狀態（收到第幾筆、哪些文件有沒送出的修改）存在工作區資料夾
     const statePath = join(dir, 'e2ee-state.json')
@@ -557,6 +564,15 @@ export class DesktopBackend {
         renameSync(`${statePath}.tmp`, statePath)
       },
       secret: this.opts.e2eeKey ? () => this.opts.e2eeKey ?? null : undefined,
+      blobs: {
+        downloadRaw: (id) => this.blobs?.downloadRaw(id) ?? Promise.resolve(null),
+        uploadRaw: async (id, data) => this.blobs?.uploadRaw(id, data),
+        deleteRaw: async (id) => this.blobs?.deleteRaw(id),
+      },
+      importBlob: async (id, mime, data) => {
+        if (ws.putBlob(buf(data), mime).id !== id) throw new Error(`訪客上傳的圖片內容跟 ID 不符：${id}`)
+        await this.blobs?.upload(id, mime, data)
+      },
       // 訪客拿到新的文件金鑰：重新連線，Relay 會再送一次剛才解不開的內容
       onNewKeys: () =>
         setTimeout(() => {
@@ -604,7 +620,11 @@ export class DesktopBackend {
       },
       referenced: () => ws.referencedBlobs(),
       unused: () => ws.unusedBlobs(),
-    }, { token: () => this.accounts.token(config.url), cipher: () => (this.syncState.e2ee ? cipher : null) })
+    }, {
+      token: () => this.accounts.token(config.url),
+      cipher: () => (this.syncState.e2ee ? cipher : null),
+      uploadUnmapped: (id, b) => e2ee.guestUpload(id, b.mime, b.data),
+    })
     this.sync.start()
   }
 
@@ -652,7 +672,9 @@ export class DesktopBackend {
   async putBlob(data: Uint8Array, mime: string): Promise<BlobRef> {
     const ref = this.ws().putBlob(Buffer.from(data.buffer, data.byteOffset, data.byteLength), mime)
     if (this.blobs && this.syncState.state === 'online') {
-      await withTimeout(this.blobs.upload(ref.id, mime, data).catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
+      // E2EE 的訪客沒有工作區的命名金鑰：走收件匣（見 E2eeSession.guestUpload）
+      const up = this.syncState.e2ee && this.syncState.guest && this.e2ee ? this.e2ee.guestUpload(ref.id, mime, data) : this.blobs.upload(ref.id, mime, data)
+      await withTimeout(up.catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
     }
     return ref
   }

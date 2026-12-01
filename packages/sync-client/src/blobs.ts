@@ -50,6 +50,11 @@ export interface BlobCipher {
 export interface BlobSyncOptions {
   /** E2EE 的工作區：加密之後才上傳（連上之後才知道是不是 E2EE，所以是函式；明文時回傳 null）。 */
   cipher?: () => BlobCipher | null
+  /**
+   * E2EE 的訪客：本地有、文件用得到、但沒有 Relay 上的 ID（自己貼的圖，還沒有成員重新存過）。
+   * 交給 Host 走收件匣上傳（見 E2eeSession.guestUpload）。
+   */
+  uploadUnmapped?: (id: string, blob: LocalBlob) => Promise<void>
   fetch?: typeof fetch
   /** 登入 token（Relay 的 blob API 要登入）。 */
   token?: () => string | null
@@ -101,6 +106,24 @@ export class BlobSync {
       this.uploads.set(id, p)
     }
     return p
+  }
+
+  /** 直接上傳已經加密好的內容（E2EE 訪客上傳的圖片：ID 是密文的雜湊）。 */
+  async uploadRaw(relayId: string, data: Uint8Array) {
+    await this.uploadWhole(relayId, 'application/octet-stream', data)
+  }
+
+  /** 直接下載 Relay 上的內容（不解密）；沒有就回傳 null。 */
+  async downloadRaw(relayId: string): Promise<Uint8Array | null> {
+    const res = await this.f(`${this.base}/${relayId}`)
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`下載 blob 失敗（${res.status}）`)
+    return new Uint8Array(await res.arrayBuffer())
+  }
+
+  async deleteRaw(relayId: string) {
+    const res = await this.f(`${this.base}/${relayId}`, { method: 'DELETE' })
+    if (!res.ok && res.status !== 404) throw new Error(`刪除 Relay 上的 blob 失敗（${res.status}）`)
   }
 
   /** Relay 上的 ID（E2EE 的工作區跟本地的不一樣）。 */
@@ -198,14 +221,30 @@ export class BlobSync {
     const wanted = this.local.referenced ? new Set(await this.local.referenced()) : null
     // 以本地（明文）的 ID 表示 Relay 上有哪些。E2EE：Relay 的 ID 認不出是哪張，只能從本地有的和文件用到的去對
     let remote: Set<string>
+    const unmapped = new Set<string>()
     if (this.opts.cipher?.()) {
-      remote = new Set([...mine, ...(wanted ?? [])].filter((id) => listed.has(this.rid(id))))
+      remote = new Set(
+        [...mine, ...(wanted ?? [])].filter((id) => {
+          try {
+            return listed.has(this.rid(id))
+          } catch {
+            unmapped.add(id) // 訪客：沒有這張圖的 Relay ID
+            return false
+          }
+        }),
+      )
     } else remote = listed
     for (const id of remote) this.remote.add(id)
     let failed: unknown = null
     for (const id of mine) {
       if (this.disposed) return
       if (remote.has(id) || unused.has(id)) continue
+      if (unmapped.has(id)) {
+        // 訪客自己貼的圖：文件用得到的才走收件匣上傳
+        const b = this.opts.uploadUnmapped && (!wanted || wanted.has(id)) ? await this.local.get(id) : null
+        if (b) await this.opts.uploadUnmapped!(id, b).catch((e) => (failed ??= e))
+        continue
+      }
       const b = await this.local.get(id)
       // 一個傳失敗（例如太大）不要擋住其他的
       if (b) await this.upload(id, b.mime, b.data).catch((e) => (failed ??= e))
@@ -214,6 +253,7 @@ export class BlobSync {
       if (this.disposed) return
       if (!mine.has(id) && (!wanted || wanted.has(id))) await this.download(id).catch((e) => (failed ??= e))
     }
+    void unmapped
     if (failed) throw failed
   }
 

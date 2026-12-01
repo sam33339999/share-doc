@@ -467,3 +467,21 @@ fn guest_reads_and_writes_only_shared_docs() {
     assert_eq!(g.s.open_meta("n1", &meta).unwrap(), br#"{"title":"T"}"#);
     assert!(g.s.open_meta("n2", &a.s.seal_meta("n2", b"{}").unwrap()).is_err());
 }
+
+#[test]
+fn guest_upload_through_inbox() {
+    let inbox = inbox_keys(&wk(), 1);
+    assert_eq!(inbox.public(), inbox_keys(&wk(), 1).public(), "成員算得出同一把");
+    assert_ne!(inbox.public(), inbox_keys(&wk(), 2).public());
+    let plain = crate::blob::blob_id(b"guest png");
+    let (relay, sealed, record) = seal_guest_upload(&inbox.public(), &plain, b"guest png");
+    assert_eq!(relay, crate::blob::blob_id(&sealed));
+    assert!(!sealed.windows(5).any(|w| w == b"guest"));
+    let r = open_inbox(&inbox, &record).unwrap();
+    assert_eq!((r.plain.as_str(), r.relay.as_str()), (plain.as_str(), relay.as_str()));
+    assert_eq!(open_guest_upload(&r, &sealed).unwrap(), b"guest png");
+    assert!(open_inbox(&inbox_keys(&wk(), 2), &record).is_err(), "別代的收件匣打不開");
+    let mut other = r.clone();
+    other.plain = crate::blob::blob_id(b"x");
+    assert!(open_guest_upload(&other, &sealed).is_err(), "綁定明文 ID");
+}

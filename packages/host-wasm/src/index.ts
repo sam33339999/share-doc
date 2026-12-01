@@ -9,7 +9,7 @@ import {
   type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
-  cryptoFingerprint, cryptoNewAccount, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
+  cryptoFingerprint, cryptoNewAccount, e2eeOpenGuestUpload, e2eeSealGuestUpload, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
   isValidDocId, planImport, WasmWorkspace,
 } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
@@ -28,6 +28,11 @@ const wasmCrypto: E2eeCrypto = {
   sealSnapshot: (room, me, account, wk, doc, state) => e2eeSealSnapshot(room, me, account, wk, doc, state),
   blobRelayIdWith: (wk, id) => e2eeBlobRelayIdWith(wk, id),
   sealBlobDataWith: (wk, id, data) => e2eeSealBlobDataWith(wk, id, data),
+  sealGuestUpload: (inbox, id, data) => {
+    const [relay, record, sealed] = e2eeSealGuestUpload(inbox, id, data) as [string, string, Uint8Array]
+    return { relay, record, sealed }
+  },
+  openGuestUpload: (record, sealed) => e2eeOpenGuestUpload(record, sealed),
 }
 
 /** 跟 Rust 端（crates/core/src/workspace.rs）一致：累積多少筆 update 後合併成快照。 */
@@ -104,6 +109,8 @@ class OpenWorkspace {
       index: () => ws.e2eeIndex(),
       guestWraps: (guests) => ws.e2eeGuestWraps(guests),
       openMeta: (doc, meta) => ws.e2eeOpenMeta(doc, meta),
+      inboxPublic: () => ws.e2eeInboxPublic(),
+      openInbox: (g, record) => ws.e2eeOpenInbox(g, record),
     }
   }
 
@@ -497,6 +504,15 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       crypto: wasmCrypto,
       loadState: () => w.e2eeState,
       saveState: (state) => w.saveE2eeState(state),
+      blobs: {
+        downloadRaw: (id) => blobs?.downloadRaw(id) ?? Promise.resolve(null),
+        uploadRaw: async (id, data) => blobs?.uploadRaw(id, data),
+        deleteRaw: async (id) => blobs?.deleteRaw(id),
+      },
+      importBlob: async (id, mime, data) => {
+        if ((await w.putBlob(data, mime)).id !== id) throw new Error(`訪客上傳的圖片內容跟 ID 不符：${id}`)
+        await blobs?.upload(id, mime, data)
+      },
       // 訪客拿到新的文件金鑰：重新連線，Relay 會再送一次剛才解不開的內容
       onNewKeys: () =>
         setTimeout(() => {
@@ -528,7 +544,11 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         if (s.state === 'online') b.reconcile().catch((e) => console.warn('[blob] 補齊失敗', e))
       },
     })
-    const b = (blobs = new BlobSync(config, w.blobStore(), { token: () => accounts.token(config.url), cipher: () => (syncState.e2ee ? cipher : null) }))
+    const b = (blobs = new BlobSync(config, w.blobStore(), {
+      token: () => accounts.token(config.url),
+      cipher: () => (syncState.e2ee ? cipher : null),
+      uploadUnmapped: (id, blob) => session.guestUpload(id, blob.mime, blob.data),
+    }))
     w.fetchMissing = (id) => b.download(id)
     sync.start()
   }
@@ -741,7 +761,9 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       const ref = await (await ws()).putBlob(data, mime)
       // 同步中的話順便上傳（最多等 10 秒，失敗的話下次補齊時再傳）
       if (blobs && syncState.state === 'online') {
-        await withTimeout(blobs.upload(ref.id, mime, data).catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
+        // E2EE 的訪客沒有工作區的命名金鑰：走收件匣（見 E2eeSession.guestUpload）
+        const up = syncState.e2ee && syncState.guest && e2ee ? e2ee.guestUpload(ref.id, mime, data) : blobs.upload(ref.id, mime, data)
+        await withTimeout(up.catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
       }
       return ref
     },

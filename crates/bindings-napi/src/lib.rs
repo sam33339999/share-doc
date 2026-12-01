@@ -355,6 +355,19 @@ impl NativeWorkspace {
         self.engine().refresh_keys(&keys).map_err(to_napi)
     }
 
+    /// 收件匣的公鑰（成員）：`{generation, public}` 的 JSON。
+    #[napi(js_name = "e2eeInboxPublic")]
+    pub fn e2ee_inbox_public(&self) -> Result<String> {
+        let (generation, public) = self.engine().inbox_public().map_err(to_napi)?;
+        Ok(serde_json::json!({ "generation": generation, "public": public }).to_string())
+    }
+
+    /// 成員：打開收件匣的一筆，回傳 `{plain, relay, key}` 的 JSON。
+    #[napi(js_name = "e2eeOpenInbox")]
+    pub fn e2ee_open_inbox(&self, generation: u32, record: String) -> Result<String> {
+        self.engine().open_inbox(generation, &record).map_err(to_napi)
+    }
+
     /// 權限索引 `{hash, entries}` 的 JSON（成員）。
     #[napi(js_name = "e2eeIndex")]
     pub fn e2ee_index(&self) -> Result<String> {
@@ -497,6 +510,26 @@ pub fn crypto_wrap_key(public: String, key: String) -> Result<String> {
 #[napi(js_name = "e2eeSealSnapshot")]
 pub fn e2ee_seal_snapshot(room: String, me: String, account: String, workspace_key: String, doc: String, state: Buffer) -> Result<Buffer> {
     Ok(engine::seal_snapshot(&room, &me, &account, &workspace_key, &doc, &state).map_err(to_napi)?.into())
+}
+
+#[napi(object)]
+pub struct JsGuestUpload {
+    pub relay: String,
+    pub record: String,
+    pub sealed: Buffer,
+}
+
+/// 訪客上傳圖片：用隨機金鑰加密，金鑰包給收件匣的公鑰。
+#[napi(js_name = "e2eeSealGuestUpload")]
+pub fn e2ee_seal_guest_upload(inbox: String, plain_id: String, data: Buffer) -> Result<JsGuestUpload> {
+    let u = engine::seal_guest_upload(&inbox, &plain_id, &data).map_err(to_napi)?;
+    Ok(JsGuestUpload { relay: u.relay, record: u.record, sealed: u.sealed.into() })
+}
+
+/// 成員：用收件匣的紀錄（JSON）解開訪客上傳的圖片。
+#[napi(js_name = "e2eeOpenGuestUpload")]
+pub fn e2ee_open_guest_upload(record: String, sealed: Buffer) -> Result<Buffer> {
+    Ok(engine::open_guest_upload(&record, &sealed).map_err(to_napi)?.into())
 }
 
 /// 從明文轉換：blob 在 Relay 上的 ID（用第 1 代的工作區金鑰）。

@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS e2ee_index (
   meta BLOB,
   PRIMARY KEY (room, doc)
 );
+CREATE TABLE IF NOT EXISTS blob_inbox (
+  room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  relay TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  record BLOB NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY (room, relay)
+);
 CREATE TABLE IF NOT EXISTS guest_keys (
   room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -62,6 +70,10 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), String> {
     }
     if !has("rotate")? {
         conn.execute_batch("ALTER TABLE rooms ADD COLUMN rotate INTEGER NOT NULL DEFAULT 0").map_err(|e| e.to_string())?;
+    }
+    // v0.18：訪客上傳圖片用的收件匣公鑰
+    if !has("inbox_public")? {
+        conn.execute_batch("ALTER TABLE rooms ADD COLUMN inbox_public BLOB; ALTER TABLE rooms ADD COLUMN inbox_generation INTEGER NOT NULL DEFAULT 0").map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -150,6 +162,21 @@ pub struct RoomKeys {
     pub signers: Vec<Signer>,
     /// 訪客：包給自己的文件和圖片金鑰（v0.15）。
     pub guest: Vec<GuestItem>,
+    /// 收件匣的公鑰（訪客上傳圖片用；還沒有成員發布時是 null）。
+    pub inbox: Option<InboxKey>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InboxKey {
+    pub generation: u32,
+    pub public: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InboxItem {
+    pub relay: String,
+    pub generation: u32,
+    pub record: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -310,7 +337,12 @@ impl Accounts {
             .map_err(db_err)?;
         // 訪客看不到成員清單（只需要驗證簽章用的公鑰）
         let holders = if member { holders } else { vec![] };
-        Ok(RoomKeys { generation, rotate: rotate && generation > 0 && member, mine, holders, signers, guest })
+        let inbox: Option<(u32, Vec<u8>)> = conn
+            .query_row("SELECT inbox_generation, inbox_public FROM rooms WHERE id = ?1 AND inbox_public IS NOT NULL", [room], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(db_err)?;
+        let inbox = inbox.map(|(generation, p)| InboxKey { generation, public: b64(&p) });
+        Ok(RoomKeys { generation, rotate: rotate && generation > 0 && member, mine, holders, signers, guest, inbox })
     }
 
     /// 檢查並寫入包好的金鑰：對象要是目前的成員、公鑰要是他現在的。
@@ -396,6 +428,61 @@ impl Accounts {
         tx.execute("UPDATE rooms SET generation = 1, rotate = 0 WHERE id = ?1", [room]).map_err(db_err)?;
         tx.commit().map_err(db_err)?;
         self.changed(Change::Rekey { room: room.into() });
+        Ok(())
+    }
+
+    /// 發布收件匣的公鑰（可以編輯以上的成員；要是目前這一代）。
+    pub fn set_inbox_key(&self, room: &str, user: &User, generation: u32, public: &str) -> R<()> {
+        self.require(room, user, Role::Editor)?;
+        let public = unb64(public, "公鑰")?;
+        check_public(&public)?;
+        let conn = self.db();
+        let current: u32 = conn.query_row("SELECT generation FROM rooms WHERE id = ?1", [room], |r| r.get(0)).map_err(db_err)?;
+        if current == 0 || generation != current {
+            return Err(AuthError::new("stale-key", format!("目前是第 {current} 代金鑰")));
+        }
+        conn.execute("UPDATE rooms SET inbox_public = ?2, inbox_generation = ?3 WHERE id = ?1", params![room, public, generation]).map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 訪客上傳了一張圖：可以編輯的人（成員或有「可以編輯」單篇權限的訪客）才能放。
+    pub fn put_inbox(&self, room: &str, user: &User, item: &InboxItem) -> R<()> {
+        let can = self.role(room, user)?.is_some_and(Role::can_write) || self.grants_for(room, &user.id)?.iter().any(|(_, r)| r.can_write());
+        if !can {
+            return Err(AuthError::new("forbidden", "需要可以編輯的權限"));
+        }
+        if !sd_core::blob::is_valid_blob_id(&item.relay) {
+            return Err(AuthError::new("bad-id", "blob ID 是 64 個十六進位字元"));
+        }
+        let record = unb64(&item.record, "紀錄")?;
+        if record.len() > 4096 {
+            return Err(AuthError::new("bad-key", "紀錄太大"));
+        }
+        self.db()
+            .execute(
+                "INSERT OR REPLACE INTO blob_inbox (room, relay, generation, record, created) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![room, item.relay, item.generation, record, now_ms()],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 收件匣（可以編輯以上的成員：他們的 App 把圖片改用工作區金鑰重新存）。
+    pub fn inbox(&self, room: &str, user: &User) -> R<Vec<InboxItem>> {
+        self.require(room, user, Role::Editor)?;
+        let conn = self.db();
+        let mut st = conn.prepare("SELECT relay, generation, record FROM blob_inbox WHERE room = ?1 ORDER BY created").map_err(db_err)?;
+        let rows = st
+            .query_map([room], |r| Ok(InboxItem { relay: r.get(0)?, generation: r.get(1)?, record: b64(&r.get::<_, Vec<u8>>(2)?) }))
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        Ok(rows)
+    }
+
+    pub fn delete_inbox(&self, room: &str, user: &User, relay: &str) -> R<()> {
+        self.require(room, user, Role::Editor)?;
+        self.db().execute("DELETE FROM blob_inbox WHERE room = ?1 AND relay = ?2", [room, relay]).map_err(db_err)?;
         Ok(())
     }
 
