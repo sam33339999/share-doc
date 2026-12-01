@@ -525,6 +525,8 @@ async fn backup_of_encrypted_room_keeps_keys() {
     let dir2 = tempfile::tempdir().unwrap();
     let (url2, _s2) = start(dir2.path()).await;
     let (ta2, ida2) = signup(&url2, "a@example.com").await;
+    let (st, _) = raw(&url2, "POST", "/api/rooms/import?room=other", &ta2, &backup).await;
+    assert_eq!(st, 400, "加密的工作區不能換 ID");
     let (st, _) = raw(&url2, "POST", "/api/rooms/import", &ta2, &backup).await;
     assert_eq!(st, 200);
     let (_, mine) = api(&url2, "GET", "/api/keys", &ta2, "").await;

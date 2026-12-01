@@ -27,6 +27,8 @@ export async function moveToRelay(accounts: RelayAccounts, from: SyncConfig, to:
   const src = encodeURIComponent(from.room)
   const keys = fail(await accounts.call<{ generation: number }>(from.url, 'GET', `/api/rooms/${src}/e2ee`))
   if (keys.generation > 0) {
+    // 密文和簽章綁定了 room ID，換了 ID 就解不開
+    if (room !== from.room) throw new SyncError('e2ee-room-id', '端對端加密的工作區搬家時不能換 ID')
     const old = fail(await accounts.call<MyKeys>(from.url, 'GET', '/api/keys'))
     const mine = old.keys.find((k) => k.label === 'account' && k.current)
     if (mine && old.backup) {

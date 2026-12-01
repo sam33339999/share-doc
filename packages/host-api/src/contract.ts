@@ -835,16 +835,14 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       await until(async () => (await text(b.reg, 'n1')).includes('要搬家的內容'), 'B 從新的 room 拿到內容')
       expect((await b.host.getBlob(img.id))?.data).toEqual(png)
 
-      // 加密的工作區也能搬（同一把帳號金鑰）
+      // 加密的工作區：內容綁定了 room ID，搬家時不能換 ID（搬到另一台 Relay 用同一個 ID 見 Relay 的整合測試）
       expect((await a.host.e2eeSetup(url)).ok).toBe(true)
       await a.online()
       expect((await a.host.e2eeEnable()).ok).toBe(true)
       await until(() => a.statuses.at(-1)?.e2ee === 1 && a.statuses.at(-1)?.state === 'online', 'A 用 E2EE 連上', 15000)
-      await b.host.setSyncConfig(null)
       const moved2 = await a.host.relayMove(url, `${a.ws.id}-e2ee`)
-      expect(moved2.ok, moved2.ok ? '' : moved2.message).toBe(true)
-      await until(() => a.statuses.at(-1)?.e2ee === 1 && a.statuses.at(-1)?.state === 'online', 'A 在新的 room 用 E2EE 連上', 15000)
-      expect(await text(a.reg, 'n1')).toContain('要搬家的內容')
+      expect(!moved2.ok && moved2.code).toBe('e2ee-room-id')
+      expect(await a.host.getSyncConfig()).toEqual({ url, room: `${a.ws.id}-moved` })
       for (const d of [a, b]) await d.host.setSyncConfig(null)
     }, 60_000)
 

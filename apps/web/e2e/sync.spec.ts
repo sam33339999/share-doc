@@ -147,7 +147,7 @@ test('共編游標：兩個瀏覽器打開同一篇，看得到對方的頭像�
   await a.getByTestId('note-title').fill('一起寫')
   await a.getByTestId('note-title').press('Enter')
   // WebKit：新筆記的編輯器剛打開時一口氣打完，換行後的第一個字偶爾會跑到行尾；分開打、先確認自己的內容
-  await expect(editor(a)).toBeFocused()
+  await focusedEditor(a)
   await a.keyboard.type('第一行')
   await a.keyboard.press('Enter')
   await a.waitForTimeout(100)

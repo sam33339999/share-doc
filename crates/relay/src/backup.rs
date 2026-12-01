@@ -378,6 +378,10 @@ impl Relay {
             meta
         };
         let room = room.unwrap_or(&meta.room).to_owned();
+        // E2EE：密文和簽章綁定了 room ID（aad），換了 ID 就解不開、驗不過
+        if meta.generation > 0 && room != meta.room {
+            return Err(fail("e2ee-room-id", "端對端加密的工作區還原時不能換 ID（內容綁定了原本的 ID）"));
+        }
         if !sd_core::workspace::is_valid_doc_id(&room) {
             return Err(fail("bad-room", "room ID 只能有英數字、-、_、:"));
         }
