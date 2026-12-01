@@ -242,6 +242,12 @@ impl NativeWorkspace {
         serde_json::to_string(&links).map_err(|e| napi::Error::from_reason(e.to_string()))
     }
 
+    /// 搜尋索引有變的話存進 SQLite（下次開啟時只重建改過的文件）。有存的話回傳 true。
+    #[napi]
+    pub fn save_search_index(&self) -> Result<bool> {
+        self.ws().save_search_index().map_err(to_napi)
+    }
+
     // ── 同步（協定在 sd-core::sync；WebSocket 由 JS 負責） ──
 
     /// 連線後的第一則訊息。

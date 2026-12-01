@@ -1,5 +1,6 @@
 //! SQLite 實作的 [`sd_core::Store`]（桌面版使用）。
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -32,7 +33,13 @@ CREATE TABLE IF NOT EXISTS updates (
 CREATE INDEX IF NOT EXISTS updates_doc ON updates (doc_id, seq);
 CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS blob_orphans (id TEXT PRIMARY KEY, since INTEGER NOT NULL);
+-- 每份文件的修改計數（寫 update 或快照時加一）：搜尋索引用來判斷哪些文件在上次存索引之後改過
+CREATE TABLE IF NOT EXISTS doc_revs (doc_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
+-- 上次存下來的搜尋索引（只有一列）
+CREATE TABLE IF NOT EXISTS search_index (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
 "#;
+
+const BUMP_REV: &str = "INSERT INTO doc_revs (doc_id, rev) VALUES (?1, 1) ON CONFLICT(doc_id) DO UPDATE SET rev = rev + 1";
 
 /// 資料庫格式版本；之後要改格式時用來做遷移。
 pub const FORMAT_VERSION: &str = "1";
@@ -85,17 +92,19 @@ impl Store for SqliteStore {
     }
 
     fn append_update(&mut self, doc_id: &str, update: &[u8]) -> Result<u64> {
-        self.conn
-            .prepare_cached("INSERT INTO updates (doc_id, data) VALUES (?1, ?2)")
+        // update 和修改計數要一起寫進去：只寫了 update 的話，下次開啟時搜尋索引不知道這份文件改過
+        let tx = self.conn.transaction().map_err(err)?;
+        tx.prepare_cached("INSERT INTO updates (doc_id, data) VALUES (?1, ?2)")
             .map_err(err)?
             .execute(params![doc_id, update])
             .map_err(err)?;
-        let n: i64 = self
-            .conn
+        tx.prepare_cached(BUMP_REV).map_err(err)?.execute([doc_id]).map_err(err)?;
+        let n: i64 = tx
             .prepare_cached("SELECT COUNT(*) FROM updates WHERE doc_id = ?1")
             .map_err(err)?
             .query_row([doc_id], |r| r.get(0))
             .map_err(err)?;
+        tx.commit().map_err(err)?;
         Ok(n as u64)
     }
 
@@ -108,6 +117,7 @@ impl Store for SqliteStore {
         )
         .map_err(err)?;
         tx.execute("DELETE FROM updates WHERE doc_id = ?1", [doc_id]).map_err(err)?;
+        tx.execute(BUMP_REV, [doc_id]).map_err(err)?;
         tx.commit().map_err(err)
     }
 
@@ -183,6 +193,23 @@ impl Store for SqliteStore {
         while rows.next().map_err(err)?.is_some() {}
         Ok(())
     }
+
+    fn doc_revisions(&self) -> Result<Option<HashMap<String, u64>>> {
+        let mut stmt = self.conn.prepare("SELECT doc_id, rev FROM doc_revs").map_err(err)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))).map_err(err)?;
+        Ok(Some(rows.collect::<std::result::Result<_, _>>().map_err(err)?))
+    }
+
+    fn load_search_index(&self) -> Result<Option<Vec<u8>>> {
+        self.conn.query_row("SELECT data FROM search_index WHERE id = 1", [], |r| r.get(0)).optional().map_err(err)
+    }
+
+    fn save_search_index(&mut self, data: &[u8]) -> Result<()> {
+        self.conn
+            .execute("INSERT INTO search_index (id, data) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET data = excluded.data", [data])
+            .map_err(err)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -239,6 +266,29 @@ mod tests {
         let after = std::fs::metadata(&path).unwrap().len();
         assert!(after + 3 * 1024 * 1024 < before, "新的資料庫刪掉之後檔案會變小：{before} → {after}");
         assert_eq!(s.list_blobs().unwrap(), vec!["small".to_string()]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn revisions_and_search_index() {
+        let dir = tempfile_dir("revs");
+        let path = dir.join("ws.sqlite");
+        {
+            let mut s = SqliteStore::open(&path).unwrap();
+            assert!(s.doc_revisions().unwrap().unwrap().is_empty());
+            assert_eq!(s.load_search_index().unwrap(), None);
+            s.append_update("a", b"1").unwrap();
+            s.append_update("a", b"2").unwrap();
+            s.append_update("b", b"x").unwrap();
+            s.save_search_index(b"idx1").unwrap();
+            s.save_search_index(b"idx2").unwrap();
+        }
+        let mut s = SqliteStore::open(&path).unwrap();
+        let revs = s.doc_revisions().unwrap().unwrap();
+        assert_eq!((revs["a"], revs["b"]), (2, 1));
+        s.write_snapshot("a", b"S").unwrap();
+        assert_eq!(s.doc_revisions().unwrap().unwrap()["a"], 3, "寫快照也算改過");
+        assert_eq!(s.load_search_index().unwrap().as_deref(), Some(&b"idx2"[..]));
         std::fs::remove_dir_all(dir).ok();
     }
 

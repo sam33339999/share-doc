@@ -105,6 +105,18 @@ impl WasmWorkspace {
         serde_json::to_string(&links).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    /// 上次存在 IndexedDB 的搜尋索引：開啟時（hydrate 之後、第一次搜尋之前）交給 Rust。
+    #[wasm_bindgen(js_name = searchIndexRestore)]
+    pub fn search_index_restore(&mut self, data: &[u8]) {
+        self.inner.restore_search_index(data.to_vec());
+    }
+
+    /// 索引有變的話回傳要存進 IndexedDB 的內容，沒有變（或還沒用過搜尋）回傳 undefined。
+    #[wasm_bindgen(js_name = searchIndexSnapshot)]
+    pub fn search_index_snapshot(&mut self) -> Result<Option<Vec<u8>>, JsError> {
+        self.inner.search_index_snapshot().map_err(js_err)
+    }
+
     // ── 同步（協定在 sd-core::sync；WebSocket 由 JS 負責） ──
 
     #[wasm_bindgen(js_name = syncHello)]

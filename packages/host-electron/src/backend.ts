@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
   type Backlink, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
@@ -91,6 +91,7 @@ export class DesktopBackend {
   private awarenessListeners = new Set<(payload: Uint8Array) => void>()
   private e2ee: E2eeSession | null = null
   private persistTimer: ReturnType<typeof setTimeout> | null = null
+  private searchSaveTimer: ReturnType<typeof setInterval> | null = null
 
   private readonly secrets: SecretStore
   /** Relay 的帳號；token 跟 GitHub token 一樣存在 SecretStore（系統鑰匙圈加密）。 */
@@ -171,12 +172,14 @@ export class DesktopBackend {
     this.stopSync()
     this.stopMirror()
     this.stopGc()
+    this.stopSearchSave()
     const dir = this.workspaceDir(id)
     mkdirSync(dir, { recursive: true })
     this.current = { id, ws: native.NativeWorkspace.open(join(dir, 'workspace.sqlite')) }
     this.startSync()
     this.startMirror()
     this.scheduleGc(BLOB_GC_FIRST_DELAY_MS)
+    this.startSearchSave()
     this.github?.dispose()
     this.github = this.createGitHub(id)
   }
@@ -761,6 +764,7 @@ export class DesktopBackend {
     this.stopSync()
     this.stopMirror()
     this.stopGc()
+    this.stopSearchSave()
     this.github?.dispose()
   }
 
@@ -773,6 +777,29 @@ export class DesktopBackend {
       await withTimeout(up.catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
     }
     return ref
+  }
+
+  /** 搜尋索引有變的話存進 SQLite，下次開啟時只重建改過的文件（見 crates/core/src/search.rs）。 */
+  saveSearchIndex(): boolean {
+    if (!this.current) return false
+    try {
+      return this.current.ws.saveSearchIndex()
+    } catch (e) {
+      console.warn('[search] 存索引失敗', e)
+      return false
+    }
+  }
+
+  private startSearchSave() {
+    this.searchSaveTimer = setInterval(() => this.saveSearchIndex(), SEARCH_SAVE_INTERVAL_MS)
+    this.searchSaveTimer.unref?.()
+  }
+
+  /** 換工作區或關閉 App：先把索引存起來。 */
+  private stopSearchSave() {
+    if (this.searchSaveTimer) clearInterval(this.searchSaveTimer)
+    this.searchSaveTimer = null
+    this.saveSearchIndex()
   }
 
   /** 清掉沒人用的 blob（規則見 crates/core/src/gc.rs）。 */

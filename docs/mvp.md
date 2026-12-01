@@ -86,7 +86,7 @@
 
 | 項目 | 原計畫 | 實際 | 之後 |
 |---|---|---|---|
-| 搜尋索引 | 存在 SQLite / IndexedDB | 放在記憶體，第一次搜尋時建立，之後增量更新 | 資料量變大時再持久化 |
+| 搜尋索引 | 存在 SQLite / IndexedDB | ✅ v0.24 起存在 SQLite / IndexedDB，開啟後只重建改過的文件（architecture.md 4.2） | — |
 | GIF 衍生資料 | 存成附屬 blob | 需要時計算，快取在記憶體 | 做同步時再存，讓協作者不用重算 |
 | 路由 | TanStack Router | Zustand 狀態（單一視窗不需要 URL 路由） | 需要多視窗或深層連結時再加 |
 | 匯出範圍 | 整個 workspace | 不含垃圾桶裡的項目；formula、rollup 不寫入 | — |

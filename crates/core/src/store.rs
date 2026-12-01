@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::Result;
 
@@ -27,6 +27,18 @@ pub trait Store: Send {
     fn reclaim(&mut self) -> Result<()> {
         Ok(())
     }
+    /// 每份文件的修改計數：內容一變（寫入 update 或快照）計數就變。沒有記錄的文件當成 0。
+    /// 做不到的儲存層回傳 `None`，搜尋索引改用文件內容（state vector + delete set）判斷有沒有變。
+    fn doc_revisions(&self) -> Result<Option<HashMap<String, u64>>> {
+        Ok(None)
+    }
+    /// 上次存下來的搜尋索引（格式見 [`crate::search`]）。
+    fn load_search_index(&self) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+    fn save_search_index(&mut self, _data: &[u8]) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -41,11 +53,25 @@ pub struct MemoryStore {
     docs: BTreeMap<String, MemDoc>,
     blobs: BTreeMap<String, (String, Vec<u8>)>,
     orphans: BTreeMap<String, i64>,
+    /// `Some` = 記錄修改計數（跟 SQLite 一樣）；`None` = 不支援（跟 Web 版一樣）。
+    revs: Option<HashMap<String, u64>>,
+    search_index: Option<Vec<u8>>,
 }
 
 impl MemoryStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 會記錄每份文件修改計數的版本（測試桌面版的行為）。
+    pub fn with_revisions() -> Self {
+        Self { revs: Some(HashMap::new()), ..Self::default() }
+    }
+
+    fn bump(&mut self, doc_id: &str) {
+        if let Some(r) = &mut self.revs {
+            *r.entry(doc_id.to_owned()).or_default() += 1;
+        }
     }
 }
 
@@ -58,12 +84,14 @@ impl Store for MemoryStore {
     }
 
     fn append_update(&mut self, doc_id: &str, update: &[u8]) -> Result<u64> {
+        self.bump(doc_id);
         let d = self.docs.entry(doc_id.to_owned()).or_default();
         d.updates.push(update.to_vec());
         Ok(d.updates.len() as u64)
     }
 
     fn write_snapshot(&mut self, doc_id: &str, state: &[u8]) -> Result<()> {
+        self.bump(doc_id);
         let d = self.docs.entry(doc_id.to_owned()).or_default();
         d.snapshot = Some(state.to_vec());
         d.updates.clear();
@@ -105,6 +133,19 @@ impl Store for MemoryStore {
             Some(t) => self.orphans.insert(id.to_owned(), t),
             None => self.orphans.remove(id),
         };
+        Ok(())
+    }
+
+    fn doc_revisions(&self) -> Result<Option<HashMap<String, u64>>> {
+        Ok(self.revs.clone())
+    }
+
+    fn load_search_index(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.search_index.clone())
+    }
+
+    fn save_search_index(&mut self, data: &[u8]) -> Result<()> {
+        self.search_index = Some(data.to_vec());
         Ok(())
     }
 }

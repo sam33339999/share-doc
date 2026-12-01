@@ -188,6 +188,9 @@ export interface ImportReport {
 export const BLOB_GRACE_MS = 30 * 24 * 60 * 60 * 1000
 /** Host 多久清一次沒人用的 blob（打開 workspace 一分鐘後先清一次）。 */
 export const BLOB_GC_INTERVAL_MS = 6 * 60 * 60 * 1000
+
+/** 搜尋索引有變的話多久存一次（另外在換工作區、關閉時也會存）。 */
+export const SEARCH_SAVE_INTERVAL_MS = 60 * 1000
 export const BLOB_GC_FIRST_DELAY_MS = 60 * 1000
 
 /**

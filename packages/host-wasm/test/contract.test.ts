@@ -1,3 +1,4 @@
+import { DocRegistry } from '@share-doc/host-api'
 import { runGitHubContract, runHostContract, runSyncContract } from '@share-doc/host-api/contract'
 import { describe, expect, inject, it, vi } from 'vitest'
 import * as Y from 'yjs'
@@ -11,6 +12,46 @@ runSyncContract('web（wasm + IndexedDB）', async () => fresh(), () => inject('
 runGitHubContract('web（wasm + IndexedDB）', async () => fresh(), () => inject('githubApi'), () => inject('githubToken'))
 
 describe('host-wasm', () => {
+  it('搜尋索引存在 IndexedDB：換工作區時存起來，重新開啟後搜得到，之後改的也搜得到', async () => {
+    const prefix = `sd-search-${Date.now()}`
+    const a = createWasmHost({ prefix })
+    const w = await a.createWorkspace('w')
+    const other = await a.createWorkspace('o')
+    await a.openWorkspace(w.id)
+    const reg = new DocRegistry(a)
+    const tree = await reg.acquire('workspace')
+    const m = new Y.Map<unknown>()
+    tree.getMap<Y.Map<unknown>>('nodes').set('n1', m)
+    m.set('kind', 'note')
+    m.set('title', '週會紀錄')
+    m.set('parent', '')
+    m.set('order', 'a0')
+    m.set('trashed', false)
+    ;(await reg.acquire('n1')).getText('body').insert(0, '討論 CRDT 同步')
+    await reg.flush()
+    expect((await a.search('crdt')).map((h) => h.id)).toEqual(['n1'])
+    await a.openWorkspace(other.id) // 換工作區：關掉之前存索引
+
+    const db = await new Promise<IDBDatabase>((r) => {
+      const q = indexedDB.open(`${prefix}-ws-${w.id}`)
+      q.onsuccess = () => r(q.result)
+    })
+    const saved = await new Promise<unknown>((r) => {
+      const q = db.transaction('meta').objectStore('meta').get('search-index')
+      q.onsuccess = () => r(q.result)
+    })
+    db.close()
+    expect(saved).toBeInstanceOf(Uint8Array)
+
+    const b = createWasmHost({ prefix })
+    await b.openWorkspace(w.id)
+    expect((await b.search('同步')).map((h) => h.id)).toEqual(['n1'])
+    const reg2 = new DocRegistry(b)
+    ;(await reg2.acquire('n1')).getText('body').insert(0, '新的關鍵字 ')
+    await reg2.flush()
+    expect((await b.search('關鍵字')).map((h) => h.id)).toEqual(['n1'])
+  })
+
   it('超過門檻會合併成快照，重新開啟後內容一致', async () => {
     const prefix = `sd-compact-${Date.now()}`
     const host = createWasmHost({ prefix })

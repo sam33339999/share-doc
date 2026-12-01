@@ -5,12 +5,16 @@
 //! - 候選結果最後一定用原文再比對一次，排除 n-gram 造成的誤判
 //!
 //! 索引在記憶體裡，查詢時才更新「有變動的文件」（workspace 會記錄哪些文件被改過）。
+//! 索引會存起來（桌面版存在 SQLite，Web 版存在 IndexedDB），下次開啟時只重建上次存了之後改過的文件，
+//! 不用把每份文件都讀出來。怎麼判斷「改過」見 [`Fingerprints`]。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use yrs::{ReadTxn, Transact};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum HitKind {
@@ -35,7 +39,7 @@ pub struct SearchHit {
     pub score: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: String,
     pub kind: HitKind,
@@ -134,6 +138,10 @@ impl SearchIndex {
         self.links
             .iter()
             .filter_map(move |(id, by)| Some((&self.entries.get(id)?.0, by.get(target)?.as_slice())))
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Entry> {
+        self.entries.get(id).map(|(e, _, _)| e)
     }
 
     pub fn ids(&self) -> Vec<String> {
@@ -261,6 +269,68 @@ pub struct IndexState {
     rows_of: HashMap<String, Vec<String>>,
     /// rowId → dbId
     owner: HashMap<String, String>,
+    /// Host 交來的、上次存下來的索引（Web 版從 IndexedDB 讀出來）；第一次建立索引時才用。
+    restore: Option<Vec<u8>>,
+    /// 上次存了之後索引有沒有變。
+    unsaved: bool,
+}
+
+/// 存下來的索引的格式版本。分詞規則（[`tokens`]、[`normalize`]）或索引內容改了要加一，舊的會被丟掉重建。
+const SAVED_VERSION: u32 = 1;
+
+/// 怎麼判斷一份文件在存了索引之後改過。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", content = "docs", rename_all = "camelCase")]
+enum Fingerprints {
+    /// 儲存層的修改計數（桌面版的 SQLite）：不用把文件讀出來就知道改過沒有。
+    Rev(HashMap<String, u64>),
+    /// 文件內容的摘要（state vector + delete set）：儲存層沒有修改計數時用（Web 版的文件開啟時都已經在記憶體裡）。
+    Content(HashMap<String, u64>),
+}
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    v: u32,
+    fingerprints: Fingerprints,
+    entries: Vec<Entry>,
+    rows_of: HashMap<String, Vec<String>>,
+}
+
+/// 文件內容的摘要：插入過什麼（state vector）+ 刪掉了什麼（delete set）。跟順序、載入方式無關，
+/// 同樣的內容在哪台裝置、哪次開啟算出來都一樣。
+fn content_fingerprint(doc: &yrs::Doc) -> u64 {
+    let snap = doc.transact().snapshot();
+    let mut h = Sha256::new();
+    let mut sv: Vec<(u64, u32)> = snap.state_map.iter().map(|(c, k)| (c.get(), *k)).collect();
+    sv.sort_unstable();
+    for (c, k) in sv {
+        h.update(c.to_le_bytes());
+        h.update(k.to_le_bytes());
+    }
+    h.update([0xff]);
+    for (client, ranges) in snap.delete_set.iter() {
+        // 同樣的刪除可能被切成不同的區段（看 block 怎麼分），先排序、合併相鄰的
+        let mut rs: Vec<std::ops::Range<u32>> = ranges.iter().cloned().collect();
+        rs.sort_unstable_by_key(|r| r.start);
+        let mut merged: Vec<std::ops::Range<u32>> = Vec::new();
+        for r in rs.into_iter().filter(|r| r.start < r.end) {
+            match merged.last_mut() {
+                Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+                _ => merged.push(r),
+            }
+        }
+        if merged.is_empty() {
+            continue;
+        }
+        h.update(client.get().to_le_bytes());
+        for r in merged {
+            h.update(r.start.to_le_bytes());
+            h.update(r.end.to_le_bytes());
+        }
+        h.update([0xfe]);
+    }
+    let d = h.finalize();
+    u64::from_le_bytes(d[..8].try_into().unwrap())
 }
 
 fn row_text(snap: &crate::db::model::DatabaseSnapshot, row: &crate::db::model::RowData) -> String {
@@ -279,17 +349,74 @@ fn row_text(snap: &crate::db::model::DatabaseSnapshot, row: &crate::db::model::R
 }
 
 impl crate::Workspace {
+    /// 目前每份文件的指紋（跟存下來的比，就知道哪些改過）。
+    fn fingerprints(&mut self) -> crate::Result<Fingerprints> {
+        let ids = self.list_docs()?;
+        if let Some(revs) = self.store().doc_revisions()? {
+            return Ok(Fingerprints::Rev(ids.into_iter().map(|id| {
+                let r = revs.get(&id).copied().unwrap_or(0);
+                (id, r)
+            }).collect()));
+        }
+        let mut out = HashMap::new();
+        for id in ids {
+            let fp = content_fingerprint(self.doc(&id)?);
+            out.insert(id, fp);
+        }
+        Ok(Fingerprints::Content(out))
+    }
+
+    /// 第一次建立索引：有存下來的索引就載入，只把之後改過的文件標成要重建；沒有（或格式不對）就全部重建。
+    fn start_index(&mut self) -> crate::Result<()> {
+        use crate::schema::WORKSPACE_DOC;
+        self.search.built = true;
+        let saved = match self.search.restore.take() {
+            Some(b) => Some(b),
+            None => self.store().load_search_index()?,
+        };
+        let saved = saved.and_then(|b| serde_json::from_slice::<Saved>(&b).ok()).filter(|s| s.v == SAVED_VERSION);
+        let now = self.fingerprints()?;
+        let restored = match (saved, &now) {
+            (Some(s), Fingerprints::Rev(cur)) if matches!(s.fingerprints, Fingerprints::Rev(_)) => Some((s, cur)),
+            (Some(s), Fingerprints::Content(cur)) if matches!(s.fingerprints, Fingerprints::Content(_)) => Some((s, cur)),
+            _ => None,
+        };
+        let Some((saved, cur)) = restored else {
+            // 全部重建
+            self.search.dirty.extend(self.list_docs()?);
+            self.search.dirty.insert(WORKSPACE_DOC.to_string());
+            self.search.unsaved = true;
+            return Ok(());
+        };
+        let (Fingerprints::Rev(old) | Fingerprints::Content(old)) = &saved.fingerprints;
+        let changed: HashSet<String> = cur.iter().filter(|(id, fp)| old.get(*id) != Some(fp)).map(|(id, _)| id.clone()).collect();
+        // 修改計數：開啟之後才改的文件計數也變了，已經算在 changed 裡；記憶體裡的標記留著也沒關係。
+        // 內容摘要：Web 版開啟時每份文件都被 hydrate 標成改過，要換成真的有變的。
+        match now {
+            Fingerprints::Rev(_) => self.search.dirty.extend(changed),
+            Fingerprints::Content(_) => self.search.dirty = changed,
+        }
+        for e in saved.entries {
+            self.search.index.upsert(e);
+        }
+        for (db, rows) in &saved.rows_of {
+            for r in rows {
+                self.search.owner.insert(r.clone(), db.clone());
+            }
+        }
+        self.search.rows_of = saved.rows_of;
+        Ok(())
+    }
+
     pub(crate) fn refresh_index(&mut self) -> crate::Result<()> {
         use crate::schema::{note_body, read_nodes, NodeKind, WORKSPACE_DOC};
         if !self.search.built {
-            let all = self.list_docs()?;
-            self.search.dirty.extend(all);
-            self.search.dirty.insert(WORKSPACE_DOC.to_string());
-            self.search.built = true;
+            self.start_index()?;
         }
         if self.search.dirty.is_empty() {
             return Ok(());
         }
+        self.search.unsaved = true;
         let dirty = std::mem::take(&mut self.search.dirty);
         let tree_dirty = dirty.contains(WORKSPACE_DOC);
         let nodes = read_nodes(self.doc(WORKSPACE_DOC)?);
@@ -297,15 +424,29 @@ impl crate::Workspace {
 
         for n in &nodes {
             match n.kind {
-                NodeKind::Note if tree_dirty || dirty.contains(&n.id) => {
+                NodeKind::Note if dirty.contains(&n.id) => {
                     let body = note_body(self.doc(&n.id)?);
                     self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Note, title: n.title.clone(), body, db_id: None });
                 }
+                NodeKind::Note if tree_dirty => {
+                    // 檔案樹改了（例如改名）但正文沒改：沿用索引裡的正文，不用把文件讀出來
+                    let body = match self.search.index.get(&n.id) {
+                        Some(e) if e.title == n.title && e.kind == HitKind::Note => continue,
+                        Some(e) if e.kind == HitKind::Note => e.body.clone(),
+                        _ => note_body(self.doc(&n.id)?),
+                    };
+                    self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Note, title: n.title.clone(), body, db_id: None });
+                }
                 NodeKind::Database => {
-                    if tree_dirty || dirty.contains(&n.id) {
+                    let unchanged = self.search.index.get(&n.id).is_some_and(|e| e.title == n.title && e.kind == HitKind::Database);
+                    if (tree_dirty || dirty.contains(&n.id)) && !unchanged {
                         self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Database, title: n.title.clone(), body: String::new(), db_id: None });
                     }
-                    let rows_changed = dirty.contains(&n.id) || !self.search.rows_of.contains_key(&n.id);
+                    let known = self.search.rows_of.get(&n.id);
+                    let rows_changed = dirty.contains(&n.id) || known.is_none();
+                    if !rows_changed && !known.is_some_and(|rows| rows.iter().any(|r| dirty.contains(r))) {
+                        continue; // 資料庫和它的資料列都沒改：不用算 snapshot
+                    }
                     let snap = crate::db::snapshot(self, &n.id)?;
                     let ids: Vec<String> = snap.rows.iter().map(|r| r.id.clone()).collect();
                     for r in &snap.rows {
@@ -341,6 +482,43 @@ impl crate::Workspace {
             }
         }
         Ok(())
+    }
+
+    /// 給 Host 用：上次存下來的索引（Web 版從 IndexedDB 讀出來）。要在第一次搜尋之前呼叫。
+    pub fn restore_search_index(&mut self, data: Vec<u8>) {
+        if !self.search.built {
+            self.search.restore = Some(data);
+        }
+    }
+
+    /// 索引在上次存了之後有變的話，更新到最新並回傳要存的內容；還沒用過搜尋或沒有變就回傳 `None`。
+    pub fn search_index_snapshot(&mut self) -> crate::Result<Option<Vec<u8>>> {
+        if !self.search.built {
+            return Ok(None);
+        }
+        self.refresh_index()?;
+        if !self.search.unsaved {
+            return Ok(None);
+        }
+        // 指紋要跟索引的內容對得上：refresh 之後 dirty 是空的，記憶體裡的文件就是索引的內容
+        let saved = Saved {
+            v: SAVED_VERSION,
+            fingerprints: self.fingerprints()?,
+            entries: self.search.index.entries.values().map(|(e, _, _)| e.clone()).collect(),
+            rows_of: self.search.rows_of.clone(),
+        };
+        self.search.unsaved = false;
+        Ok(Some(serde_json::to_vec(&saved).map_err(|e| crate::Error::Store(e.to_string()))?))
+    }
+
+    /// 把索引存進儲存層（桌面版的 SQLite）。有存的話回傳 `true`。
+    pub fn save_search_index(&mut self) -> crate::Result<bool> {
+        let Some(data) = self.search_index_snapshot()? else { return Ok(false) };
+        if let Err(e) = self.store_mut().save_search_index(&data) {
+            self.search.unsaved = true;
+            return Err(e);
+        }
+        Ok(true)
     }
 
     /// 判斷節點是否在垃圾桶裡（自己或任何一個祖先被丟進垃圾桶）。

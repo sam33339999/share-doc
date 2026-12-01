@@ -5,7 +5,7 @@ import {
   type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
 } from '@share-doc/sync-client'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
@@ -77,8 +77,30 @@ class OpenWorkspace {
     })
     const w = new OpenWorkspace(id, db, new WasmWorkspace())
     await w.hydrateAll()
-    w.e2eeState = ((await req(db.transaction('meta', 'readonly').objectStore('meta').get('e2ee-state'))) as Uint8Array | undefined) ?? null
+    const meta = db.transaction('meta', 'readonly').objectStore('meta')
+    const [e2eeState, searchIndex] = (await Promise.all([req(meta.get('e2ee-state')), req(meta.get('search-index'))])) as (Uint8Array | undefined)[]
+    w.e2eeState = e2eeState ?? null
+    // 上次存的搜尋索引：第一次搜尋時只重建之後改過的文件（見 crates/core/src/search.rs）
+    if (searchIndex) w.ws.searchIndexRestore(searchIndex)
     return w
+  }
+
+  private closed = false
+
+  /** 搜尋索引有變的話存進 IndexedDB。同一個工作區開在好幾個分頁時誰存都可以：每份存下來的索引自己是一致的。 */
+  async saveSearchIndex() {
+    if (this.closed) return
+    let data: Uint8Array | undefined
+    try {
+      data = this.ws.searchIndexSnapshot()
+    } catch (e) {
+      console.warn('[search] 整理索引失敗', e)
+      return
+    }
+    if (!data) return
+    const tx = this.db.transaction('meta', 'readwrite')
+    tx.objectStore('meta').put(data, 'search-index')
+    await done(tx).catch((e) => console.warn('[search] 存索引失敗', e))
   }
 
   /** E2EE 的同步狀態（開啟時從 IndexedDB 讀進來，有變就寫回去）。 */
@@ -309,6 +331,9 @@ class OpenWorkspace {
   }
 
   close() {
+    // 關掉之前先存索引（transaction 已經開了，db.close() 會等它寫完）
+    void this.saveSearchIndex()
+    this.closed = true
     this.db.close()
     this.ws.free()
   }
@@ -441,6 +466,15 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   }
   // GitHub：設定存在工作區清單，token 存在 localStorage（瀏覽器沒有系統鑰匙圈）
   let github: GitHubExporter | null = null
+  // 搜尋索引：定期存，分頁關掉或切到背景時也存
+  const searchSaveTimer = setInterval(() => void current?.saveSearchIndex(), SEARCH_SAVE_INTERVAL_MS)
+  if (typeof addEventListener === 'function') {
+    addEventListener('pagehide', () => void current?.saveSearchIndex())
+    addEventListener('visibilitychange', () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') void current?.saveSearchIndex()
+    })
+  }
+  ;(searchSaveTimer as { unref?: () => void }).unref?.() // 測試在 Node 上跑時不要卡住結束
   // 定期清掉沒人用的 blob
   let gcTimer: ReturnType<typeof setTimeout> | null = null
   const scheduleGc = (w: OpenWorkspace, delay: number) => {
