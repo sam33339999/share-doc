@@ -3,6 +3,7 @@
 //
 // 檢查範圍 = 還沒 commit 的改動 + 還沒 push 的 commit（也就是「這次的工作」）。
 // - 改了使用者看得到的程式碼，「未發布」卻沒有新增項目 → 擋下來（decision: block），請 Claude 補寫或說明為什麼不用寫
+//   （已經 pnpm release、還沒 push 時，新版本段落裡的項目也算有寫）
 // - 各處版本號不一致 → 擋下來
 // - 「未發布」有內容 → 不擋，提示要不要進版、建議 patch 還是 minor（發布由使用者決定）
 // 第二次結束（stop_hook_active）一律放行，避免無限循環：Claude 說明不需要寫的理由後就能結束。
@@ -64,12 +65,26 @@ const section = (text) => {
   const j = rest.indexOf('\n## [')
   return j < 0 ? rest : rest.slice(0, j)
 }
-const entries = (text) => section(text).split('\n').filter((l) => /^\s*[-*]\s+\S/.test(l))
+const bullets = (text) => text.split('\n').filter((l) => /^\s*[-*]\s+\S/.test(l))
+const entries = (text) => bullets(section(text))
+/** 每個版本段落（`## [0.8.0] - …` → 內容），「未發布」除外。 */
+const releases = (text) => {
+  const out = new Map()
+  const parts = text.split(/\n(?=## \[)/)
+  for (const p of parts) {
+    const h = /^## \[([^\]]+)\]/.exec(p)
+    if (h && h[1] !== '未發布') out.set(h[1], p)
+  }
+  return out
+}
 const now = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
 const before = base ? git('show', `${base}:CHANGELOG.md`) : git('show', 'HEAD:CHANGELOG.md')
 const nowEntries = entries(now)
-const beforeEntries = new Set(entries(before))
-const added = nowEntries.filter((l) => !beforeEntries.has(l))
+// 這次寫的 = 「未發布」新增的項目 + 這次才發布的版本段落裡的項目（pnpm release 會把「未發布」搬進新版本，還沒 push 時也要算）
+const beforeReleases = releases(before)
+const newlyReleased = [...releases(now)].filter(([v]) => !beforeReleases.has(v)).flatMap(([, body]) => bullets(body))
+const beforeEntries = new Set([...entries(before), ...[...beforeReleases.values()].flatMap(bullets)])
+const added = [...nowEntries, ...newlyReleased].filter((l) => !beforeEntries.has(l))
 
 // ── 版本號 ──
 let versionError = ''
