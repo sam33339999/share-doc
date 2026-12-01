@@ -6,6 +6,7 @@ import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { wikilinkAutocomplete } from '../src/wikilink-complete'
 import { sourceMode } from '../src/source-mode'
+import { CONTAINER_KINDS, type ContainerKind } from '../src/layout'
 import { SLASH_COMMANDS, slashCommands, slashCompletion, type SlashCommandId, type SlashCommandLabels } from '../src/slash-commands'
 
 const labels: SlashCommandLabels = {
@@ -113,6 +114,7 @@ describe('slash 選單：選了之後', () => {
     mermaid: '```mermaid\n‸\n```',
     table: '| ‸ |  |\n| --- | --- |\n|  |  |',
     divider: '---\n‸',
+    left: ':::left\n‸\n:::',
     center: ':::center\n‸\n:::',
     right: ':::right\n‸\n:::',
     row: ':::row\n‸\n|||\n\n:::',
@@ -126,6 +128,17 @@ describe('slash 選單：選了之後', () => {
     strike: '~~‸~~',
     inlineCode: '`‸`',
   }
+
+  /**
+   * 每種 `:::` 容器在 `/` 選單裡對應的指令。型別是 Record<ContainerKind, …>：
+   * layout.ts 加了新的容器種類卻沒有對應的 `/` 指令，typecheck 就會失敗。
+   */
+  const CONTAINER_COMMANDS: Record<ContainerKind, SlashCommandId> = { left: 'left', center: 'center', right: 'right', row: 'row', block: 'group' }
+
+  it.each(CONTAINER_KINDS)('容器 :::%s 在 / 選單裡有對應的指令', (kind) => {
+    const cmd = SLASH_COMMANDS.find((c) => c.id === CONTAINER_COMMANDS[kind])!
+    expect(cmd.template.split('\n')[0]).toBe(`:::${kind}`)
+  })
 
   it('每個指令都有寫預期的插入結果', () => {
     expect(Object.keys(INSERTS).sort()).toEqual(SLASH_COMMANDS.map((c) => c.id).sort())

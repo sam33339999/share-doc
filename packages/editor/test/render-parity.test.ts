@@ -36,6 +36,7 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | A
   mermaid: { md: '```mermaid\nflowchart LR\n  A --> B\n```', hybrid: '.cm-sd-mermaid svg', preview: '.sd-mermaid svg' },
   table: { md: '| a | b |\n| --- | --- |\n| 1 | 2 |', hybrid: '.cm-sd-table table td', preview: 'table td' },
   divider: { md: '段落\n\n---', hybrid: '.cm-sd-hr', preview: 'hr' },
+  left: { md: ':::left\n靠左\n:::', hybrid: '.sd-align-left', preview: '.sd-align-left' },
   center: { md: ':::center\n置中\n:::', hybrid: '.sd-align-center', preview: '.sd-align-center' },
   right: { md: ':::right\n靠右\n:::', hybrid: '.sd-align-right', preview: '.sd-align-right' },
   row: { md: ':::row\n左\n|||\n右\n:::', hybrid: '.sd-row .sd-col + .sd-col', preview: '.sd-row .sd-col + .sd-col' },

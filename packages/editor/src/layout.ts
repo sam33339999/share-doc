@@ -8,9 +8,12 @@
 // - 可以巢狀（例如 row 的某一欄裡放 :::center）
 // - 沒有結尾 `:::` 的容器當成一般文字（打字打到一半時不會讓版面亂掉）
 
-export type Align = 'left' | 'center' | 'right'
+export const ALIGNS = ['left', 'center', 'right'] as const
+export type Align = (typeof ALIGNS)[number]
 
-export type ContainerKind = Align | 'row' | 'block'
+/** 所有 `:::` 容器種類（解析和型別都從這裡來；`/` 選單要每一種都有，見 slash-commands 的測試）。 */
+export const CONTAINER_KINDS = [...ALIGNS, 'row', 'block'] as const
+export type ContainerKind = (typeof CONTAINER_KINDS)[number]
 
 /** `line`：這個節點在原文的起始行（從 0 開始），給分割模式的捲動同步用。 */
 export type LayoutNode =
@@ -19,7 +22,7 @@ export type LayoutNode =
   | { type: 'block'; children: LayoutNode[]; line?: number }
   | { type: 'row'; ratios: number[]; columns: LayoutNode[][]; line?: number }
 
-const OPEN = /^:::[ \t]*(center|left|right|row|block)((?:[ \t]+\d+(?:\.\d+)?)*)[ \t]*$/
+const OPEN = new RegExp(`^:::[ \\t]*(${CONTAINER_KINDS.join('|')})((?:[ \\t]+\\d+(?:\\.\\d+)?)*)[ \\t]*$`)
 const CLOSE = /^:::[ \t]*$/
 const SEP = /^\|\|\|[ \t]*$/
 const FENCE = /^(`{3,}|~{3,})/

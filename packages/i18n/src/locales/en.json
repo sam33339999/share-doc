@@ -395,6 +395,7 @@
       "mermaid": "Mermaid diagram",
       "table": "Table",
       "divider": "Divider",
+      "left": "Align left",
       "center": "Center",
       "right": "Align right",
       "row": "Two columns",

@@ -13,7 +13,8 @@
 
 後三項有測試會擋：`INSERTS`、`RENDERS` 的型別是 `Record<SlashCommandId, …>`，漏寫 typecheck 就失敗；
 `packages/app-shell/test/slash-labels.test.ts` 檢查每個指令、分組在每種語言都有名稱。
-第一項（新語法有沒有進 `/` 選單）沒有自動檢查，要自己記得。
+第一項（新語法有沒有進 `/` 選單）只有 `:::` 容器有自動檢查（`CONTAINER_KINDS` 每一種都要在 `CONTAINER_COMMANDS` 對應到一個指令，漏了 typecheck 失敗）；
+其他語法要自己記得。
 
 ## 編輯模式（原始碼、混合、分割、預覽）要一致
 
