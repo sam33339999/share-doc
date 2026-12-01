@@ -9,6 +9,7 @@ import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
 import { useWorkspace } from '../workspace-context'
 import { ShareButton } from './ShareDialog'
+import { HistoryButton } from './VersionHistory'
 import { useReadOnly } from './SyncPanel'
 
 export function TrashBanner({ node }: { node: TreeNode }) {
@@ -89,6 +90,7 @@ export function NotePage({ node }: { node: TreeNode }) {
           <div className="min-w-0 flex-1">
             <TitleInput node={node} onEnter={() => focusEditorIn(document.querySelector('[data-testid="split-editor"]'))} />
           </div>
+          <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
           <ShareButton node={node} />
           <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />
@@ -106,6 +108,7 @@ export function NotePage({ node }: { node: TreeNode }) {
       <TrashBanner node={node} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
+          <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
           <ShareButton node={node} />
           <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />

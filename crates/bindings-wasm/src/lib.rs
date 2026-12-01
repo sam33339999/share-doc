@@ -21,7 +21,10 @@ pub struct WasmWorkspace {
 impl WasmWorkspace {
     #[wasm_bindgen(constructor)]
     pub fn new() -> WasmWorkspace {
-        WasmWorkspace { inner: Workspace::open(Box::new(NullStore)), engine: SyncEngine::new() }
+        let mut inner = Workspace::open(Box::new(NullStore));
+        // NullStore 不保存版本：新的版本放在待取清單，JS 用 takeNewVersions 拿走存進 IndexedDB
+        inner.enable_history(Box::new(|| js_sys::Date::now() as i64));
+        WasmWorkspace { inner, engine: SyncEngine::new() }
     }
 
     /// 載入 IndexedDB 裡的快照和 update（Uint8Array 陣列），不會觸發持久化。
@@ -39,6 +42,30 @@ impl WasmWorkspace {
     #[wasm_bindgen(js_name = applyUpdate)]
     pub fn apply_update(&mut self, id: &str, update: &[u8]) -> Result<(), JsError> {
         self.inner.apply_update(id, update).map_err(js_err)
+    }
+
+    /// 跟 applyUpdate 一樣，但不自動存版本（別的分頁送來的修改、合併快照時重新套用的 update）。
+    #[wasm_bindgen(js_name = applyUpdateQuiet)]
+    pub fn apply_update_quiet(&mut self, id: &str, update: &[u8]) -> Result<(), JsError> {
+        self.inner.apply_update_quiet(id, update).map_err(js_err)
+    }
+
+    /// 還沒存進 IndexedDB 的新版本，Version[] 的 JSON（見 sd_core::history）。
+    #[wasm_bindgen(js_name = takeNewVersions)]
+    pub fn take_new_versions(&mut self) -> Result<String, JsError> {
+        serde_json::to_string(&self.inner.take_new_versions()).map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// 把目前的正文存成版本（kind：manual / restore），回傳 VersionMeta 的 JSON；版本本身要用 takeNewVersions 拿。
+    #[wasm_bindgen(js_name = saveVersion)]
+    pub fn save_version(&mut self, doc_id: &str, kind: &str, name: Option<String>) -> Result<Option<String>, JsError> {
+        let kind = match kind {
+            "manual" => sd_core::history::VersionKind::Manual,
+            "restore" => sd_core::history::VersionKind::Restore,
+            _ => return Err(JsError::new(&format!("不支援的版本種類：{kind}"))),
+        };
+        let m = self.inner.save_version(doc_id, kind, name.as_deref()).map_err(js_err)?;
+        m.map(|m| serde_json::to_string(&m).map_err(|e| JsError::new(&e.to_string()))).transpose()
     }
 
     #[wasm_bindgen(js_name = queryView)]
@@ -458,4 +485,19 @@ pub fn e2ee_blob_relay_id_with(workspace_key: &str, plain_id: &str) -> Result<St
 #[wasm_bindgen(js_name = e2eeSealBlobDataWith)]
 pub fn e2ee_seal_blob_data_with(workspace_key: &str, plain_id: &str, data: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(engine::seal_blob_with(workspace_key, plain_id, data).map_err(js_err)?.1)
+}
+
+/// 版本歷史的保留規則：`metas` 是同一份文件所有版本的 VersionMeta[] JSON，回傳要刪掉的 ID。
+#[wasm_bindgen(js_name = historyPrunePlan)]
+pub fn history_prune_plan(metas: &str, now_ms: f64) -> Result<Vec<String>, JsError> {
+    let metas: Vec<sd_core::history::VersionMeta> = serde_json::from_str(metas).map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(sd_core::history::prune_plan(&metas, now_ms as i64))
+}
+
+/// 文字裡的 blob ID（規則跟清 blob 時一樣，見 sd_core::gc::find_blob_ids）。
+#[wasm_bindgen(js_name = blobIdsIn)]
+pub fn blob_ids_in(text: &str) -> Vec<String> {
+    let mut out = std::collections::HashSet::new();
+    sd_core::gc::find_blob_ids(text, &mut out);
+    out.into_iter().collect()
 }

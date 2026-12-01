@@ -147,14 +147,22 @@ impl NativeWorkspace {
     #[napi(factory)]
     pub fn open(path: String) -> Result<Self> {
         let store = SqliteStore::open(path).map_err(to_napi)?;
-        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))), engine: Mutex::new(SyncEngine::new()) })
+        Ok(Self::with_store(store))
     }
 
     /// 只存在記憶體裡的 workspace（測試用）。
     #[napi(factory)]
     pub fn open_in_memory() -> Result<Self> {
         let store = SqliteStore::open_in_memory().map_err(to_napi)?;
-        Ok(Self { inner: Mutex::new(Workspace::open(Box::new(store))), engine: Mutex::new(SyncEngine::new()) })
+        Ok(Self::with_store(store))
+    }
+
+    fn with_store(store: SqliteStore) -> Self {
+        let mut ws = Workspace::open(Box::new(store));
+        ws.enable_history(Box::new(|| {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+        }));
+        Self { inner: Mutex::new(ws), engine: Mutex::new(SyncEngine::new()) }
     }
 
     fn ws(&self) -> std::sync::MutexGuard<'_, Workspace> {
@@ -240,6 +248,44 @@ impl NativeWorkspace {
     pub fn backlinks(&self, title: String) -> Result<String> {
         let links = self.ws().backlinks(&title).map_err(to_napi)?;
         serde_json::to_string(&links).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    // ── 版本歷史（見 sd_core::history；回傳 JSON，型別見 host-api 的 VersionMeta / Version） ──
+
+    /// 某份文件的版本（新的在前），VersionMeta[] 的 JSON。
+    #[napi]
+    pub fn list_versions(&self, doc_id: String) -> Result<String> {
+        let v = self.ws().list_versions(&doc_id).map_err(to_napi)?;
+        serde_json::to_string(&v).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    /// Version 的 JSON；找不到時是 null。
+    #[napi]
+    pub fn get_version(&self, id: String) -> Result<Option<String>> {
+        let v = self.ws().get_version(&id).map_err(to_napi)?;
+        v.map(|v| serde_json::to_string(&v).map_err(|e| napi::Error::from_reason(e.to_string()))).transpose()
+    }
+
+    /// 把目前的正文存成版本（kind：manual / restore），回傳 VersionMeta 的 JSON；沒有存的話是 null。
+    #[napi]
+    pub fn save_version(&self, doc_id: String, kind: String, name: Option<String>) -> Result<Option<String>> {
+        let kind = match kind.as_str() {
+            "manual" => sd_core::history::VersionKind::Manual,
+            "restore" => sd_core::history::VersionKind::Restore,
+            _ => return Err(napi::Error::from_reason(format!("不支援的版本種類：{kind}"))),
+        };
+        let m = self.ws().save_version(&doc_id, kind, name.as_deref()).map_err(to_napi)?;
+        m.map(|m| serde_json::to_string(&m).map_err(|e| napi::Error::from_reason(e.to_string()))).transpose()
+    }
+
+    #[napi]
+    pub fn rename_version(&self, id: String, name: Option<String>) -> Result<bool> {
+        self.ws().rename_version(&id, name.as_deref()).map_err(to_napi)
+    }
+
+    #[napi]
+    pub fn delete_version(&self, id: String) -> Result<()> {
+        self.ws().delete_version(&id).map_err(to_napi)
     }
 
     /// 搜尋索引有變的話存進 SQLite（下次開啟時只重建改過的文件）。有存的話回傳 true。

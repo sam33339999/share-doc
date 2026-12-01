@@ -1,7 +1,7 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
   Backlink, Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
-  RelayResult, RelaySharedNode, RelayUser, SearchHit, SyncConfig, SyncStatus, ViewResult, WorkspaceInfo,
+  RelayResult, RelaySharedNode, RelayUser, SearchHit, SyncConfig, SyncStatus, Version, VersionMeta, ViewResult, WorkspaceInfo,
 } from '@share-doc/host-api'
 
 interface SdBridge {
@@ -45,6 +45,11 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     gifThumbnails: (blobId, max, height) => call<{ meta: GifThumbsMeta; data: Uint8Array }>('gifThumbnails', blobId, max, height),
     search: (query, limit) => call<SearchHit[]>('search', query, limit),
     backlinks: (title) => call<Backlink[]>('backlinks', title),
+    listVersions: (docId) => call<VersionMeta[]>('listVersions', docId),
+    getVersion: (id) => call<Version | null>('getVersion', id),
+    saveVersion: (docId, kind, name) => call<VersionMeta | null>('saveVersion', docId, kind, name ?? null),
+    renameVersion: (id, name) => call<void>('renameVersion', id, name),
+    deleteVersion: (id) => call<void>('deleteVersion', id),
     getGitHubConfig: () => call<GitHubConfig | null>('getGitHubConfig'),
     setGitHubConfig: (s) => call<void>('setGitHubConfig', s),
     pushToGitHub: () => call<GitHubPushResult>('pushToGitHub'),

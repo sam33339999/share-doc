@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use crate::history::{Version, VersionMeta};
 use crate::Result;
 
 /// 持久化介面。桌面版用 SQLite（`sd-storage`），Web 版用 [`MemoryStore`] 加上 JS 端的 IndexedDB。
@@ -39,6 +40,32 @@ pub trait Store: Send {
     fn save_search_index(&mut self, _data: &[u8]) -> Result<()> {
         Ok(())
     }
+
+    // ── 版本歷史（見 [`crate::history`]）。預設是不保存（Relay、wasm 的 NullStore；Web 版由 JS 存在 IndexedDB）。
+    fn supports_versions(&self) -> bool {
+        false
+    }
+    fn add_version(&mut self, _v: &Version) -> Result<()> {
+        Err(crate::Error::Store("這個儲存層不保存版本歷史".into()))
+    }
+    /// 某份文件的所有版本（不含內容），新的在前。
+    fn list_versions(&self, _doc_id: &str) -> Result<Vec<VersionMeta>> {
+        Ok(vec![])
+    }
+    fn get_version(&self, _id: &str) -> Result<Option<Version>> {
+        Ok(None)
+    }
+    /// 改名（`None` = 拿掉名字）；找不到這個版本時回傳 false。
+    fn set_version_name(&mut self, _id: &str, _name: Option<&str>) -> Result<bool> {
+        Ok(false)
+    }
+    fn delete_versions(&mut self, _ids: &[String]) -> Result<()> {
+        Ok(())
+    }
+    /// 所有版本的正文（清 blob 時，舊版本用到的圖片也算有人用）。
+    fn version_texts(&self) -> Result<Vec<String>> {
+        Ok(vec![])
+    }
 }
 
 #[derive(Default)]
@@ -56,6 +83,7 @@ pub struct MemoryStore {
     /// `Some` = 記錄修改計數（跟 SQLite 一樣）；`None` = 不支援（跟 Web 版一樣）。
     revs: Option<HashMap<String, u64>>,
     search_index: Option<Vec<u8>>,
+    versions: BTreeMap<String, Version>,
 }
 
 impl MemoryStore {
@@ -147,6 +175,34 @@ impl Store for MemoryStore {
     fn save_search_index(&mut self, data: &[u8]) -> Result<()> {
         self.search_index = Some(data.to_vec());
         Ok(())
+    }
+
+    fn supports_versions(&self) -> bool {
+        true
+    }
+    fn add_version(&mut self, v: &Version) -> Result<()> {
+        self.versions.insert(v.meta.id.clone(), v.clone());
+        Ok(())
+    }
+    fn list_versions(&self, doc_id: &str) -> Result<Vec<VersionMeta>> {
+        let mut out: Vec<VersionMeta> = self.versions.values().filter(|v| v.meta.doc_id == doc_id).map(|v| v.meta.clone()).collect();
+        out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| b.id.cmp(&a.id)));
+        Ok(out)
+    }
+    fn get_version(&self, id: &str) -> Result<Option<Version>> {
+        Ok(self.versions.get(id).cloned())
+    }
+    fn set_version_name(&mut self, id: &str, name: Option<&str>) -> Result<bool> {
+        Ok(self.versions.get_mut(id).map(|v| v.meta.name = name.map(str::to_owned)).is_some())
+    }
+    fn delete_versions(&mut self, ids: &[String]) -> Result<()> {
+        for id in ids {
+            self.versions.remove(id);
+        }
+        Ok(())
+    }
+    fn version_texts(&self) -> Result<Vec<String>> {
+        Ok(self.versions.values().map(|v| v.text.clone()).collect())
     }
 }
 

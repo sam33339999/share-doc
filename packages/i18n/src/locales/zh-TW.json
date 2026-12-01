@@ -574,5 +574,31 @@
     "moveConfirm": "搬過去",
     "moved": "已經搬到新的 Relay",
     "movedSkipped": "已經搬到新的 Relay；這些人在新的 Relay 上沒有帳號，沒有帶過去：{{emails}}"
+  },
+  "history": {
+    "button": "版本歷史",
+    "title": "版本歷史",
+    "description": "這台裝置存下來的正文版本：每段編輯開始前自動存一次（停 5 分鐘以上算新的一段），也可以手動存。版本歷史不會同步到其他裝置。",
+    "current": "目前的內容",
+    "empty": "還沒有存下任何版本。改過正文、停 5 分鐘後再改，或按「存成版本」就會出現在這裡。",
+    "saveNow": "存成版本",
+    "saved": "已存成版本",
+    "restore": "還原這個版本",
+    "restored": "已還原到 {{time}} 的版本（還原前的內容也存成了一個版本）",
+    "name": "命名",
+    "renameTitle": "版本名稱",
+    "namePlaceholder": "例如：交給客戶的版本",
+    "noChanges": "跟目前的內容一樣。",
+    "stats": "跟目前的內容比：+{{added}} −{{removed}} 行",
+    "size": "{{count}} 字",
+    "view": {
+      "diff": "比較差異",
+      "content": "內容"
+    },
+    "kind": {
+      "auto": "自動",
+      "manual": "手動",
+      "restore": "還原前"
+    }
   }
 }

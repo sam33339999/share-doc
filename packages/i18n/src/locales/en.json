@@ -574,5 +574,31 @@
     "moveConfirm": "Move",
     "moved": "Moved to the new relay",
     "movedSkipped": "Moved to the new relay; these people have no account there and weren't brought over: {{emails}}"
+  },
+  "history": {
+    "button": "History",
+    "title": "Version history",
+    "description": "Versions of the body saved on this device: one before each editing session (a pause of 5 minutes or more starts a new one), plus any you save yourself. Version history is not synced to other devices.",
+    "current": "Current",
+    "empty": "No versions yet. Edit the body, pause for 5 minutes and edit again, or press “Save version”.",
+    "saveNow": "Save version",
+    "saved": "Version saved",
+    "restore": "Restore this version",
+    "restored": "Restored the version from {{time}} (the previous content was saved as a version)",
+    "name": "Name",
+    "renameTitle": "Version name",
+    "namePlaceholder": "e.g. Sent to client",
+    "noChanges": "Same as the current content.",
+    "stats": "Compared with current: +{{added}} −{{removed}} lines",
+    "size": "{{count}} chars",
+    "view": {
+      "diff": "Changes",
+      "content": "Content"
+    },
+    "kind": {
+      "auto": "Auto",
+      "manual": "Saved",
+      "restore": "Before restore"
+    }
   }
 }

@@ -147,6 +147,19 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       return backend.sendAwareness(bytes(args[0], 'payload'))
     case 'backlinks':
       return backend.backlinks(str(args[0], 'title'))
+    case 'listVersions':
+      return backend.listVersions(str(args[0], 'docId'))
+    case 'getVersion':
+      return backend.getVersion(str(args[0], 'id'))
+    case 'saveVersion': {
+      const kind = str(args[1], 'kind')
+      if (kind !== 'manual' && kind !== 'restore') throw new TypeError(`不支援的版本種類：${kind}`)
+      return backend.saveVersion(str(args[0], 'docId'), kind, args[2] === undefined || args[2] === null ? undefined : str(args[2], 'name'))
+    }
+    case 'renameVersion':
+      return backend.renameVersion(str(args[0], 'id'), args[1] === null ? null : str(args[1], 'name'))
+    case 'deleteVersion':
+      return backend.deleteVersion(str(args[0], 'id'))
     case 'exportFiles':
       return backend.exportFiles()
     case 'exportWorkspace': {

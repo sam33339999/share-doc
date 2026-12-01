@@ -11,6 +11,7 @@ import { useWorkspace } from '../workspace-context'
 import { Backlinks, RowBacklinks } from './Backlinks'
 import { EditableMarkdown } from './EditorModes'
 import { ShareButton } from './ShareDialog'
+import { HistoryButton } from './VersionHistory'
 import { useReadOnly } from './SyncPanel'
 import { Breadcrumbs, TitleInput, TrashBanner } from './NotePage'
 
@@ -27,6 +28,9 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
   // data-doc-id / data-link-path：GIF 時間點連結（跳轉、複製連結）用
   return (
     <div data-doc-id={rowId} data-link-path={linkPath}>
+      <div className="flex justify-end px-4 pt-1">
+        <HistoryButton docId={rowId} text={doc.getText('body')} />
+      </div>
       {/* 資料列正文固定用混合模式 */}
       <EditableMarkdown key={rowId} docId={rowId} text={doc.getText('body')} awareness={awareness} display="hybrid" placeholder={t('note.bodyPlaceholder')} />
       <RowBacklinks dbId={dbId} rowId={rowId} />

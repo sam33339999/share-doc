@@ -3,6 +3,8 @@ import type { FormulaCheck } from './generated/FormulaCheck'
 import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
+import type { Version } from './generated/Version'
+import type { VersionMeta } from './generated/VersionMeta'
 import type { ViewResult } from './generated/ViewResult'
 import type {
   Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, RelaySharedNode, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, RegisterInput, RelayResult, RelayUser, SyncConfig, SyncStatus, WorkspaceInfo,
@@ -87,6 +89,20 @@ export interface Host {
    * 同名的筆記有好幾篇時，連結實際指向哪一篇由 UI 判斷（findByTitle）。
    */
   backlinks(title: string): Promise<Backlink[]>
+
+  // ── 版本歷史（筆記和資料列的正文；每台裝置各自保存、不同步，見 docs/architecture.md 4.4） ──
+  /** 某份文件的版本，新的在前（不含內容）。 */
+  listVersions(docId: string): Promise<VersionMeta[]>
+  /** 版本的內容；找不到時是 null。 */
+  getVersion(id: string): Promise<Version | null>
+  /**
+   * 把目前的正文存成一個版本：`manual` 是使用者存的（可以命名，不會被自動清掉）；
+   * `restore` 是還原別的版本之前先存（跟最新的版本一樣就不存）。沒有存時回傳 null。呼叫前要先 DocRegistry.flush。
+   */
+  saveVersion(docId: string, kind: 'manual' | 'restore', name?: string): Promise<VersionMeta | null>
+  /** 改名（null 或空字串 = 拿掉名字）。取了名字的版本不會被自動清掉。 */
+  renameVersion(id: string, name: string | null): Promise<void>
+  deleteVersion(id: string): Promise<void>
 
   // ── 同步（Relay） ──
   /** 目前 workspace 的同步設定；沒有設定時是 null。 */

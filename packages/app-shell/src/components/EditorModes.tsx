@@ -109,7 +109,7 @@ function useImageResize(docId: string, text: Y.Text) {
       }
 }
 
-function useText(text: Y.Text) {
+export function useText(text: Y.Text) {
   const [value, setValue] = useState(() => text.toString())
   useEffect(() => {
     const update = () => setValue(text.toString())

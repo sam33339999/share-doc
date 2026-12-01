@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus,
+  type Backlink, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
@@ -889,6 +889,29 @@ export class DesktopBackend {
 
   backlinks(title: string): Backlink[] {
     return JSON.parse(this.ws().backlinks(title)) as Backlink[]
+  }
+
+  // ── 版本歷史（存在工作區的 SQLite，見 sd_core::history） ──
+  listVersions(docId: string): VersionMeta[] {
+    return JSON.parse(this.ws().listVersions(docId)) as VersionMeta[]
+  }
+
+  getVersion(id: string): Version | null {
+    const v = this.ws().getVersion(id)
+    return v ? (JSON.parse(v) as Version) : null
+  }
+
+  saveVersion(docId: string, kind: 'manual' | 'restore', name?: string): VersionMeta | null {
+    const m = this.ws().saveVersion(docId, kind, name ?? null)
+    return m ? (JSON.parse(m) as VersionMeta) : null
+  }
+
+  renameVersion(id: string, name: string | null) {
+    this.ws().renameVersion(id, name)
+  }
+
+  deleteVersion(id: string) {
+    this.ws().deleteVersion(id)
   }
 
   exportFiles(): ExportedFile[] {

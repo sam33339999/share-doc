@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
+use sd_core::history::{Version, VersionKind, VersionMeta};
 use sd_core::{Error, Result, Store};
 
 pub mod sealed;
@@ -37,7 +38,45 @@ CREATE TABLE IF NOT EXISTS blob_orphans (id TEXT PRIMARY KEY, since INTEGER NOT 
 CREATE TABLE IF NOT EXISTS doc_revs (doc_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
 -- 上次存下來的搜尋索引（只有一列）
 CREATE TABLE IF NOT EXISTS search_index (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
+-- 版本歷史（這台裝置自己存的，見 sd_core::history）；舊的資料庫打開時自動加上
+CREATE TABLE IF NOT EXISTS versions (
+  id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL,
+  time INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT,
+  size INTEGER NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS versions_doc ON versions (doc_id, time);
 "#;
+
+fn kind_str(k: VersionKind) -> &'static str {
+    match k {
+        VersionKind::Auto => "auto",
+        VersionKind::Manual => "manual",
+        VersionKind::Restore => "restore",
+    }
+}
+
+fn kind_parse(s: &str) -> VersionKind {
+    match s {
+        "manual" => VersionKind::Manual,
+        "restore" => VersionKind::Restore,
+        _ => VersionKind::Auto,
+    }
+}
+
+fn version_meta(r: &rusqlite::Row<'_>) -> rusqlite::Result<VersionMeta> {
+    Ok(VersionMeta {
+        id: r.get(0)?,
+        doc_id: r.get(1)?,
+        time: r.get(2)?,
+        kind: kind_parse(&r.get::<_, String>(3)?),
+        name: r.get(4)?,
+        size: r.get::<_, i64>(5)? as u32,
+    })
+}
 
 const BUMP_REV: &str = "INSERT INTO doc_revs (doc_id, rev) VALUES (?1, 1) ON CONFLICT(doc_id) DO UPDATE SET rev = rev + 1";
 
@@ -210,6 +249,57 @@ impl Store for SqliteStore {
             .map_err(err)?;
         Ok(())
     }
+
+    fn supports_versions(&self) -> bool {
+        true
+    }
+
+    fn add_version(&mut self, v: &Version) -> Result<()> {
+        let m = &v.meta;
+        self.conn
+            .prepare_cached("INSERT OR REPLACE INTO versions (id, doc_id, time, kind, name, size, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+            .map_err(err)?
+            .execute(params![m.id, m.doc_id, m.time, kind_str(m.kind), m.name, m.size, v.text])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    fn list_versions(&self, doc_id: &str) -> Result<Vec<VersionMeta>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id, doc_id, time, kind, name, size FROM versions WHERE doc_id = ?1 ORDER BY time DESC, id DESC")
+            .map_err(err)?;
+        let rows = stmt.query_map([doc_id], version_meta).map_err(err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(err)
+    }
+
+    fn get_version(&self, id: &str) -> Result<Option<Version>> {
+        self.conn
+            .query_row("SELECT id, doc_id, time, kind, name, size, text FROM versions WHERE id = ?1", [id], |r| {
+                Ok(Version { meta: version_meta(r)?, text: r.get(6)? })
+            })
+            .optional()
+            .map_err(err)
+    }
+
+    fn set_version_name(&mut self, id: &str, name: Option<&str>) -> Result<bool> {
+        let n = self.conn.execute("UPDATE versions SET name = ?2 WHERE id = ?1", params![id, name]).map_err(err)?;
+        Ok(n > 0)
+    }
+
+    fn delete_versions(&mut self, ids: &[String]) -> Result<()> {
+        let tx = self.conn.transaction().map_err(err)?;
+        for id in ids {
+            tx.prepare_cached("DELETE FROM versions WHERE id = ?1").map_err(err)?.execute([id]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+
+    fn version_texts(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT text FROM versions").map_err(err)?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(err)
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +379,35 @@ mod tests {
         s.write_snapshot("a", b"S").unwrap();
         assert_eq!(s.doc_revisions().unwrap().unwrap()["a"], 3, "寫快照也算改過");
         assert_eq!(s.load_search_index().unwrap().as_deref(), Some(&b"idx2"[..]));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn versions_roundtrip() {
+        let dir = tempfile_dir("versions");
+        let path = dir.join("ws.sqlite");
+        let a = Version::new("n1", 10, VersionKind::Auto, None, "第一版".into());
+        let b = Version::new("n1", 20, VersionKind::Manual, Some("定稿".into()), "第二版 ![](blob:x)".into());
+        let c = Version::new("n2", 15, VersionKind::Restore, None, "別篇".into());
+        {
+            let mut s = SqliteStore::open(&path).unwrap();
+            assert!(s.supports_versions());
+            for v in [&a, &b, &c] {
+                s.add_version(v).unwrap();
+            }
+        }
+        let mut s = SqliteStore::open(&path).unwrap();
+        assert_eq!(s.list_versions("n1").unwrap(), vec![b.meta.clone(), a.meta.clone()], "新的在前");
+        assert_eq!(s.get_version(&c.meta.id).unwrap(), Some(c.clone()));
+        assert!(s.set_version_name(&a.meta.id, Some("早期")).unwrap());
+        assert!(!s.set_version_name("nope", None).unwrap());
+        assert_eq!(s.get_version(&a.meta.id).unwrap().unwrap().meta.name.as_deref(), Some("早期"));
+        let mut texts = s.version_texts().unwrap();
+        texts.sort();
+        assert_eq!(texts.len(), 3);
+        s.delete_versions(&[a.meta.id.clone(), c.meta.id.clone()]).unwrap();
+        assert_eq!(s.list_versions("n1").unwrap(), vec![b.meta.clone()]);
+        assert!(s.list_versions("n2").unwrap().is_empty());
         std::fs::remove_dir_all(dir).ok();
     }
 

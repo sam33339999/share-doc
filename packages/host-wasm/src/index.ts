@@ -6,11 +6,11 @@ import {
 } from '@share-doc/sync-client'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, parseRoute, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
-  type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type ViewResult, type WorkspaceInfo,
+  type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type Version, type VersionMeta, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
   cryptoDeviceCode, cryptoFingerprint, cryptoNewAccount, cryptoNewDeviceRequest, cryptoNewLinkKey, cryptoOpenDeviceApproval, cryptoRewrapLinkItems, e2eeOpenGuestUpload, e2eeSealGuestUpload, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
-  isValidDocId, planImport, WasmWorkspace,
+  blobIdsIn, historyPrunePlan, isValidDocId, planImport, WasmWorkspace,
 } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
 import { webCryptoKeyStore } from './keys'
@@ -57,6 +57,14 @@ async function sha256Hex(data: Uint8Array): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+const newestFirst = (a: VersionMeta, b: VersionMeta) => b.time - a.time || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+const versionMeta = ({ text: _text, ...meta }: Version): VersionMeta => meta
+/** 跟 Rust 的 history::clean_name 一樣：去掉前後空白，空的當成沒有名字，最長 200 字。 */
+const cleanVersionName = (name: string | null) => {
+  const n = name?.trim()
+  return n ? [...n].slice(0, 200).join('') : null
+}
+
 class OpenWorkspace {
   private counts = new Map<string, number>()
   private constructor(readonly id: string, readonly db: IDBDatabase, readonly ws: WasmWorkspace) {}
@@ -64,8 +72,8 @@ class OpenWorkspace {
   static async open(prefix: string, id: string) {
     await ensureWasm()
     // 版本 1：snapshots、updates、blobs；版本 2：加上 blobOrphans（沒人用的 blob 從什麼時候開始沒人用）；
-    // 版本 3：加上 meta（E2EE 的同步狀態）
-    const db = await openDb(`${prefix}-ws-${id}`, 3, (db) => {
+    // 版本 3：加上 meta（E2EE 的同步狀態）；版本 4：加上 versions（版本歷史，見 crates/core/src/history.rs）
+    const db = await openDb(`${prefix}-ws-${id}`, 4, (db) => {
       if (!db.objectStoreNames.contains('snapshots')) {
         db.createObjectStore('snapshots', { keyPath: 'docId' })
         const u = db.createObjectStore('updates', { keyPath: 'seq', autoIncrement: true })
@@ -74,6 +82,7 @@ class OpenWorkspace {
       }
       if (!db.objectStoreNames.contains('blobOrphans')) db.createObjectStore('blobOrphans', { keyPath: 'id' })
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta')
+      if (!db.objectStoreNames.contains('versions')) db.createObjectStore('versions', { keyPath: 'id' }).createIndex('docId', 'docId')
     })
     const w = new OpenWorkspace(id, db, new WasmWorkspace())
     await w.hydrateAll()
@@ -174,6 +183,67 @@ class OpenWorkspace {
     const n = (this.counts.get(docId) ?? 0) + 1
     this.counts.set(docId, n)
     if (n >= COMPACT_THRESHOLD) await this.compact(docId)
+    await this.flushVersions()
+  }
+
+  // ── 版本歷史：wasm 決定什麼時候存（規則跟桌面版一樣），存在 IndexedDB 的 versions ──
+
+  /** 把 wasm 新存的版本寫進 IndexedDB：跟那份文件最新的版本一樣就不存（手動存的除外），存完套用保留規則。回傳存了哪些。 */
+  async flushVersions(): Promise<Set<string>> {
+    const fresh = JSON.parse(this.ws.takeNewVersions()) as Version[]
+    const saved = new Set<string>()
+    if (!fresh.length) return saved
+    const tx = this.db.transaction('versions', 'readwrite')
+    const store = tx.objectStore('versions')
+    for (const v of fresh) {
+      const rows = ((await req(store.index('docId').getAll(v.docId))) as Version[]).sort(newestFirst)
+      if (v.kind !== 'manual' && rows[0]?.text === v.text) continue
+      store.put(v)
+      saved.add(v.id)
+      const drop = historyPrunePlan(JSON.stringify([v, ...rows].map(versionMeta)), Date.now())
+      for (const id of drop) store.delete(id)
+    }
+    await done(tx)
+    return saved
+  }
+
+  async listVersions(docId: string): Promise<VersionMeta[]> {
+    const tx = this.db.transaction('versions', 'readonly')
+    const rows = (await req(tx.objectStore('versions').index('docId').getAll(docId))) as Version[]
+    return rows.sort(newestFirst).map(versionMeta)
+  }
+
+  async getVersion(id: string): Promise<Version | null> {
+    const tx = this.db.transaction('versions', 'readonly')
+    return ((await req(tx.objectStore('versions').get(id))) as Version | undefined) ?? null
+  }
+
+  async saveVersion(docId: string, kind: 'manual' | 'restore', name?: string): Promise<VersionMeta | null> {
+    const json = this.ws.saveVersion(docId, kind, name ?? undefined)
+    const saved = await this.flushVersions()
+    const meta = json ? (JSON.parse(json) as VersionMeta) : null
+    return meta && saved.has(meta.id) ? meta : null
+  }
+
+  async renameVersion(id: string, name: string | null) {
+    const tx = this.db.transaction('versions', 'readwrite')
+    const store = tx.objectStore('versions')
+    const v = (await req(store.get(id))) as Version | undefined
+    if (v) store.put({ ...v, name: cleanVersionName(name) })
+    await done(tx)
+  }
+
+  async deleteVersion(id: string) {
+    const tx = this.db.transaction('versions', 'readwrite')
+    tx.objectStore('versions').delete(id)
+    await done(tx)
+  }
+
+  /** 版本歷史用到的 blob（舊版本的圖片也算有人用，還原後才不會缺圖）。 */
+  private async versionBlobs(): Promise<string[]> {
+    const tx = this.db.transaction('versions', 'readonly')
+    const rows = (await req(tx.objectStore('versions').getAll())) as Version[]
+    return rows.flatMap((v) => blobIdsIn(v.text))
   }
 
   /** 把某份文件的 update 合併成快照（同一個 transaction 裡寫快照、刪 update）。 */
@@ -183,7 +253,7 @@ class OpenWorkspace {
     const tx = this.db.transaction(['snapshots', 'updates'], 'readwrite')
     const idx = tx.objectStore('updates').index('docId')
     const rows = (await req(idx.getAll(docId))) as UpdateRow[]
-    for (const r of rows) this.ws.applyUpdate(docId, r.data)
+    for (const r of rows) this.ws.applyUpdateQuiet(docId, r.data) // 都已經套用過了（或是別的分頁的修改），不算新的編輯
     tx.objectStore('snapshots').put({ docId, data: this.ws.loadDoc(docId) })
     for (const r of rows) tx.objectStore('updates').delete(r.seq!)
     await done(tx)
@@ -235,7 +305,7 @@ class OpenWorkspace {
   async collectUnusedBlobs(now: number, graceMs: number): Promise<BlobGcReport> {
     const used = this.referencedBlobs()
     if (!used) return { used: 0, pending: 0, deleted: [], freed: 0 }
-    const plan = planBlobGc(await this.listBlobs(), new Set(used), await this.blobOrphans(), now, graceMs)
+    const plan = planBlobGc(await this.listBlobs(), new Set([...used, ...(await this.versionBlobs())]), await this.blobOrphans(), now, graceMs)
     const tx = this.db.transaction(['blobs', 'blobOrphans'], 'readwrite')
     const blobs = tx.objectStore('blobs')
     const orphans = tx.objectStore('blobOrphans')
@@ -572,7 +642,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     switch (m.t) {
       case 'update':
         try {
-          w.ws.applyUpdate(m.docId, m.update) // 別的分頁已經寫進 IndexedDB 了
+          w.ws.applyUpdateQuiet(m.docId, m.update) // 別的分頁已經寫進 IndexedDB 了，版本也由那個分頁存
         } catch (e) {
           console.warn('[tabs] 套用別的分頁的修改失敗', e)
           return
@@ -1070,6 +1140,11 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     gifThumbnails: async (blobId, max, height) => (await ws()).gifThumbnails(blobId, max, height),
     search: async (query, limit) => (await ws()).search(query, limit),
     backlinks: async (title) => (await ws()).backlinks(title),
+    listVersions: async (docId) => (await ws()).listVersions(docId),
+    getVersion: async (id) => (await ws()).getVersion(id),
+    saveVersion: async (docId, kind, name) => (await ws()).saveVersion(docId, kind, name),
+    renameVersion: async (id, name) => (await ws()).renameVersion(id, name),
+    deleteVersion: async (id) => (await ws()).deleteVersion(id),
     exportFiles: async () => (await ws()).exportFiles(),
     async exportWorkspace() {
       const w = await ws()

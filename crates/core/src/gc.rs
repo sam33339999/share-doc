@@ -2,7 +2,7 @@
 //!
 //! 1. 找出「還有人用」的 blob：從檔案樹走過每個節點（**包括垃圾桶裡的**，還原後圖片還在），
 //!    筆記、資料庫、資料庫的每一列，以及 workspace 文件本身。永久刪除的節點、刪掉的資料列，它們的文件還留在儲存層，
-//!    但走不到，所以不算。
+//!    但走不到，所以不算。這台裝置存的版本歷史（[`crate::history`]）的正文也算：還原舊版本時圖片要還在。
 //! 2. 每份文件掃過所有已知的根（[`TEXT_ROOTS`]、[`MAP_ROOTS`]）裡的所有字串，任何剛好 64 個小寫十六進位字元的片段
 //!    都當成 blob ID：`![](blob:<id>)`、`blob:<id>#t=3`、file 欄位的 `{ id }` 都涵蓋，寧可多留也不要誤刪。
 //! 3. 沒人用的 blob 先記下「從什麼時候開始沒人用」，連續超過寬限期（[`BLOB_GRACE_MS`]）才真的刪掉。
@@ -133,6 +133,10 @@ impl Workspace {
             if existing.contains(&id) && crate::workspace::is_valid_doc_id(&id) {
                 doc_blob_ids(self.doc(&id)?, &mut out);
             }
+        }
+        // 舊版本用到的圖片也算有人用（還原之後才不會缺圖）
+        for text in self.store().version_texts()? {
+            find_blob_ids(&text, &mut out);
         }
         Ok(Some(out.into_iter().collect()))
     }

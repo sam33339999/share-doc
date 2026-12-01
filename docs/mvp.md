@@ -78,7 +78,7 @@
 - Relay 同步（可以自架）、帳號、權限、分享連結。
 - E2EE（每個 workspace 可選開啟）。
 - 手機版（Capacitor + uniffi）。
-- 版本歷史、留言、通知。
+- ✅ 版本歷史（v0.27，每台裝置各自保存，見 architecture.md 4.4）。留言、通知還沒做。
 - GitHub 雙向同步。
 - DuckDB 分析和 Parquet 匯出（等做 server sync 時再評估）。
 - GIF 轉 MP4 / WebM。

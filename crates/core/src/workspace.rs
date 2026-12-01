@@ -16,6 +16,8 @@ pub struct Workspace {
     docs: HashMap<String, Doc>,
     gifs: crate::media::GifCache,
     pub(crate) search: crate::search::IndexState,
+    /// 版本歷史；沒有呼叫 [`Workspace::enable_history`] 時是 `None`（Relay）。
+    pub(crate) history: Option<crate::history::History>,
 }
 
 pub fn is_valid_doc_id(id: &str) -> bool {
@@ -30,7 +32,7 @@ fn decode(update: &[u8]) -> Result<Update> {
 
 impl Workspace {
     pub fn open(store: Box<dyn Store>) -> Self {
-        Self { store, docs: HashMap::new(), gifs: crate::media::GifCache::new(4), search: Default::default() }
+        Self { store, docs: HashMap::new(), gifs: crate::media::GifCache::new(4), search: Default::default(), history: None }
     }
 
     fn check_id(id: &str) -> Result<()> {
@@ -59,15 +61,29 @@ impl Workspace {
         Ok(encode_state(self.doc(id)?))
     }
 
-    /// 套用一筆來自 UI 的 update，成功後才寫入儲存層。
+    /// 套用一筆 update（UI 的修改、同步收到的修改），成功後才寫入儲存層。開了版本歷史時，必要時先存一個版本。
     pub fn apply_update(&mut self, id: &str, update: &[u8]) -> Result<()> {
+        self.apply_update_inner(id, update, true)
+    }
+
+    /// 跟 [`Self::apply_update`] 一樣，但不自動存版本（只記下這份文件剛改過）。
+    /// Web 版用在別的分頁送來的修改（那個分頁自己會存）和合併快照時重新套用的 update。
+    pub fn apply_update_quiet(&mut self, id: &str, update: &[u8]) -> Result<()> {
+        self.apply_update_inner(id, update, false)
+    }
+
+    fn apply_update_inner(&mut self, id: &str, update: &[u8], capture: bool) -> Result<()> {
         let parsed = decode(update)?;
+        let checkpoint = self.history_before(id, capture)?;
         let doc = self.doc(id)?;
         doc.transact_mut()
             .apply_update(parsed)
             .map_err(|e| Error::InvalidUpdate(e.to_string()))?;
         self.search.dirty.insert(id.to_string());
         let pending = self.store.append_update(id, update)?;
+        if let Some(c) = checkpoint {
+            self.history_after(id, c)?;
+        }
         if pending >= COMPACT_THRESHOLD {
             self.compact(id)?;
         }
