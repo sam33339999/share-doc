@@ -76,10 +76,12 @@ test('GIF 調整大小：拖曳右下角，寫回 ![說明|寬](…)，播放器
     dt.items.add(new File([bytes], 'demo.gif', { type: 'image/gif' }))
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
   }, GIF)
+  // 貼上是非同步的（先存檔再插入）：等語法出現才換行，不然游標會停在圖片那一行（顯示原始碼，不是播放器）
+  await expect(editor(page)).toContainText(/!\[demo\.gif\]\(blob:[0-9a-f]{64}\)/)
   await page.keyboard.press('Enter')
   await page.keyboard.type('後面')
   const canvas = page.getByTestId('gif-canvas')
-  await expect(canvas).toBeVisible()
+  await expect(canvas).toBeVisible({ timeout: 15_000 })
   const width = () => canvas.evaluate((c) => Math.round(c.getBoundingClientRect().width))
   const natural = await canvas.evaluate((c: HTMLCanvasElement) => c.width)
   expect(await width()).toBe(natural)

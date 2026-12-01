@@ -204,7 +204,12 @@ test('端對端加密：設定金鑰、開啟加密、圖片；重新整理後�
   await enable.getByTestId('e2ee-enable-sure').click()
   await enable.getByTestId('e2ee-enable-confirm').click()
   await expect(section).toHaveAttribute('data-e2ee', '1', { timeout: 20_000 })
-  await a.keyboard.press('Escape')
+  // 開啟加密後會重新連線，對話框跟著重畫：Esc 偶爾沒有關掉（CI 的 WebKit），關到沒有對話框為止
+  for (let i = 0; i < 5 && (await a.getByRole('dialog').count()) > 0; i++) {
+    await a.keyboard.press('Escape')
+    await a.waitForTimeout(150)
+  }
+  await expect(a.getByRole('dialog')).toHaveCount(0)
 
   // 加密之後貼的圖片
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
