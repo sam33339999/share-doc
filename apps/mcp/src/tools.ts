@@ -1,0 +1,382 @@
+// MCP 工具的實作：讀寫筆記、資料庫。全部透過 Yjs 文件操作（跟 App 用同一套 model 函式），
+// 改動經過 Relay 即時出現在 App 裡。回傳給模型的都是純文字。
+import type { TreeNode } from '@share-doc/model'
+import {
+  addOption, addPerson, addProp, addRow, children, createNode, DEFAULT_VIEW, findRowByTitle, initDatabase, isInTrash, readPeople,
+  readProps, readRow, readTree, readViews, resolveLinkPath, rowLinkPath, rowsMap, rowsOf, setCell, TITLE_PROP, type PropDef, type PropType,
+} from '@share-doc/model'
+import zhTW from '@share-doc/i18n/locales/zh-TW.json'
+import type * as Y from 'yjs'
+import type { Session } from './session'
+import { deleteText, typeText } from './typing'
+
+/** 找到的目標：檔案樹裡的節點，或資料庫裡的一列。 */
+export type Target = { kind: 'node'; node: TreeNode } | { kind: 'row'; db: TreeNode; rowId: string; title: string }
+
+export class ToolError extends Error {}
+
+const KIND_LABEL: Record<TreeNode['kind'], string> = { folder: '資料夾', note: '筆記', database: '資料庫' }
+
+/** 可以用 MCP 新增的欄位類型（rollup、file 要在 App 裡設定）。 */
+export const CREATABLE_TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'relation', 'formula'] as const
+
+const DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/
+
+export class Tools {
+  constructor(private readonly s: Session) {}
+
+  private get typing() {
+    return { delayMs: this.s.opts.typingMs }
+  }
+
+  private tree() {
+    return readTree(this.s.workspace)
+  }
+
+  // ── 找頁面 ──
+
+  /** ID、標題、或「資料庫/列」。 */
+  async resolve(ref: string): Promise<Target> {
+    const tree = this.tree()
+    const want = ref.trim()
+    const byId = tree.get(want)
+    if (byId) return { kind: 'node', node: byId }
+    const r = await resolveLinkPath(tree, want, (dbId) => this.s.withDoc(dbId, rowsOf))
+    if (r.kind === 'node') return r
+    if (r.kind === 'row') {
+      const db = tree.get(r.dbId)!
+      const title = await this.s.withDoc(r.dbId, (d) => String(readRow(d, r.rowId)?.[TITLE_PROP] ?? ''))
+      return { kind: 'row', db, rowId: r.rowId, title }
+    }
+    // 資料列的 ID
+    for (const db of tree.values()) {
+      if (db.kind !== 'database' || isInTrash(tree, db.id)) continue
+      const title = await this.s.withDoc(db.id, (d) => (rowsMap(d).has(want) ? String(readRow(d, want)?.[TITLE_PROP] ?? '') : null))
+      if (title !== null) return { kind: 'row', db, rowId: want, title }
+    }
+    throw new ToolError(`找不到「${ref}」。先用 list_pages 或 search 找到正確的標題或 ID。`)
+  }
+
+  private async resolveKind(ref: string, kind: TreeNode['kind']): Promise<TreeNode> {
+    const t = await this.resolve(ref)
+    if (t.kind !== 'node' || t.node.kind !== kind) throw new ToolError(`「${ref}」不是${KIND_LABEL[kind]}。`)
+    return t.node
+  }
+
+  private label(t: Target) {
+    return t.kind === 'row' ? `「${rowLinkPath(t.db.title, t.title)}」` : `「${t.node.title || '未命名'}」`
+  }
+
+  // ── 讀 ──
+
+  listPages(): string {
+    const tree = this.tree()
+    const lines: string[] = []
+    const walk = (parent: string, depth: number) => {
+      for (const n of children(tree, parent)) {
+        lines.push(`${'  '.repeat(depth)}- [${KIND_LABEL[n.kind]}] ${n.title || '未命名'}  (id: ${n.id})`)
+        if (n.kind === 'folder') walk(n.id, depth + 1)
+      }
+    }
+    walk('', 0)
+    return lines.length ? lines.join('\n') : '（工作區是空的）'
+  }
+
+  async readPage(ref: string): Promise<string> {
+    const t = await this.resolve(ref)
+    if (t.kind === 'row') {
+      const props = await this.rowProps(t.db, t.rowId)
+      const body = await this.s.withDoc(t.rowId, (d) => d.getText('body').toString())
+      return [`# ${t.title || '未命名'}`, `資料列 · 資料庫「${t.db.title}」 · id: ${t.rowId}`, '', props, '', body || '（正文是空的）'].join('\n')
+    }
+    const n = t.node
+    if (n.kind === 'folder') return `# ${n.title}\n資料夾 · id: ${n.id}\n\n${children(this.tree(), n.id).map((c) => `- [${KIND_LABEL[c.kind]}] ${c.title} (id: ${c.id})`).join('\n') || '（空的）'}`
+    if (n.kind === 'database') return this.readDatabase(n.id)
+    const body = await this.s.withDoc(n.id, (d) => d.getText('body').toString())
+    return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}`, '', body || '（正文是空的）'].join('\n')
+  }
+
+  async search(query: string, limit = 20): Promise<string> {
+    await this.s.flush()
+    const hits = await this.s.host.search(query, limit)
+    if (!hits.length) return `沒有符合「${query}」的結果。`
+    const tree = this.tree()
+    return hits
+      .map((h) => {
+        const where = h.dbId ? `資料庫「${tree.get(h.dbId)?.title ?? h.dbId}」的資料列` : h.kind
+        return `- ${h.title || '未命名'}（${where}, id: ${h.id}）\n  ${h.snippet.replace(/\s+/g, ' ').trim()}`
+      })
+      .join('\n')
+  }
+
+  async backlinks(ref: string): Promise<string> {
+    const t = await this.resolve(ref)
+    await this.s.flush()
+    const title = t.kind === 'row' ? rowLinkPath(t.db.title, t.title) : t.node.title
+    const links = await this.s.host.backlinks(title)
+    if (!links.length) return `沒有其他頁面連到${this.label(t)}。`
+    return links.map((l) => `- ${l.title}（id: ${l.id}）\n${l.lines.map((x) => `  > ${x}`).join('\n')}`).join('\n')
+  }
+
+  // ── 寫筆記 ──
+
+  async createPage(input: { title: string; content?: string; parent?: string }): Promise<string> {
+    const parent = input.parent ? (await this.resolveKind(input.parent, 'folder')).id : ''
+    const id = createNode(this.s.workspace, { kind: 'note', title: input.title.trim(), parent })
+    if (input.content) {
+      const { doc, awareness } = await this.s.editing(id)
+      await typeText(doc.getText('body'), 0, input.content, awareness, this.typing)
+    }
+    await this.s.flush()
+    return `已建立筆記「${input.title.trim()}」（id: ${id}）。`
+  }
+
+  /**
+   * 改正文：append / prepend 加在頭尾（自動空一行）；insert_after / insert_before / replace 以 anchor 定位，
+   * anchor 必須在正文裡剛好出現一次；set 整篇換掉。
+   */
+  async editPage(input: { page: string; action: 'append' | 'prepend' | 'insert_after' | 'insert_before' | 'replace' | 'set'; text: string; anchor?: string }): Promise<string> {
+    const t = await this.resolve(input.page)
+    if (t.kind === 'node' && t.node.kind !== 'note') throw new ToolError(`${this.label(t)}是${KIND_LABEL[t.node.kind]}，沒有正文可以改。資料庫請用 add_row / update_row。`)
+    const docId = t.kind === 'row' ? t.rowId : t.node.id
+    const { doc, awareness } = await this.s.editing(docId)
+    const body = doc.getText('body')
+    const current = body.toString()
+    const find = () => {
+      const anchor = input.anchor ?? ''
+      if (!anchor) throw new ToolError(`${input.action} 需要 anchor（正文裡要定位的那段文字）。`)
+      const first = current.indexOf(anchor)
+      if (first < 0) throw new ToolError(`在${this.label(t)}找不到 anchor：「${anchor}」。先用 read_page 確認正文。`)
+      const count = current.split(anchor).length - 1
+      if (count > 1) throw new ToolError(`anchor「${anchor}」在${this.label(t)}出現了 ${count} 次，請給更長、只出現一次的一段文字。`)
+      return { from: first, to: first + anchor.length }
+    }
+    let text = input.text
+    switch (input.action) {
+      case 'append': {
+        const sep = !current ? '' : current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n'
+        await typeText(body, body.length, sep + text, awareness, this.typing)
+        break
+      }
+      case 'prepend': {
+        if (current && !text.endsWith('\n\n')) text += text.endsWith('\n') ? '\n' : '\n\n'
+        await typeText(body, 0, text, awareness, this.typing)
+        break
+      }
+      case 'insert_after':
+        await typeText(body, find().to, text, awareness, this.typing)
+        break
+      case 'insert_before':
+        await typeText(body, find().from, text, awareness, this.typing)
+        break
+      case 'replace': {
+        const { from, to } = find()
+        await deleteText(body, from, to, awareness, this.typing)
+        await typeText(body, from, text, awareness, this.typing)
+        break
+      }
+      case 'set':
+        await deleteText(body, 0, body.length, awareness, this.typing)
+        await typeText(body, 0, text, awareness, this.typing)
+        break
+    }
+    await this.s.flush()
+    return `已更新${this.label(t)}（${input.action}，${Array.from(input.text).length} 字）。`
+  }
+
+  // ── 資料庫 ──
+
+  async createDatabase(input: {
+    title: string
+    parent?: string
+    properties?: { name: string; type: (typeof CREATABLE_TYPES)[number]; options?: string[]; target?: string; formula?: string }[]
+  }): Promise<string> {
+    const parent = input.parent ? (await this.resolveKind(input.parent, 'folder')).id : ''
+    // 先檢查欄位，避免建到一半
+    const targets = new Map<string, string>()
+    for (const p of input.properties ?? []) {
+      if (p.type === 'relation') {
+        if (!p.target) throw new ToolError(`關聯欄位「${p.name}」要指定 target（連到哪個資料庫）。`)
+        targets.set(p.name, (await this.resolveKind(p.target, 'database')).id)
+      }
+      if (p.type === 'formula' && !p.formula) throw new ToolError(`公式欄位「${p.name}」要給 formula。`)
+    }
+    const id = createNode(this.s.workspace, { kind: 'database', title: input.title.trim(), parent })
+    await this.s.withDoc(id, (doc) => {
+      initDatabase(doc, { title: zhTW.database.titleProp, view: zhTW.database.defaultView })
+      for (const p of input.properties ?? []) {
+        const propId = addProp(doc, { name: p.name, type: p.type, target: targets.get(p.name), formula: p.formula })
+        for (const o of p.options ?? []) addOption(doc, propId, o)
+      }
+    })
+    await this.s.flush()
+    return `已建立資料庫「${input.title.trim()}」（id: ${id}）。\n\n${await this.readDatabase(id)}`
+  }
+
+  async readDatabase(ref: string, opts: { view?: string; limit?: number } = {}): Promise<string> {
+    const node = await this.resolveKind(ref, 'database')
+    await this.s.flush()
+    return this.s.withDoc(node.id, async (doc) => {
+      const props = readProps(doc)
+      const views = readViews(doc)
+      const view = opts.view ? views.find((v) => v.name === opts.view || v.id === opts.view) : views[0]
+      if (opts.view && !view) throw new ToolError(`資料庫「${node.title}」沒有「${opts.view}」這個檢視。有：${views.map((v) => v.name).join('、')}`)
+      const result = await this.s.host.queryView(node.id, view?.id ?? DEFAULT_VIEW)
+      const people = readPeople(this.s.workspace)
+      const limit = opts.limit ?? 100
+      const rows = result.rows.slice(0, limit)
+      const cols = props.filter((p) => !view?.hidden.includes(p.id) || p.id === TITLE_PROP)
+      const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ')
+      const table = [
+        `| ${cols.map((p) => cell(p.name)).join(' | ')} | id |`,
+        `| ${cols.map(() => '---').join(' | ')} | --- |`,
+        ...rows.map((rowId) => {
+          const values = readRow(doc, rowId) ?? {}
+          return `| ${cols.map((p) => cell(display(p, values[p.id], result.computed[rowId]?.[p.id]?.display, people))).join(' | ')} | ${rowId} |`
+        }),
+      ]
+      const schema = props.map((p) => `- ${p.name}：${p.type}${p.options.length ? `（選項：${p.options.map((o) => o.name).join('、')}）` : ''}`)
+      return [
+        `# ${node.title}`,
+        `資料庫 · id: ${node.id} · 檢視「${view?.name ?? DEFAULT_VIEW}」 · 顯示 ${rows.length} / 符合 ${result.rows.length} / 共 ${result.total} 列`,
+        '',
+        '欄位：',
+        ...schema,
+        '',
+        ...(rows.length ? table : ['（沒有資料列）']),
+      ].join('\n')
+    })
+  }
+
+  private async rowProps(db: TreeNode, rowId: string): Promise<string> {
+    await this.s.flush()
+    const result = await this.s.host.queryView(db.id, DEFAULT_VIEW)
+    const people = readPeople(this.s.workspace)
+    return this.s.withDoc(db.id, (doc) => {
+      const values = readRow(doc, rowId) ?? {}
+      return readProps(doc)
+        .filter((p) => p.id !== TITLE_PROP)
+        .map((p) => `- ${p.name}：${display(p, values[p.id], result.computed[rowId]?.[p.id]?.display, people) || '—'}`)
+        .join('\n')
+    })
+  }
+
+  async addRow(input: { database: string; values?: Record<string, unknown>; content?: string }): Promise<string> {
+    const db = await this.resolveKind(input.database, 'database')
+    const rowId = await this.s.withDoc(db.id, async (doc) => {
+      const values = await this.cellValues(doc, db, input.values ?? {})
+      return addRow(doc, values)
+    })
+    if (input.content) {
+      const { doc, awareness } = await this.s.editing(rowId)
+      await typeText(doc.getText('body'), 0, input.content, awareness, this.typing)
+    }
+    await this.s.flush()
+    return `已在資料庫「${db.title}」新增一列（id: ${rowId}）。\n${await this.rowProps(db, rowId)}`
+  }
+
+  async updateRow(input: { row: string; database?: string; values: Record<string, unknown> }): Promise<string> {
+    const t = await this.resolve(input.database ? `${input.database}/${input.row}` : input.row).catch(async (e) => {
+      // 給了資料庫時，row 也可能是 ID
+      if (!input.database) throw e
+      const db = await this.resolveKind(input.database, 'database')
+      const hit = await this.s.withDoc(db.id, (d) => (rowsMap(d).has(input.row) ? input.row : findRowByTitle(rowsOf(d), input.row)?.id))
+      if (!hit) throw e
+      return { kind: 'row' as const, db, rowId: hit, title: '' }
+    })
+    if (t.kind !== 'row') throw new ToolError(`「${input.row}」不是資料列。用「資料庫/列」或列的 ID。`)
+    await this.s.withDoc(t.db.id, async (doc) => {
+      const values = await this.cellValues(doc, t.db, input.values)
+      doc.transact(() => {
+        for (const [propId, v] of Object.entries(values)) setCell(doc, t.rowId, propId, v)
+      })
+    })
+    await this.s.flush()
+    return `已更新資料列（id: ${t.rowId}）。\n${await this.rowProps(t.db, t.rowId)}`
+  }
+
+  /** 欄位名稱 → 值（模型給的是名稱和人看得懂的值）轉成 propId → 儲存的值。單選、多選、人員沒有的選項會自動新增。 */
+  private async cellValues(doc: Y.Doc, db: TreeNode, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const props = readProps(doc)
+    const out: Record<string, unknown> = {}
+    for (const [key, raw] of Object.entries(input)) {
+      const prop = props.find((p) => p.id === key) ?? props.find((p) => p.name.trim().toLocaleLowerCase() === key.trim().toLocaleLowerCase())
+      if (!prop) throw new ToolError(`資料庫「${db.title}」沒有「${key}」這個欄位。有：${props.map((p) => p.name).join('、')}`)
+      out[prop.id] = await this.toStored(doc, prop, raw)
+    }
+    return out
+  }
+
+  private async toStored(doc: Y.Doc, prop: PropDef, raw: unknown): Promise<unknown> {
+    if (raw === null || raw === undefined || raw === '') return null
+    const list = (v: unknown) => (Array.isArray(v) ? v : String(v).split(/[,，、]/)).map((x) => String(x).trim()).filter(Boolean)
+    const bad = (why: string): never => {
+      throw new ToolError(`欄位「${prop.name}」（${prop.type}）${why}`)
+    }
+    const type: PropType = prop.type
+    switch (type) {
+      case 'title':
+      case 'text':
+      case 'url':
+        return String(raw)
+      case 'number': {
+        const n = typeof raw === 'number' ? raw : Number(String(raw).replace(/,/g, ''))
+        return Number.isFinite(n) ? n : bad(`要是數字，收到「${String(raw)}」。`)
+      }
+      case 'checkbox':
+        if (typeof raw === 'boolean') return raw
+        if (/^(true|yes|1|是|✓)$/i.test(String(raw).trim())) return true
+        if (/^(false|no|0|否)$/i.test(String(raw).trim())) return false
+        return bad('要是 true 或 false。')
+      case 'date': {
+        const s = String(raw).trim().replace(' ', 'T')
+        return DATE.test(s) ? s : bad(`要是 YYYY-MM-DD 或 YYYY-MM-DDTHH:MM，收到「${String(raw)}」。`)
+      }
+      case 'select':
+      case 'multi_select': {
+        const names = type === 'select' ? [String(raw).trim()] : list(raw)
+        const ids = names.map((name) => prop.options.find((o) => o.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())?.id ?? addOption(doc, prop.id, name))
+        return type === 'select' ? ids[0] : ids
+      }
+      case 'person': {
+        const people = readPeople(this.s.workspace)
+        return list(raw).map((name) => people.find((p) => p.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())?.id ?? addPerson(this.s.workspace, name))
+      }
+      case 'relation': {
+        if (!prop.target) return bad('沒有設定連到哪個資料庫。')
+        const rows = await this.s.withDoc(prop.target, rowsOf)
+        return list(raw).map((x) => rows.find((r) => r.id === x)?.id ?? findRowByTitle(rows, x)?.id ?? bad(`連到的資料庫裡沒有「${x}」這一列。`))
+      }
+      case 'rollup':
+      case 'formula':
+        return bad('是計算出來的，不能直接設定。')
+      case 'file':
+        return bad('目前不能透過 MCP 設定（要在 App 裡上傳檔案）。')
+      default: {
+        // 新增了欄位類型卻沒在這裡處理：typecheck 會在這裡失敗
+        const unknown: never = type
+        return bad(`是 MCP 還不支援的類型（${String(unknown)}）。`)
+      }
+    }
+  }
+}
+
+/** 儲存的值 → 給模型看的文字。計算型欄位用查詢結果的 display。 */
+function display(prop: PropDef, value: unknown, computed: string | undefined, people: { id: string; name: string }[]): string {
+  if (computed !== undefined && (prop.type === 'relation' || prop.type === 'rollup' || prop.type === 'formula')) return computed
+  if (value === null || value === undefined) return ''
+  const ids = Array.isArray(value) ? value.map(String) : [String(value)]
+  switch (prop.type) {
+    case 'select':
+    case 'multi_select':
+      return ids.map((id) => prop.options.find((o) => o.id === id)?.name ?? id).join(', ')
+    case 'person':
+      return ids.map((id) => people.find((p) => p.id === id)?.name ?? id).join(', ')
+    case 'checkbox':
+      return value === true ? '✓' : ''
+    case 'file':
+      return Array.isArray(value) ? value.map((f) => String((f as { name?: string }).name ?? '')).join(', ') : ''
+    default:
+      return typeof value === 'object' ? JSON.stringify(value) : String(value)
+  }
+}

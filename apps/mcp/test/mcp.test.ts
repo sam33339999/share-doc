@@ -1,0 +1,218 @@
+// 透過真的 sd-relay 測試：一邊是 MCP server（用 MCP client 呼叫工具），一邊是「App」（另一個共編者，各自的本地副本）。
+// 檢查 App 那邊收得到修改、看得到 Claude 的頭像和游標。
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { createNode, readRow, readTree, rowsOf } from '@share-doc/model'
+import { afterAll, afterEach, describe, expect, inject, it, vi } from 'vitest'
+import * as Y from 'yjs'
+import { createServer } from '../src/server'
+import { DEFAULT_OPTIONS, Session, type SessionOptions } from '../src/session'
+
+const dirs: string[] = []
+const sessions: Session[] = []
+afterEach(async () => {
+  await Promise.all(sessions.splice(0).map((s) => s.close()))
+})
+afterAll(() =>
+  dirs.forEach((d) => {
+    try {
+      rmSync(d, { recursive: true, force: true })
+    } catch {
+      /* Windows 上還開著的 SQLite 刪不掉，沒關係 */
+    }
+  }),
+)
+
+async function open(room: string, over: Partial<SessionOptions> = {}) {
+  const data = mkdtempSync(join(tmpdir(), 'sd-mcp-'))
+  dirs.push(data)
+  const s = await Session.open({ ...DEFAULT_OPTIONS, relay: inject('relayUrl'), room, data, typingMs: 0, lingerMs: 3000, ...over })
+  sessions.push(s)
+  return s
+}
+
+/** MCP server + client，回傳呼叫工具的函式。 */
+async function mcp(session: Session) {
+  const [ct, st] = InMemoryTransport.createLinkedPair()
+  await createServer(session, 'test').connect(st)
+  const client = new Client({ name: 'test', version: '0' })
+  await client.connect(ct)
+  return async (name: string, args: Record<string, unknown> = {}) => {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean }
+    return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError }
+  }
+}
+
+/** 「App」：另一個共編者。 */
+async function app(room: string) {
+  return open(room, { user: { name: '使用者', color: '#3366ff', colorLight: '#3366ff33' } })
+}
+
+const titleOf = (s: Session, title: string) => [...readTree(s.workspace).values()].find((n) => n.title === title)
+/** 等到 App 那邊的檔案樹出現這個標題。 */
+const waitTitle = (s: Session, title: string) =>
+  vi.waitFor(() => {
+    const n = titleOf(s, title)
+    if (!n) throw new Error(`還沒有「${title}」`)
+    return n
+  })
+
+describe('MCP server（經過 Relay）', () => {
+  it('列出工具', async () => {
+    const s = await open(randomUUID())
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    await createServer(s, 'test').connect(st)
+    const client = new Client({ name: 'test', version: '0' })
+    await client.connect(ct)
+    const { tools } = await client.listTools()
+    expect(tools.map((t) => t.name).sort()).toEqual(
+      ['add_row', 'backlinks', 'create_database', 'create_page', 'edit_page', 'list_pages', 'read_database', 'read_page', 'search', 'update_row'].sort(),
+    )
+  })
+
+  it('建立筆記：App 收到檔案樹和正文，看得到 Claude 的頭像和游標', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const call = await mcp(await open(room))
+
+    const r = await call('create_page', { title: '週會', content: '# 週會\n\n- 討論 MCP' })
+    expect(r.isError).toBe(false)
+    await vi.waitFor(() => expect(titleOf(viewer, '週會')).toBeTruthy())
+    const id = titleOf(viewer, '週會')!.id
+    const doc = await viewer.registry.acquire(id)
+    await vi.waitFor(() => expect(doc.getText('body').toString()).toBe('# 週會\n\n- 討論 MCP'))
+
+    // 打開那一篇的「App」看得到 Claude，游標在剛打完的位置
+    const awareness = viewer.presence.acquire(id, doc)
+    await vi.waitFor(() => {
+      const claude = [...awareness.getStates().values()].find((st) => st.user?.name === 'Claude')
+      expect(claude?.user?.color).toBe(DEFAULT_OPTIONS.user.color)
+      // 跟 y-codemirror.next 一樣直接拿收到的 JSON 解析（不先正規化），App 才畫得出游標
+      const head = Y.createAbsolutePositionFromRelativePosition(claude!.cursor.head, doc)
+      expect(head?.type).toBe(doc.getText('body'))
+      expect(head?.index).toBe(doc.getText('body').length)
+    })
+    viewer.presence.release(id, doc)
+    viewer.registry.release(id)
+  })
+
+  it('打字效果：一段一段送出；打字期間使用者在前面加字，後面的字還是接在對的地方', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const id = createNode(viewer.workspace, { kind: 'note', title: '草稿' })
+    const doc = await viewer.registry.acquire(id)
+    doc.getText('body').insert(0, '開頭')
+    await viewer.flush()
+    const call = await mcp(await open(room, { typingMs: 15 }))
+
+    let updates = 0
+    doc.on('update', () => updates++)
+    const typing = call('edit_page', { page: '草稿', action: 'append', text: '這是一段比較長的文字，會一段一段出現在 App 裡。' })
+    // 打字期間，使用者在最前面加字
+    await vi.waitFor(() => expect(doc.getText('body').length).toBeGreaterThan(4))
+    doc.getText('body').insert(0, '【使用者】')
+    expect((await typing).isError).toBe(false)
+    await vi.waitFor(() => expect(doc.getText('body').toString()).toBe('【使用者】開頭\n\n這是一段比較長的文字，會一段一段出現在 App 裡。'))
+    expect(updates).toBeGreaterThan(5)
+    viewer.registry.release(id)
+  })
+
+  it('修改正文：插入、取代、anchor 找不到或不唯一時回報錯誤', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const call = await mcp(await open(room))
+    await call('create_page', { title: '計畫', content: '目標：A\n\n步驟：B\n\n備註：B' })
+
+    expect((await call('edit_page', { page: '計畫', action: 'insert_after', anchor: '目標：A', text: '、C' })).isError).toBe(false)
+    expect((await call('edit_page', { page: '計畫', action: 'replace', anchor: '步驟：B', text: '步驟：先做 B' })).isError).toBe(false)
+    expect((await call('edit_page', { page: '計畫', action: 'prepend', text: '# 計畫' })).isError).toBe(false)
+
+    const missing = await call('edit_page', { page: '計畫', action: 'replace', anchor: '不存在', text: 'x' })
+    expect(missing).toMatchObject({ isError: true })
+    expect(missing.text).toContain('找不到 anchor')
+    const twice = await call('edit_page', { page: '計畫', action: 'insert_after', anchor: 'B', text: 'x' })
+    expect(twice.isError).toBe(true)
+    expect(twice.text).toContain('出現了 2 次')
+    expect((await call('read_page', { page: '不存在的頁面' })).text).toContain('找不到「不存在的頁面」')
+
+    const id = (await waitTitle(viewer, '計畫')).id
+    const doc = await viewer.registry.acquire(id)
+    await vi.waitFor(() => expect(doc.getText('body').toString()).toBe('# 計畫\n\n目標：A、C\n\n步驟：先做 B\n\n備註：B'))
+    expect((await call('read_page', { page: id })).text).toContain('步驟：先做 B')
+    viewer.registry.release(id)
+  })
+
+  it('晚加入：MCP 啟動時先等第一次同步，看得到 App 已經寫好的內容；搜尋和反向連結', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const a = createNode(viewer.workspace, { kind: 'note', title: '首頁' })
+    const b = createNode(viewer.workspace, { kind: 'note', title: '會議' })
+    await viewer.withDoc(a, (d) => d.getText('body').insert(0, '歡迎'))
+    await viewer.withDoc(b, (d) => d.getText('body').insert(0, '參考 [[首頁]] 的說明，討論藍莓計畫'))
+    await viewer.flush()
+
+    const call = await mcp(await open(room))
+    const pages = (await call('list_pages')).text
+    expect(pages).toContain('[筆記] 首頁')
+    expect(pages).toContain('[筆記] 會議')
+    expect((await call('read_page', { page: '會議' })).text).toContain('參考 [[首頁]] 的說明')
+    expect((await call('search', { query: '藍莓' })).text).toContain('會議')
+    expect((await call('backlinks', { page: '首頁' })).text).toContain('會議')
+  })
+
+  it('資料庫：建立、新增列（用名稱填單選、多選、人員、關聯、日期）、讀取、修改', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const call = await mcp(await open(room))
+
+    expect((await call('create_database', { title: '專案' })).isError).toBe(false)
+    expect((await call('add_row', { database: '專案', values: { 名稱: 'share-doc' } })).isError).toBe(false)
+    const created = await call('create_database', {
+      title: '任務',
+      properties: [
+        { name: '狀態', type: 'select', options: ['待辦', '進行中', '完成'] },
+        { name: '標籤', type: 'multi_select' },
+        { name: '負責人', type: 'person' },
+        { name: '截止', type: 'date' },
+        { name: '工時', type: 'number' },
+        { name: '專案', type: 'relation', target: '專案' },
+        { name: '雙倍工時', type: 'formula', formula: 'prop("工時") * 2' },
+      ],
+    })
+    expect(created.isError).toBe(false)
+    expect(created.text).toContain('狀態：select（選項：待辦、進行中、完成）')
+
+    const added = await call('add_row', {
+      database: '任務',
+      values: { 名稱: '寫 MCP', 狀態: '進行中', 標籤: ['後端', '同步'], 負責人: ['Sam'], 截止: '2026-12-24', 工時: 3, 專案: ['share-doc'] },
+      content: '先做讀寫筆記',
+    })
+    expect(added.isError).toBe(false)
+    expect(added.text).toContain('狀態：進行中')
+    expect(added.text).toContain('雙倍工時：6')
+    expect(added.text).toContain('專案：share-doc')
+
+    // App 那邊：資料列、選項 ID、人員清單、正文
+    const db = (await waitTitle(viewer, '任務')).id
+    const dbDoc = await viewer.registry.acquire(db)
+    await vi.waitFor(() => expect(rowsOf(dbDoc).map((r) => r.title)).toEqual(['寫 MCP']))
+    const rowId = rowsOf(dbDoc)[0]!.id
+    await viewer.withDoc(rowId, async (d) => vi.waitFor(() => expect(d.getText('body').toString()).toBe('先做讀寫筆記')))
+
+    expect((await call('update_row', { database: '任務', row: '寫 MCP', values: { 狀態: '完成', 工時: 5 } })).text).toContain('雙倍工時：10')
+    // App 那邊也收到新的值（欄位用 propId 存，所以只看值）
+    await vi.waitFor(() => expect(Object.values(readRow(dbDoc, rowId) ?? {})).toContain(5))
+    const table = (await call('read_database', { database: '任務' })).text
+    expect(table).toMatch(/\| 寫 MCP \| 完成 \| 後端, 同步 \| Sam \| 2026-12-24 \| 5 \| share-doc \| 10 \| .+ \|/)
+
+    // 值不對：回報給模型
+    expect((await call('update_row', { row: '任務/寫 MCP', values: { 截止: '明天' } })).text).toContain('YYYY-MM-DD')
+    expect((await call('update_row', { row: '任務/寫 MCP', values: { 不存在: 1 } })).text).toContain('沒有「不存在」這個欄位')
+    expect((await call('add_row', { database: '任務', values: { 專案: ['沒有這個'] } })).text).toContain('沒有「沒有這個」這一列')
+    viewer.registry.release(db)
+  })
+})

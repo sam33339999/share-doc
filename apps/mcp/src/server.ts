@@ -1,0 +1,175 @@
+// 把 Tools 註冊成 MCP 工具。
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import type { Session } from './session'
+import { CREATABLE_TYPES, ToolError, Tools } from './tools'
+
+const INSTRUCTIONS = `share-doc 是一個即時共編的筆記和資料庫 App。你透過 Relay 加入使用者的工作區，跟 App 一起同步：
+你寫入的內容會一段一段出現在使用者的 App 裡，App 也會顯示你的名字和游標。
+
+- 頁面可以用 ID、標題，或「資料庫標題/列標題」指定。不確定時先用 list_pages 或 search。
+- 正文是 Markdown，支援 [[頁面標題]] 和 [[資料庫/列]] 連結、Mermaid、表格、:::center / :::row 版面。
+- 修改前先用 read_page 看目前的內容；edit_page 的 anchor 要逐字複製正文裡只出現一次的一段。`
+
+type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
+
+/** 工具錯誤（找不到頁面、值不對）回給模型看，讓它自己修正；其他錯誤照樣丟出。 */
+async function run(f: () => Promise<string> | string): Promise<Result> {
+  try {
+    return { content: [{ type: 'text', text: await f() }] }
+  } catch (e) {
+    if (e instanceof ToolError) return { content: [{ type: 'text', text: e.message }], isError: true }
+    throw e
+  }
+}
+
+const page = z.string().describe('頁面的 ID、標題，或「資料庫標題/列標題」')
+const values = z
+  .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()]))
+  .describe('欄位名稱 → 值。單選填選項名稱、多選和人員填名稱陣列（沒有的會自動新增）、日期填 YYYY-MM-DD、關聯填對方資料列的標題、null 清空')
+
+export function createServer(session: Session, version: string): McpServer {
+  const tools = new Tools(session)
+  const server = new McpServer({ name: 'share-doc', version }, { instructions: INSTRUCTIONS })
+
+  server.registerTool(
+    'list_pages',
+    { title: '列出頁面', description: '列出工作區的檔案樹（資料夾、筆記、資料庫）和它們的 ID。', annotations: { readOnlyHint: true } },
+    () => run(() => tools.listPages()),
+  )
+
+  server.registerTool(
+    'read_page',
+    {
+      title: '讀取頁面',
+      description: '讀取筆記或資料列的 Markdown 正文（資料列也會列出欄位值）；資料庫會列出欄位和資料列；資料夾會列出裡面的頁面。',
+      inputSchema: { page },
+      annotations: { readOnlyHint: true },
+    },
+    ({ page }) => run(() => tools.readPage(page)),
+  )
+
+  server.registerTool(
+    'search',
+    {
+      title: '全文搜尋',
+      description: '搜尋筆記、資料庫和資料列的標題與正文。',
+      inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    ({ query, limit }) => run(() => tools.search(query, limit)),
+  )
+
+  server.registerTool(
+    'backlinks',
+    {
+      title: '反向連結',
+      description: '哪些筆記和資料列用 [[連結]] 連到這一頁。',
+      inputSchema: { page },
+      annotations: { readOnlyHint: true },
+    },
+    ({ page }) => run(() => tools.backlinks(page)),
+  )
+
+  server.registerTool(
+    'create_page',
+    {
+      title: '建立筆記',
+      description: '建立新的筆記，可以一起寫入 Markdown 正文。',
+      inputSchema: {
+        title: z.string().min(1),
+        content: z.string().optional().describe('Markdown 正文'),
+        parent: z.string().optional().describe('放在哪個資料夾（ID 或標題）；不給就放在最上層'),
+      },
+    },
+    (input) => run(() => tools.createPage(input)),
+  )
+
+  server.registerTool(
+    'edit_page',
+    {
+      title: '修改正文',
+      description:
+        '修改筆記或資料列的 Markdown 正文。append / prepend：加在結尾 / 開頭（自動空一行）；' +
+        'insert_after / insert_before：插在 anchor 的後面 / 前面（不會自動加換行）；replace：把 anchor 換成 text；set：整篇換成 text。' +
+        'anchor 必須是正文裡剛好出現一次的一段文字。',
+      inputSchema: {
+        page,
+        action: z.enum(['append', 'prepend', 'insert_after', 'insert_before', 'replace', 'set']),
+        text: z.string(),
+        anchor: z.string().optional(),
+      },
+      annotations: { destructiveHint: true },
+    },
+    (input) => run(() => tools.editPage(input)),
+  )
+
+  server.registerTool(
+    'create_database',
+    {
+      title: '建立資料庫',
+      description: '建立新的資料庫（第一個欄位固定是「名稱」）。',
+      inputSchema: {
+        title: z.string().min(1),
+        parent: z.string().optional().describe('放在哪個資料夾（ID 或標題）'),
+        properties: z
+          .array(
+            z.object({
+              name: z.string().min(1),
+              type: z.enum(CREATABLE_TYPES),
+              options: z.array(z.string()).optional().describe('單選、多選的選項'),
+              target: z.string().optional().describe('relation：連到哪個資料庫（ID 或標題）'),
+              formula: z.string().optional().describe('formula：公式，例如 prop("價格") * 2'),
+            }),
+          )
+          .optional(),
+      },
+    },
+    (input) => run(() => tools.createDatabase(input)),
+  )
+
+  server.registerTool(
+    'read_database',
+    {
+      title: '讀取資料庫',
+      description: '依檢視（篩選、排序）列出資料庫的資料列，包括公式、關聯、彙總的計算結果。',
+      inputSchema: {
+        database: z.string().describe('資料庫的 ID 或標題'),
+        view: z.string().optional().describe('檢視名稱；不給就用第一個'),
+        limit: z.number().int().min(1).max(500).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    ({ database, view, limit }) => run(() => tools.readDatabase(database, { view, limit })),
+  )
+
+  server.registerTool(
+    'add_row',
+    {
+      title: '新增資料列',
+      description: '在資料庫新增一列，可以一起寫入正文。',
+      inputSchema: {
+        database: z.string().describe('資料庫的 ID 或標題'),
+        values: values.optional(),
+        content: z.string().optional().describe('這一列的 Markdown 正文'),
+      },
+    },
+    (input) => run(() => tools.addRow(input)),
+  )
+
+  server.registerTool(
+    'update_row',
+    {
+      title: '修改資料列',
+      description: '修改資料列的欄位值（正文請用 edit_page）。',
+      inputSchema: {
+        row: z.string().describe('列的 ID、標題（要一起給 database），或「資料庫/列」'),
+        database: z.string().optional(),
+        values,
+      },
+    },
+    (input) => run(() => tools.updateRow(input)),
+  )
+
+  return server
+}

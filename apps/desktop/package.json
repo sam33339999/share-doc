@@ -21,11 +21,13 @@
     "@share-doc/native": "workspace:*"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/test": "1.65.1",
     "@share-doc/app-shell": "workspace:*",
     "@share-doc/host-api": "workspace:*",
     "@share-doc/host-electron": "workspace:*",
     "@share-doc/i18n": "workspace:*",
+    "@share-doc/mcp": "workspace:*",
     "@share-doc/ui-kit": "workspace:*",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "^24",

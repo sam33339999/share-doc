@@ -37,3 +37,8 @@
 - 專案的 Stop hook（`.claude/settings.json` → `scripts/hooks/changelog-check.mjs`）會在結束回合時檢查：改了 `apps/*/src`、`packages/*/src`、`crates/*/src` 卻沒在「未發布」新增項目就擋下來；真的不需要寫時說明理由再結束一次即可。
 - 同步協定（`crates/core/src/sync.rs` 的 `PROTOCOL_VERSION`）、匯出格式這種跨版本互通的格式有自己的版本號，改了要在更新紀錄寫清楚。
 
+## MCP server（`apps/mcp`）要跟著資料結構更新
+
+MCP server 用 `packages/model` 讀寫和 App 一樣的 Yjs 文件。改了資料結構（新的欄位類型、文件結構、新的頁面種類）時，
+也要更新 `apps/mcp/src/tools.ts`（值的轉換 `toStored`、顯示 `display`）和它的測試。
+新增欄位類型時 `toStored` 的 `never` 檢查會讓 typecheck 失敗，提醒你處理。

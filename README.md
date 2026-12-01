@@ -61,12 +61,33 @@ pnpm relay                                    # 或：cargo run -p sd-relay --re
 區域網路：在當伺服器的那台跑 `pnpm relay --listen 0.0.0.0:8787 --data ~/share-doc-relay`，其他裝置填 `ws://<那台的 IP>:8787/sync`。
 同步的範圍是整個工作區：檔案樹、筆記、資料庫，以及圖片和 GIF。
 
+## MCP：讓 Claude 加入工作區
+
+`apps/mcp` 是一個 MCP server，透過 Relay 加入你的工作區，跟另一台裝置一樣同步。
+Claude 寫的內容會一段一段出現在 App 裡，App 也會顯示 Claude 的頭像和游標。
+
+1. 啟動 Relay（`pnpm relay`），在 App 開始同步，記下 Room ID（雲朵圖示 → 同步設定）。
+2. 建置：`pnpm build`（產生 `apps/mcp/dist/main.js`，只需要 Node 和 repo 裡的原生模組）。
+3. 加到 Claude Code：
+
+```sh
+claude mcp add share-doc -- node /path/to/share-doc/apps/mcp/dist/main.js \
+  --relay ws://127.0.0.1:8787/sync --room <Room ID>
+```
+
+其他選項：`--name`（App 裡顯示的名字，預設 Claude）、`--color`、`--typing-ms`（打字速度，0 = 一次寫完）、
+`--data`（本地副本的位置，預設 `~/.local/share/share-doc-mcp`）。也可以用環境變數 `SHARE_DOC_RELAY`、`SHARE_DOC_ROOM`…
+
+工具：`list_pages`、`read_page`、`search`、`backlinks`、`create_page`、`edit_page`、`create_database`、`read_database`、`add_row`、`update_row`。
+
+> ⚠️ Claude 寫入的內容不能用你的 Ctrl+Z 復原（共編時每個人只復原自己的修改）。Relay 的限制同上：只在本機或信任的區網使用。
+
 ## 專案結構
 
 ```
 crates/      Rust：core（文件模型、同步協定）、storage（SQLite）、relay（sd-relay）、bindings-*（napi / wasm）
 packages/    TS：host-api、host-*、ui-kit（shadcn）、editor、i18n、app-shell…
-apps/        desktop（Electron）、web
+apps/        desktop（Electron）、web、mcp（MCP server）
 docs/        設計文件
 ```
 

@@ -1,0 +1,31 @@
+{
+  "name": "@share-doc/mcp",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "description": "share-doc 的 MCP server：透過 Relay 加入工作區，像共編者一樣讀寫筆記和資料庫",
+  "bin": { "share-doc-mcp": "dist/main.js" },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@share-doc/host-api": "workspace:*",
+    "@share-doc/host-electron": "workspace:*",
+    "@share-doc/i18n": "workspace:*",
+    "@share-doc/model": "workspace:*",
+    "@share-doc/native": "workspace:*",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

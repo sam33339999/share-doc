@@ -1,0 +1,76 @@
+// share-doc 的 MCP server（stdio）。
+//
+//   share-doc-mcp --relay ws://127.0.0.1:8787/sync --room <Room ID>
+//
+// 也可以用環境變數：SHARE_DOC_RELAY、SHARE_DOC_ROOM、SHARE_DOC_NAME、SHARE_DOC_DATA、SHARE_DOC_TYPING_MS。
+// stdout 是 MCP 的通道，log 一律寫到 stderr。
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { createServer } from './server'
+import { DEFAULT_OPTIONS, Session } from './session'
+
+declare const __SD_VERSION__: string
+
+const USAGE = `用法：share-doc-mcp --relay <ws://…/sync> --room <Room ID> [--name Claude] [--color #d97757] [--data <資料夾>] [--typing-ms 18]`
+
+function dataDir() {
+  if (process.env.SHARE_DOC_DATA) return process.env.SHARE_DOC_DATA
+  const base = process.platform === 'win32' ? (process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local')) : (process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'))
+  return join(base, 'share-doc-mcp')
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      relay: { type: 'string' },
+      room: { type: 'string' },
+      name: { type: 'string' },
+      color: { type: 'string' },
+      data: { type: 'string' },
+      'typing-ms': { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  })
+  if (values.help) {
+    console.error(USAGE)
+    return
+  }
+  const relay = values.relay ?? process.env.SHARE_DOC_RELAY
+  const room = values.room ?? process.env.SHARE_DOC_ROOM
+  if (!relay || !room) {
+    console.error(`缺少 Relay 位址或 Room ID。\n${USAGE}\nRoom ID 在 App 的「同步」設定裡。`)
+    process.exit(2)
+  }
+  const color = values.color ?? DEFAULT_OPTIONS.user.color
+  const typing = Number(values['typing-ms'] ?? process.env.SHARE_DOC_TYPING_MS ?? DEFAULT_OPTIONS.typingMs)
+  const session = await Session.open({
+    ...DEFAULT_OPTIONS,
+    relay,
+    room,
+    data: values.data ?? dataDir(),
+    user: { name: values.name ?? process.env.SHARE_DOC_NAME ?? DEFAULT_OPTIONS.user.name, color, colorLight: `${color}33` },
+    typingMs: Number.isFinite(typing) && typing >= 0 ? typing : DEFAULT_OPTIONS.typingMs,
+  })
+  console.error(`[share-doc-mcp] room ${room}：${session.status.state === 'online' ? '已連上 Relay' : `還沒連上 Relay（${session.status.message ?? session.status.state}），先用本地副本`}`)
+
+  const server = createServer(session, __SD_VERSION__)
+  let closing = false
+  const shutdown = async () => {
+    if (closing) return
+    closing = true
+    await server.close().catch(() => {})
+    await session.close()
+    process.exit(0)
+  }
+  process.stdin.on('close', shutdown)
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+  await server.connect(new StdioServerTransport())
+}
+
+main().catch((e) => {
+  console.error('[share-doc-mcp]', e)
+  process.exit(1)
+})
