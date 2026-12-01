@@ -95,6 +95,10 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(m)) throw new TypeError(`不支援的 method：${m}`)
       return backend.relayCall(str(args[0], 'url'), m as 'GET', str(args[2], 'path'), args[3])
     }
+    case 'e2eeLinkKey':
+      return backend.e2eeLinkKey(str(args[0], 'docId'))
+    case 'e2eeAddLink':
+      return backend.e2eeAddLink(str(args[0], 'url'), str(args[1], 'room'), str(args[2], 'code'), str(args[3], 'key'))
     case 'deleteWorkspace':
       return backend.deleteWorkspace(str(args[0], 'id'))
     case 'leaveWorkspace':

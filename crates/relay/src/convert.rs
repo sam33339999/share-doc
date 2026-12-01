@@ -45,6 +45,8 @@ pub fn routes() -> Router<Arc<Relay>> {
         .route("/api/rooms/{room}/e2ee/inbox/{relay}", axum::routing::delete(delete_inbox))
         .route("/api/rooms/{room}/e2ee/guests", get(guests))
         .route("/api/rooms/{room}/e2ee/guests/{user}", post(put_guest_keys))
+        .route("/api/rooms/{room}/e2ee/links/{doc}", put(set_link_key))
+        .route("/api/invites/{code}/e2ee", get(link_items))
         .route("/api/rooms/{room}/e2ee/begin", post(begin))
         .route("/api/rooms/{room}/e2ee/staging", get(staging))
         .route("/api/rooms/{room}/e2ee/staging/docs/{doc}", put(stage_doc))
@@ -147,6 +149,19 @@ async fn put_inbox(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(roo
 
 async fn delete_inbox(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, id)): Path<(String, String)>) -> Response {
     authed(relay, &headers, move |r, user| r.accounts.delete_inbox(&room, &user, &id).map(|_| json!({}))).await
+}
+
+#[derive(Deserialize)]
+struct LinkKeyBody {
+    public: String,
+}
+
+async fn set_link_key(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, doc)): Path<(String, String)>, Json(b): Json<LinkKeyBody>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.set_link_key(&room, &user, &doc, &b.public).map(|_| json!({}))).await
+}
+
+async fn link_items(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(code): Path<String>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.link_items(&code, &user)).await
 }
 
 async fn guests(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>) -> Response {

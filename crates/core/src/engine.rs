@@ -464,6 +464,39 @@ pub fn seal_snapshot(room: &str, me: &str, account: &str, workspace_key: &str, d
     Ok(Message::Snapshot { doc: doc.to_owned(), upto: 1, sealed: s.seal_snapshot(doc, state)? }.encode())
 }
 
+/// 新的分享連結金鑰：回傳（放進網址 `#k=` 的 base64url, 連結的公鑰 base64）。
+pub fn new_link_key() -> (String, String) {
+    use base64::Engine;
+    let secret = crypto::generate_key();
+    (base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret), b64(&e2ee::link_keys(&secret).public().to_bytes()))
+}
+
+fn link_secret(fragment: &str) -> Result<Key> {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(fragment.trim())
+        .ok()
+        .and_then(|k| k.as_slice().try_into().ok())
+        .ok_or_else(|| Error::Invalid("連結裡的金鑰格式不對".into()))
+}
+
+/// 拿到連結的人：把包給連結的金鑰（`[{item, wrapped}]` 的 JSON）改包給自己的公鑰（base64），回傳同樣格式的 JSON。
+pub fn rewrap_link_items(fragment: &str, items: &str, target: &str) -> Result<String> {
+    #[derive(Deserialize, Serialize)]
+    struct It {
+        item: String,
+        wrapped: String,
+    }
+    let secret = link_secret(fragment)?;
+    let target = PublicKeys::from_bytes(&unb64(target)?)?;
+    let items: Vec<It> = serde_json::from_str(items).map_err(|e| Error::Invalid(format!("金鑰包格式錯誤：{e}")))?;
+    let out: Vec<It> = items
+        .into_iter()
+        .map(|it| Ok(It { wrapped: b64(&e2ee::rewrap_link_item(&secret, &unb64(&it.wrapped)?, &target)?), item: it.item }))
+        .collect::<Result<_>>()?;
+    Ok(serde_json::to_string(&out).expect("JSON"))
+}
+
 /// 訪客上傳圖片：`inbox` 是收件匣的公鑰（base64）。
 pub fn seal_guest_upload(inbox: &str, plain_id: &str, data: &[u8]) -> Result<GuestUpload> {
     let pk = PublicKeys::from_bytes(&unb64(inbox)?)?;
@@ -522,6 +555,17 @@ mod tests {
         let (rid, conv) = seal_blob_with(&wk, &id, b"img").unwrap();
         assert_eq!(rid, e.blob_relay_id(&id).unwrap());
         assert_eq!(e.open_blob(&id, &conv).unwrap(), b"img");
+
+        // 分享連結：包給連結的金鑰，拿到連結的人改包給自己
+        let (frag, link_pub) = new_link_key();
+        let g = new_account();
+        let w = wrap_key(&link_pub, &wk).unwrap();
+        let items = serde_json::json!([{ "item": "g1:doc:n1", "wrapped": w }]).to_string();
+        let mine: serde_json::Value = serde_json::from_str(&rewrap_link_items(&frag, &items, &g.public).unwrap()).unwrap();
+        let (gs, _) = restore_account(&g.backup, &g.recovery_code).unwrap();
+        let opened = AccountKeys::from_bytes(&unb64(&gs).unwrap()).unwrap().open(&unb64(mine[0]["wrapped"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(b64(&opened), wk);
+        assert!(rewrap_link_items(&new_link_key().0, &items, &g.public).is_err(), "別的連結金鑰打不開");
 
         // 只能檢視：Access 先到、session 後建立也要生效
         let mut ws = Workspace::open(Box::new(MemoryStore::new()));

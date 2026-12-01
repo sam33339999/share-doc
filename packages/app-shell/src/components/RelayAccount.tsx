@@ -34,7 +34,7 @@ export function inviteLink(url: string, code: string): string {
  * 「加入工作區」輸入的東西：邀請連結（http(s)://…/invite/<code>）或 Relay 的 ws:// 位址。
  * 回傳同步要用的 ws 位址，以及邀請碼（有的話）。
  */
-export function parseJoinInput(text: string): { url: string; code: string | null } | null {
+export function parseJoinInput(text: string): { url: string; code: string | null; key?: string } | null {
   const s = text.trim()
   if (!s) return null
   try {
@@ -42,7 +42,9 @@ export function parseJoinInput(text: string): { url: string; code: string | null
     const m = /^(.*)\/invite\/([^/]+)\/?$/.exec(u.pathname)
     if (m && (u.protocol === 'http:' || u.protocol === 'https:')) {
       const ws = `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}${m[1]}/sync`
-      return { url: ws, code: decodeURIComponent(m[2]!) }
+      // 端對端加密的分享連結：#k= 後面是連結金鑰
+      const key = /(?:^#|&)k=([A-Za-z0-9_-]+)/.exec(u.hash)?.[1]
+      return { url: ws, code: decodeURIComponent(m[2]!), ...(key ? { key } : {}) }
     }
     if (u.protocol === 'ws:' || u.protocol === 'wss:') return { url: s, code: null }
   } catch {

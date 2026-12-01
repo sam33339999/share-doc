@@ -718,6 +718,52 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       for (const d of [a, g]) await d.host.setSyncConfig(null)
     }, 60_000)
 
+    it('端對端加密的分享連結帶金鑰：擁有者離線，拿到連結的人也能馬上看；關掉連結要換金鑰', async () => {
+      const url = relayUrl()
+      const a = await device()
+      await addNote(a.reg, 'n1', '連結分享的內容')
+      await addNote(a.reg, 'n2', '沒分享')
+      await a.connect()
+      await a.online()
+      expect((await a.host.e2eeSetup(url)).ok).toBe(true)
+      await a.online()
+      expect((await a.host.e2eeEnable()).ok).toBe(true)
+      await until(() => a.statuses.at(-1)?.state === 'online' && a.statuses.at(-1)?.e2ee === 1, 'A 用 E2EE 連上', 15000)
+      const link = await a.host.relayCall<{ code: string }>(url, 'POST', `/api/rooms/${a.ws.id}/docs/n1/link`, { role: 'viewer' })
+      if (!link.ok) throw new Error(link.message)
+      const key = await a.host.e2eeLinkKey('n1')
+      expect(key.ok, key.ok ? '' : key.message).toBe(true)
+      const items = await a.host.relayCall<{ items: unknown[] }>(url, 'GET', `/api/invites/${link.data.code}/e2ee`)
+      expect(items.ok && items.data.items.length).toBeGreaterThan(0)
+      await a.host.setSyncConfig(null) // 擁有者離線
+
+      // G 用連結註冊、設定金鑰，帶著連結金鑰加入
+      const g = await device({ room: a.ws.id, login: false })
+      expect((await g.host.relayRegister(url, { email: g.account.email, password: g.account.password, name: '訪客', invite: link.data.code })).ok).toBe(true)
+      expect((await g.host.e2eeSetup(url)).ok).toBe(true)
+      await g.host.e2eeAddLink(url, a.ws.id, link.data.code, key.ok ? key.data : '')
+      await g.connect()
+      await until(() => g.statuses.at(-1)?.state === 'online' && g.statuses.at(-1)?.guest === true && g.statuses.at(-1)?.e2ee === 1, 'G 不用等成員就連上', 15000)
+      await until(async () => (await text(g.reg, 'n1')) === '連結分享的內容', 'G 拿到 n1')
+      expect(await text(g.reg, 'n2')).toBe('')
+
+      // 錯的連結金鑰：打不開，只能等成員
+      const h = await device({ room: a.ws.id, login: false })
+      expect((await h.host.relayRegister(url, { email: h.account.email, password: h.account.password, name: '另一位', invite: link.data.code })).ok).toBe(true)
+      expect((await h.host.e2eeSetup(url)).ok).toBe(true)
+      await h.host.e2eeAddLink(url, a.ws.id, link.data.code, 'A'.repeat(43))
+      await h.connect()
+      await until(() => h.statuses.at(-1)?.code === 'e2ee-no-key', 'H 拿不到金鑰')
+
+      // 關掉連結：要換金鑰
+      await a.connect()
+      await a.online()
+      expect((await a.host.relayCall(url, 'DELETE', `/api/rooms/${a.ws.id}/docs/n1/link`)).ok).toBe(true)
+      const keys = await a.host.relayCall<{ rotate: boolean; generation: number }>(url, 'GET', `/api/rooms/${a.ws.id}/e2ee`)
+      expect(keys.ok && (keys.data.rotate || keys.data.generation === 2)).toBe(true)
+      for (const d of [a, g, h]) await d.host.setSyncConfig(null)
+    }, 60_000)
+
     it('退出工作區：成員移除自己、訪客拿掉分享；唯一的擁有者不能退出；刪掉本機的工作區', async () => {
       const url = relayUrl()
       const a = await device()

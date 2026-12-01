@@ -391,6 +391,8 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
         // 接受邀請（剛用邀請碼註冊的人已經是成員，再接受一次也沒關係：保留比較高的權限）
         const r = await relayApi<{ room: RelayRoom | null }>(host, url, 'POST', `/api/invites/${encodeURIComponent(code)}/accept`)
         target = r.room
+        // 端對端加密的分享連結：記下連結金鑰，連上時用它拿那一頁的金鑰
+        if (target && parsed?.key) await host.e2eeAddLink(url, target.id, code, parsed.key)
       }
       if (!target) return
       await onJoin(name.trim() || target.name || t('sync.unnamedRoom'), { url, room: target.id })

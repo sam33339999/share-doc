@@ -512,6 +512,19 @@ pub fn e2ee_seal_snapshot(room: String, me: String, account: String, workspace_k
     Ok(engine::seal_snapshot(&room, &me, &account, &workspace_key, &doc, &state).map_err(to_napi)?.into())
 }
 
+/// 新的分享連結金鑰：[放進網址 #k= 的連結金鑰, 連結的公鑰]。
+#[napi(js_name = "cryptoNewLinkKey")]
+pub fn crypto_new_link_key() -> Vec<String> {
+    let (f, p) = engine::new_link_key();
+    vec![f, p]
+}
+
+/// 把包給分享連結的金鑰改包給自己的公鑰。
+#[napi(js_name = "cryptoRewrapLinkItems")]
+pub fn crypto_rewrap_link_items(fragment: String, items: String, target: String) -> Result<String> {
+    engine::rewrap_link_items(&fragment, &items, &target).map_err(to_napi)
+}
+
 #[napi(object)]
 pub struct JsGuestUpload {
     pub relay: String,

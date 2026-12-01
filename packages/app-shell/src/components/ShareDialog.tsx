@@ -159,7 +159,14 @@ function ShareDialogBody({ open, onClose, node, config }: { open: boolean; onClo
               onClick={() =>
                 void run(async () => {
                   const { code } = await relayApi<{ code: string }>(host, config.url, 'POST', `${base}/link`, { role: linkRole })
-                  setLink(inviteLink(config.url, code))
+                  // 端對端加密：連結帶一把金鑰（#k= 後面不會送到伺服器），拿到的人不用等成員上線
+                  let fragment = ''
+                  if (sync.e2ee) {
+                    const k = await host.e2eeLinkKey(node.id)
+                    if (k.ok) fragment = `#k=${k.data}`
+                    else toast.error(k.message)
+                  }
+                  setLink(inviteLink(config.url, code) + fragment)
                 })
               }
               data-testid="share-link-create"

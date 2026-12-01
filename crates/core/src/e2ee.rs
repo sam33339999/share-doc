@@ -739,6 +739,25 @@ fn item_target<'a>(item: &'a str, kind: &str) -> Option<&'a str> {
     item.split_once(':').and_then(|(_, rest)| rest.strip_prefix(kind))
 }
 
+// ───────────────────────────── 分享連結的金鑰 ─────────────────────────────
+
+/// 分享連結的金鑰對：從網址 `#k=` 後面的連結金鑰衍生（伺服器拿不到）。成員把那一頁的金鑰包給它的公鑰，
+/// 拿到連結的人解開後改包給自己的帳號公鑰，不用等成員上線。
+pub fn link_keys(link_secret: &Key) -> AccountKeys {
+    let a = crypto::doc_key(link_secret, 0, "\0link:box");
+    let b = crypto::doc_key(link_secret, 0, "\0link:sign");
+    let mut raw = [0u8; 64];
+    raw[..32].copy_from_slice(&a);
+    raw[32..].copy_from_slice(&b);
+    AccountKeys::from_bytes(&raw).expect("64 bytes")
+}
+
+/// 把包給連結的金鑰（`crypto::seal` 給 [`link_keys`] 的公鑰）改包給 `target`。
+pub fn rewrap_link_item(link_secret: &Key, wrapped: &[u8], target: &PublicKeys) -> Result<Vec<u8>> {
+    let raw = link_keys(link_secret).open(wrapped)?;
+    Ok(crypto::seal(target, &raw))
+}
+
 // ───────────────────────────── 訪客上傳的圖片（收件匣） ─────────────────────────────
 
 /// 收件匣的金鑰對：從工作區金鑰衍生，只有成員算得出私鑰。訪客把上傳的圖片的金鑰包給它的公鑰。

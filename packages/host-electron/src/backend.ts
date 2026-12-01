@@ -31,6 +31,8 @@ export const nativeCrypto: E2eeCrypto = {
   sealSnapshot: (room, me, account, wk, doc, state) => new Uint8Array(native.e2eeSealSnapshot(room, me, account, wk, doc, buf(state))),
   blobRelayIdWith: (wk, id) => native.e2eeBlobRelayIdWith(wk, id),
   sealBlobDataWith: (wk, id, data) => new Uint8Array(native.e2eeSealBlobDataWith(wk, id, buf(data))),
+  newLinkKey: () => native.cryptoNewLinkKey() as [string, string],
+  rewrapLinkItems: (fragment, items, target) => native.cryptoRewrapLinkItems(fragment, items, target),
   sealGuestUpload: (inbox, id, data) => {
     const u = native.e2eeSealGuestUpload(inbox, id, buf(data))
     return { relay: u.relay, record: u.record, sealed: new Uint8Array(u.sealed) }
@@ -439,6 +441,38 @@ export class DesktopBackend {
     return r
   }
 
+  private linksKey = (url: string, room: string) => `e2ee-links:${relayOrigin(url)}:${room}`
+
+  private pendingLinks(url: string, room: string): { code: string; key: string }[] {
+    try {
+      return JSON.parse(this.secrets.get(this.linksKey(url, room)) ?? '[]') as { code: string; key: string }[]
+    } catch {
+      return []
+    }
+  }
+
+  private setPendingLinks(url: string, room: string, links: { code: string; key: string }[]) {
+    this.secrets.set(this.linksKey(url, room), links.length ? JSON.stringify(links) : null)
+  }
+
+  /** 擁有者：給分享連結一把金鑰（放進網址 `#k=`）。 */
+  async e2eeLinkKey(docId: string): Promise<RelayResult<string>> {
+    const e2ee = this.e2ee
+    if (!e2ee || !this.syncState.e2ee) return { ok: false, code: 'not-e2ee', message: '這個工作區沒有開啟端對端加密' }
+    return this.result(() => e2ee.linkKey(docId))
+  }
+
+  /** 接受了帶金鑰的分享連結：記下來，連到那個工作區時用它拿金鑰（這個工作區正在同步的話重新連線）。 */
+  async e2eeAddLink(url: string, room: string, code: string, key: string) {
+    const links = this.pendingLinks(url, room).filter((l) => l.code !== code)
+    this.setPendingLinks(url, room, [...links, { code, key }])
+    const c = this.getSyncConfig()
+    if (c && this.current && relayOrigin(c.url) === relayOrigin(url) && c.room === room) {
+      this.stopSync()
+      this.startSync()
+    }
+  }
+
   /** 給個人存取 token（MCP）一把金鑰，回傳私鑰（MCP 的 SHARE_DOC_KEY）。 */
   e2eeTokenKey(url: string, tokenId: string): Promise<RelayResult<string>> {
     return this.result(() => this.e2eeAccounts.tokenKey(url, tokenId))
@@ -572,6 +606,10 @@ export class DesktopBackend {
       importBlob: async (id, mime, data) => {
         if (ws.putBlob(buf(data), mime).id !== id) throw new Error(`訪客上傳的圖片內容跟 ID 不符：${id}`)
         await this.blobs?.upload(id, mime, data)
+      },
+      pendingLinks: {
+        list: () => this.pendingLinks(config.url, config.room),
+        done: (code) => this.setPendingLinks(config.url, config.room, this.pendingLinks(config.url, config.room).filter((l) => l.code !== code)),
       },
       // 訪客拿到新的文件金鑰：重新連線，Relay 會再送一次剛才解不開的內容
       onNewKeys: () =>

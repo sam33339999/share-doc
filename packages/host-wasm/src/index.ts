@@ -9,7 +9,7 @@ import {
   type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
-  cryptoFingerprint, cryptoNewAccount, e2eeOpenGuestUpload, e2eeSealGuestUpload, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
+  cryptoFingerprint, cryptoNewAccount, cryptoNewLinkKey, cryptoRewrapLinkItems, e2eeOpenGuestUpload, e2eeSealGuestUpload, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
   isValidDocId, planImport, WasmWorkspace,
 } from '../pkg/sd_bindings_wasm.js'
 import { done, openDb, req } from './idb'
@@ -28,6 +28,8 @@ const wasmCrypto: E2eeCrypto = {
   sealSnapshot: (room, me, account, wk, doc, state) => e2eeSealSnapshot(room, me, account, wk, doc, state),
   blobRelayIdWith: (wk, id) => e2eeBlobRelayIdWith(wk, id),
   sealBlobDataWith: (wk, id, data) => e2eeSealBlobDataWith(wk, id, data),
+  newLinkKey: () => cryptoNewLinkKey() as [string, string],
+  rewrapLinkItems: (fragment, items, target) => cryptoRewrapLinkItems(fragment, items, target),
   sealGuestUpload: (inbox, id, data) => {
     const [relay, record, sealed] = e2eeSealGuestUpload(inbox, id, data) as [string, string, Uint8Array]
     return { relay, record, sealed }
@@ -415,6 +417,8 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       }
     })()
   })
+  /** 測試（沒有 localStorage）時待處理的分享連結放這裡。 */
+  const memLinks = new Map<string, string>()
   const e2eeAccounts = new E2eeAccounts(accounts, wasmCrypto, opts.keys ?? webCryptoKeyStore(prefix))
   let e2ee: E2eeSession | null = null
   let persistTimer: ReturnType<typeof setTimeout> | null = null
@@ -513,6 +517,10 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         if ((await w.putBlob(data, mime)).id !== id) throw new Error(`訪客上傳的圖片內容跟 ID 不符：${id}`)
         await blobs?.upload(id, mime, data)
       },
+      pendingLinks: {
+        list: () => pendingLinks(config.url, config.room),
+        done: (code) => setPendingLinks(config.url, config.room, pendingLinks(config.url, config.room).filter((l) => l.code !== code)),
+      },
       // 訪客拿到新的文件金鑰：重新連線，Relay 會再送一次剛才解不開的內容
       onNewKeys: () =>
         setTimeout(() => {
@@ -591,6 +599,24 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     github = createGitHub(id)
   }
 
+  // 接受了帶金鑰的分享連結、還沒處理的（網址 #k= 後面的連結金鑰），依 Relay 和 room 存在 localStorage
+  const linksKey = (url: string, room: string) => `${prefix}:e2ee-links:${relayOrigin(url)}:${room}`
+  const pendingLinks = (url: string, room: string): { code: string; key: string }[] => {
+    try {
+      return JSON.parse((opts.tokens ? memLinks.get(linksKey(url, room)) : localStorage.getItem(linksKey(url, room))) ?? '[]') as { code: string; key: string }[]
+    } catch {
+      return []
+    }
+  }
+  const setPendingLinks = (url: string, room: string, links: { code: string; key: string }[]) => {
+    const k = linksKey(url, room)
+    const v = links.length ? JSON.stringify(links) : null
+    if (opts.tokens) {
+      if (v) memLinks.set(k, v)
+      else memLinks.delete(k)
+    } else if (v) localStorage.setItem(k, v)
+    else localStorage.removeItem(k)
+  }
   /** 把錯誤變成 RelayResult（UI 顯示訊息）。 */
   const result = async <T>(f: () => Promise<T>): Promise<RelayResult<T>> => {
     try {
@@ -623,6 +649,21 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         // 別的分頁還開著：等它們關掉時瀏覽器才會真的刪，不用卡在這裡
         r.onsuccess = r.onerror = r.onblocked = () => resolve()
       })
+    },
+    async e2eeLinkKey(docId) {
+      const session = e2ee
+      if (!session || !syncState.e2ee) return { ok: false, code: 'not-e2ee', message: '這個工作區沒有開啟端對端加密' }
+      return result(() => session.linkKey(docId))
+    },
+    async e2eeAddLink(url, room, code, key) {
+      setPendingLinks(url, room, [...pendingLinks(url, room).filter((l) => l.code !== code), { code, key }])
+      if (!current) return
+      const w = current
+      const c = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
+      if (c && relayOrigin(c.url) === relayOrigin(url) && c.room === room && current === w) {
+        stopSync()
+        startSync(w, c)
+      }
     },
     async leaveWorkspace() {
       const w = await ws()

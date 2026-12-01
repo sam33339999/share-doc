@@ -110,6 +110,13 @@ export interface Host {
   e2eeRestore(url: string, code: string): Promise<RelayResult<null>>
   /** 把目前的工作區轉成端對端加密（擁有者；單向，轉了不能回來）。 */
   e2eeEnable(): Promise<RelayResult<null>>
+  /**
+   * 端對端加密的工作區開了分享連結之後（擁有者）：給連結一把金鑰，回傳要加在網址 `#k=` 後面的字串。
+   * 拿到連結的人不用等成員上線就能拿到那一頁的金鑰。
+   */
+  e2eeLinkKey(docId: string): Promise<RelayResult<string>>
+  /** 接受了帶金鑰的分享連結（網址 `#k=` 後面的連結金鑰）：記下來，同步到那個工作區時用它拿金鑰。 */
+  e2eeAddLink(url: string, room: string, code: string, key: string): Promise<void>
   /** 給個人存取 token（MCP）一把金鑰，回傳私鑰（MCP 的 SHARE_DOC_KEY）。 */
   e2eeTokenKey(url: string, tokenId: string): Promise<RelayResult<string>>
 

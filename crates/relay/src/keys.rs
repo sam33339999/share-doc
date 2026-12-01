@@ -41,6 +41,19 @@ CREATE TABLE IF NOT EXISTS e2ee_index (
   meta BLOB,
   PRIMARY KEY (room, doc)
 );
+CREATE TABLE IF NOT EXISTS e2ee_links (
+  room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  doc TEXT NOT NULL,
+  public BLOB NOT NULL,
+  PRIMARY KEY (room, doc)
+);
+CREATE TABLE IF NOT EXISTS link_keys (
+  room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  doc TEXT NOT NULL,
+  item TEXT NOT NULL,
+  wrapped BLOB NOT NULL,
+  PRIMARY KEY (room, doc, item)
+);
 CREATE TABLE IF NOT EXISTS blob_inbox (
   room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   relay TEXT NOT NULL,
@@ -81,6 +94,16 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), String> {
 /// 有人失去權限：E2EE 的 room 要換一代金鑰。
 pub(crate) fn mark_rotate(conn: &Connection, room: &str) -> R<()> {
     conn.execute("UPDATE rooms SET rotate = 1 WHERE id = ?1 AND generation > 0", [room]).map_err(db_err)?;
+    Ok(())
+}
+
+/// 分享連結換新的或關掉：刪掉連結的公鑰和包給它的金鑰。`rotate`：拿到連結的人可能解開過，E2EE 的 room 要換一代。
+pub(crate) fn drop_link(conn: &Connection, room: &str, doc: &str, rotate: bool) -> R<()> {
+    let had = conn.execute("DELETE FROM e2ee_links WHERE room = ?1 AND doc = ?2", [room, doc]).map_err(db_err)? > 0;
+    conn.execute("DELETE FROM link_keys WHERE room = ?1 AND doc = ?2", [room, doc]).map_err(db_err)?;
+    if had && rotate {
+        mark_rotate(conn, room)?;
+    }
     Ok(())
 }
 
@@ -538,6 +561,14 @@ impl Accounts {
             .map_err(db_err)?;
         let ids: Vec<String> = st.query_map([room], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
         let mut out = vec![];
+        // 分享連結也當成一位訪客（成員的 App 把那一頁、底下新增的頁面的金鑰包給連結的公鑰）
+        let mut st = conn.prepare("SELECT doc, public FROM e2ee_links WHERE room = ?1 ORDER BY doc").map_err(db_err)?;
+        let links: Vec<(String, Vec<u8>)> = st.query_map([room], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+        for (doc, public) in links {
+            let mut st = conn.prepare("SELECT item FROM link_keys WHERE room = ?1 AND doc = ?2").map_err(db_err)?;
+            let has: Vec<String> = st.query_map([room, &doc], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+            out.push(GuestInfo { user_id: format!("link:{doc}"), public: Some(b64(&public)), grants: vec![doc], has });
+        }
         for id in ids {
             let public: Option<Vec<u8>> = conn
                 .query_row("SELECT public FROM user_keys WHERE user_id = ?1 AND label = 'account' AND current = 1", [&id], |r| r.get(0))
@@ -557,10 +588,65 @@ impl Accounts {
         Ok(out)
     }
 
-    /// 把金鑰包給訪客（可以編輯以上的成員）。對象要是有單篇權限的訪客、公鑰要是他現在的帳號金鑰。
-    pub fn put_guest_keys(&self, room: &str, user: &User, target: &str, public: &str, items: &[ItemIn]) -> R<()> {
-        self.require(room, user, Role::Editor)?;
+    /// 登記分享連結的公鑰（E2EE；擁有者，要先開好連結）。公鑰從網址 `#k=` 後面的連結金鑰算出來，伺服器拿不到連結金鑰。
+    pub fn set_link_key(&self, room: &str, user: &User, doc: &str, public: &str) -> R<()> {
+        self.require(room, user, Role::Owner)?;
         let public = unb64(public, "公鑰")?;
+        check_public(&public)?;
+        let conn = self.db();
+        let active = conn
+            .query_row("SELECT 1 FROM invites WHERE kind = 'doc' AND room = ?1 AND doc = ?2 AND expires >= ?3", params![room, doc, now_ms()], |_| Ok(()))
+            .optional()
+            .map_err(db_err)?
+            .is_some();
+        if !active {
+            return Err(AuthError::new("not-found", "這一頁沒有開分享連結"));
+        }
+        drop_link(&conn, room, doc, false)?;
+        conn.execute("INSERT INTO e2ee_links (room, doc, public) VALUES (?1, ?2, ?3)", params![room, doc, public]).map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 拿到分享連結的人：連結的金鑰包（還要用網址裡的連結金鑰才打得開）。
+    pub fn link_items(&self, code: &str, user: &User) -> R<serde_json::Value> {
+        let conn = self.db();
+        let (_, room, _, doc) = Self::valid_invite(&conn, code)?;
+        let (Some(room), Some(doc)) = (room, doc) else { return Err(AuthError::new("invite-invalid", "這不是分享連結")) };
+        let _ = user;
+        let mut st = conn.prepare("SELECT item, wrapped FROM link_keys WHERE room = ?1 AND doc = ?2 ORDER BY item").map_err(db_err)?;
+        let items: Vec<serde_json::Value> = st
+            .query_map([&room, &doc], |r| Ok(serde_json::json!({ "item": r.get::<_, String>(0)?, "wrapped": b64(&r.get::<_, Vec<u8>>(1)?) })))
+            .map_err(db_err)?
+            .collect::<Result<_, _>>()
+            .map_err(db_err)?;
+        Ok(serde_json::json!({ "room": room, "doc": doc, "items": items }))
+    }
+
+    /// 把金鑰包給訪客（可以編輯以上的成員）。對象要是有單篇權限的訪客、公鑰要是他現在的帳號金鑰；
+    /// `link:<文件 ID>` 是分享連結（公鑰要是登記的那把）。訪客也可以包給自己（從分享連結的金鑰包改包過來）。
+    pub fn put_guest_keys(&self, room: &str, user: &User, target: &str, public: &str, items: &[ItemIn]) -> R<()> {
+        let public = unb64(public, "公鑰")?;
+        if let Some(doc) = target.strip_prefix("link:") {
+            self.require(room, user, Role::Editor)?;
+            let mut conn = self.db();
+            let tx = conn.transaction().map_err(db_err)?;
+            let registered: Option<Vec<u8>> = tx.query_row("SELECT public FROM e2ee_links WHERE room = ?1 AND doc = ?2", [room, doc], |r| r.get(0)).optional().map_err(db_err)?;
+            if registered.as_deref() != Some(public.as_slice()) {
+                return Err(AuthError::new("bad-key", "這個分享連結的公鑰不對"));
+            }
+            for it in items {
+                let wrapped = unb64(&it.wrapped, "金鑰")?;
+                if it.item.len() > 200 || wrapped.len() > 64 * 1024 {
+                    return Err(AuthError::new("bad-key", "金鑰包太大"));
+                }
+                tx.execute("INSERT INTO link_keys (room, doc, item, wrapped) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING", params![room, doc, it.item, wrapped])
+                    .map_err(db_err)?;
+            }
+            return tx.commit().map_err(db_err);
+        }
+        if target != user.id {
+            self.require(room, user, Role::Editor)?;
+        }
         let mut conn = self.db();
         let tx = conn.transaction().map_err(db_err)?;
         let ok = tx

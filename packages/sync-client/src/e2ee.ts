@@ -56,6 +56,10 @@ export interface E2eeCrypto {
   sealSnapshot(room: string, me: string, account: string, workspaceKey: string, doc: string, state: Uint8Array): Uint8Array
   blobRelayIdWith(workspaceKey: string, plainId: string): string
   sealBlobDataWith(workspaceKey: string, plainId: string, data: Uint8Array): Uint8Array
+  /** 新的分享連結金鑰：[放進網址 #k= 的連結金鑰, 連結的公鑰]。 */
+  newLinkKey(): [fragment: string, pub: string]
+  /** 把包給分享連結的金鑰（`[{item, wrapped}]` 的 JSON）改包給自己的公鑰。 */
+  rewrapLinkItems(fragment: string, items: string, target: string): string
   /** 訪客上傳圖片：用隨機金鑰加密，金鑰包給收件匣的公鑰。 */
   sealGuestUpload(inbox: string, plainId: string, data: Uint8Array): { relay: string; record: string; sealed: Uint8Array }
   /** 成員：用收件匣的紀錄（JSON）解開訪客上傳的圖片。 */
@@ -220,6 +224,11 @@ export interface E2eeSessionOptions {
   }
   /** 成員：把訪客上傳的圖片存進本地並用工作區金鑰重新上傳。 */
   importBlob?: (plainId: string, mime: string, data: Uint8Array) => Promise<void>
+  /** 接受了帶金鑰的分享連結、還沒處理的（網址 `#k=` 後面的連結金鑰）。 */
+  pendingLinks?: {
+    list(): { code: string; key: string }[] | Promise<{ code: string; key: string }[]>
+    done(code: string): void | Promise<void>
+  }
 }
 
 /** 連線期間多久檢查一次要不要補包、換金鑰（新成員設定好金鑰、有人被移除時，不用等誰重新連線）。 */
@@ -258,7 +267,8 @@ export class E2eeSession {
     this.me = user.id
     const secret = this.opts.secret?.() ?? (await this.opts.e2eeAccounts.secret(this.url))?.secret
     if (!secret) throw new SyncError('e2ee-locked', '這個工作區開啟了端對端加密。請先在這台裝置設定金鑰，或用恢復碼還原')
-    const keys = await this.keys()
+    let keys = await this.keys()
+    if (await this.claimLinks(secret)) keys = await this.keys()
     this.inbox = keys.inbox ?? null
     try {
       this.opts.engine.start(this.room, user.id, secret, this.loadState(), JSON.stringify(keys))
@@ -308,6 +318,44 @@ export class E2eeSession {
     const r = await this.opts.accounts.call(this.url, 'PUT', this.path('/index'), entries)
     if (r.ok) this.indexHash = hash
     else if (r.code !== 'forbidden') throw new SyncError(r.code, r.message) // 只能檢視的成員不能傳，沒關係
+  }
+
+  /**
+   * 接受了帶金鑰的分享連結：用網址裡的連結金鑰打開 Relay 上包給連結的金鑰，改包給自己的帳號公鑰。
+   * 不用等成員上線。回傳有沒有拿到新的金鑰。
+   */
+  private async claimLinks(secret: string): Promise<boolean> {
+    const pending = (await this.opts.pendingLinks?.list()) ?? []
+    let got = false
+    for (const link of pending) {
+      const r = await this.opts.accounts.call<{ room: string; doc: string; items: { item: string; wrapped: string }[] }>(this.url, 'GET', `/api/invites/${encodeURIComponent(link.code)}/e2ee`)
+      if (!r.ok) {
+        if (r.code === 'invite-invalid') await this.opts.pendingLinks!.done(link.code) // 連結關掉了：只能等成員補包
+        continue
+      }
+      if (r.data.room !== this.room) continue
+      if (r.data.items.length) {
+        const pub = this.opts.crypto.publicOf(secret)
+        try {
+          const items = JSON.parse(this.opts.crypto.rewrapLinkItems(link.key, JSON.stringify(r.data.items), pub)) as unknown[]
+          fail(await this.opts.accounts.call(this.url, 'POST', this.path(`/guests/${encodeURIComponent(this.me)}`), { public: pub, items }))
+          got = true
+        } catch (e) {
+          console.warn('[e2ee] 分享連結的金鑰打不開（網址不完整？）', e)
+        }
+      }
+      await this.opts.pendingLinks!.done(link.code)
+    }
+    return got
+  }
+
+  /** 擁有者：給這一頁的分享連結一把金鑰（放進網址 `#k=` 後面），馬上把那一頁的金鑰包給它。回傳要放進網址的連結金鑰。 */
+  async linkKey(doc: string): Promise<string> {
+    const [fragment, pub] = this.opts.crypto.newLinkKey()
+    fail(await this.opts.accounts.call(this.url, 'PUT', this.path(`/links/${encodeURIComponent(doc)}`), { public: pub }))
+    await this.uploadIndex()
+    await this.wrapGuests()
+    return fragment
   }
 
   /** 存同步狀態（有變的話）。 */

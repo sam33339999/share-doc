@@ -395,6 +395,17 @@ pub fn e2ee_seal_snapshot(room: &str, me: &str, account: &str, workspace_key: &s
     engine::seal_snapshot(room, me, account, workspace_key, doc, state).map_err(js_err)
 }
 
+#[wasm_bindgen(js_name = cryptoNewLinkKey)]
+pub fn crypto_new_link_key() -> Vec<String> {
+    let (f, p) = engine::new_link_key();
+    vec![f, p]
+}
+
+#[wasm_bindgen(js_name = cryptoRewrapLinkItems)]
+pub fn crypto_rewrap_link_items(fragment: &str, items: &str, target: &str) -> Result<String, JsError> {
+    engine::rewrap_link_items(fragment, items, target).map_err(js_err)
+}
+
 /// 訪客上傳圖片：回傳 [Relay 上的 ID, 給收件匣的紀錄, 密文]。
 #[wasm_bindgen(js_name = e2eeSealGuestUpload)]
 pub fn e2ee_seal_guest_upload(inbox: &str, plain_id: &str, data: &[u8]) -> Result<Array, JsError> {

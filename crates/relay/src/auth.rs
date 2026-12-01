@@ -653,7 +653,7 @@ impl Accounts {
     }
 
     /// 還能用的邀請：(hash, room, role, doc)。
-    fn valid_invite(conn: &Connection, code: &str) -> R<(String, Option<String>, Option<Role>, Option<String>)> {
+    pub(crate) fn valid_invite(conn: &Connection, code: &str) -> R<(String, Option<String>, Option<Role>, Option<String>)> {
         let hash = hash_token(code.trim());
         let row: Option<(Option<String>, Option<String>, i64, i64, i64, Option<String>)> = conn
             .query_row("SELECT room, role, expires, max_uses, uses, doc FROM invites WHERE hash = ?1", [&hash], |r| {
@@ -838,6 +838,8 @@ impl Accounts {
         let now = now_ms();
         let conn = self.db();
         conn.execute("DELETE FROM invites WHERE kind = 'doc' AND room = ?1 AND doc = ?2", [room, doc]).map_err(db_err)?;
+        // 舊連結的金鑰（E2EE）作廢：新的連結由 App 重新登記
+        crate::keys::drop_link(&conn, room, doc, false)?;
         conn.execute(
             "INSERT INTO invites (hash, kind, room, role, doc, created_by, created, expires, max_uses) VALUES (?1, 'doc', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![hash_token(&code), room, role.as_str(), doc, actor.id, now, now + 100 * 365 * 24 * 60 * 60 * 1000, i64::MAX],
@@ -849,7 +851,10 @@ impl Accounts {
     /// 關掉分享連結（已經用連結加入的人不受影響，要個別移除）。
     pub fn revoke_doc_link(&self, room: &str, actor: &User, doc: &str) -> R<()> {
         self.require(room, actor, Role::Owner)?;
-        self.db().execute("DELETE FROM invites WHERE kind = 'doc' AND room = ?1 AND doc = ?2", [room, doc]).map_err(db_err)?;
+        let conn = self.db();
+        conn.execute("DELETE FROM invites WHERE kind = 'doc' AND room = ?1 AND doc = ?2", [room, doc]).map_err(db_err)?;
+        // E2EE：拿到連結的人可能已經解開過金鑰包，換一代
+        crate::keys::drop_link(&conn, room, doc, true)?;
         Ok(())
     }
 
