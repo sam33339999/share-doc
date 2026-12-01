@@ -809,6 +809,45 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       for (const d of [a, g, h]) await d.host.setSyncConfig(null)
     }, 60_000)
 
+    it('Relay 上的備份和搬家：下載備份；整個工作區（內容、圖片、成員）搬到另一個 room，同步跟著換過去；加密的也可以', async () => {
+      const url = relayUrl()
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 8, 8])
+      const a = await device()
+      await addNote(a.reg, 'n1', '要搬家的內容')
+      await a.connect()
+      await a.online()
+      const img = await a.host.putBlob(png, 'image/png')
+      ;(await a.reg.acquire('n1')).getText('body').insert(0, `![](blob:${img.id})`)
+      await a.reg.flush()
+      await new Promise((r) => setTimeout(r, 300))
+
+      const backup = await a.host.relayBackup()
+      expect(backup.ok && new TextDecoder().decode(backup.data.data.subarray(0, 15))).toBe('SQLite format 3')
+      expect(backup.ok && backup.data.fileName).toMatch(/\.sdbackup$/)
+
+      const moved = await a.host.relayMove(url, `${a.ws.id}-moved`)
+      expect(moved.ok, moved.ok ? '' : moved.message).toBe(true)
+      expect(await a.host.getSyncConfig()).toEqual({ url, room: `${a.ws.id}-moved` })
+      await a.online()
+      const b = await device({ room: `${a.ws.id}-moved`, account: a.account })
+      await b.connect()
+      await b.online()
+      await until(async () => (await text(b.reg, 'n1')).includes('要搬家的內容'), 'B 從新的 room 拿到內容')
+      expect((await b.host.getBlob(img.id))?.data).toEqual(png)
+
+      // 加密的工作區也能搬（同一把帳號金鑰）
+      expect((await a.host.e2eeSetup(url)).ok).toBe(true)
+      await a.online()
+      expect((await a.host.e2eeEnable()).ok).toBe(true)
+      await until(() => a.statuses.at(-1)?.e2ee === 1 && a.statuses.at(-1)?.state === 'online', 'A 用 E2EE 連上', 15000)
+      await b.host.setSyncConfig(null)
+      const moved2 = await a.host.relayMove(url, `${a.ws.id}-e2ee`)
+      expect(moved2.ok, moved2.ok ? '' : moved2.message).toBe(true)
+      await until(() => a.statuses.at(-1)?.e2ee === 1 && a.statuses.at(-1)?.state === 'online', 'A 在新的 room 用 E2EE 連上', 15000)
+      expect(await text(a.reg, 'n1')).toContain('要搬家的內容')
+      for (const d of [a, b]) await d.host.setSyncConfig(null)
+    }, 60_000)
+
     it('退出工作區：成員移除自己、訪客拿掉分享；唯一的擁有者不能退出；刪掉本機的工作區', async () => {
       const url = relayUrl()
       const a = await device()

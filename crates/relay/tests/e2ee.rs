@@ -403,3 +403,133 @@ async fn guest_sees_only_shared_docs_with_wrapped_keys() {
     let (_, info) = api(&url, "GET", "/api/rooms/r1/e2ee", &ta, "").await;
     assert_eq!(info["rotate"], true);
 }
+
+#[tokio::test]
+async fn backup_and_restore_to_another_relay() {
+    // 舊的 Relay：明文的 r1（有筆記和圖片），加密的 r2；另一位成員 b
+    let dir1 = tempfile::tempdir().unwrap();
+    let (url1, _s1) = start(dir1.path()).await;
+    let (ta, ida) = signup(&url1, "a@example.com").await;
+    let (tb, _) = signup(&url1, "b@example.com").await;
+    let png = b"\x89PNG backup".to_vec();
+    let pid = sd_core::blob::blob_id(&png);
+    assert_eq!(raw(&url1, "PUT", &format!("/blob/r1/{pid}"), &ta, &png).await.0, 204);
+    let (_, inv) = api(&url1, "POST", "/api/rooms/r1/invites", &ta, r#"{"role":"editor"}"#).await;
+    assert_eq!(api(&url1, "POST", &format!("/api/invites/{}/accept", inv["code"].as_str().unwrap()), &tb, "").await.0, 200);
+    let (mut sock, _) = tokio_tungstenite::connect_async(&url1).await.unwrap();
+    sock.send(Ws::binary(hello("r1", "t").encode())).await.unwrap();
+    sock.send(Ws::binary(auth(&ta).encode())).await.unwrap();
+    let mut w = mem();
+    let u = type_into(&mut w, "n1", "要搬家的內容");
+    for _ in 0..3 {
+        let _ = tokio::time::timeout(Duration::from_secs(2), sock.next()).await;
+    }
+    sock.send(Ws::binary(Message::Update { doc: "n1".into(), update: u }.encode())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(sock);
+    assert_eq!(api(&url1, "PATCH", "/api/rooms/r1", &ta, r#"{"name":"要搬的工作區"}"#).await.0, 200);
+
+    // 只有擁有者能下載
+    assert_eq!(raw(&url1, "GET", "/api/rooms/r1/backup", &tb, b"").await.0, 403);
+    let (st, backup) = raw(&url1, "GET", "/api/rooms/r1/backup", &ta, b"").await;
+    assert_eq!(st, 200);
+    assert!(backup.starts_with(b"SQLite format 3"));
+
+    // 新的 Relay：a 和 b 都有帳號（b 會依 email 對到），c 沒有
+    let dir2 = tempfile::tempdir().unwrap();
+    let (url2, _s2) = start(dir2.path()).await;
+    let (ta2, _) = signup(&url2, "a@example.com").await;
+    let (tb2, _) = signup(&url2, "b@example.com").await;
+    let (st, rep) = {
+        let auth = format!("Bearer {ta2}");
+        let (st, out) = http(&url2, "POST", "/api/rooms/import", &[("Authorization", &auth)], &backup).await;
+        (st, serde_json::from_slice::<serde_json::Value>(&out).unwrap())
+    };
+    assert_eq!(st, 200, "{rep}");
+    assert_eq!(rep["room"], "r1");
+    assert_eq!(rep["name"], "要搬的工作區");
+    assert_eq!(rep["members"], 2);
+    let (st, _) = raw(&url2, "POST", "/api/rooms/import", &ta2, &backup).await;
+    assert_eq!(st, 400, "同一個 ID 不能再匯入一次");
+    let (st, _) = raw(&url2, "POST", "/api/rooms/import", &ta2, b"not a backup").await;
+    assert_eq!(st, 400);
+    let (_, members) = api(&url2, "GET", "/api/rooms/r1/members", &tb2, "").await;
+    assert_eq!(members.as_array().unwrap().len(), 2);
+    // 圖片和內容都在
+    let (st, got) = raw(&url2, "GET", &format!("/blob/r1/{pid}"), &tb2, b"").await;
+    assert_eq!((st, got), (200, png.clone()));
+    let (mut s2, _) = tokio_tungstenite::connect_async(&url2).await.unwrap();
+    s2.send(Ws::binary(hello("r1", "t").encode())).await.unwrap();
+    s2.send(Ws::binary(auth(&tb2).encode())).await.unwrap();
+    let mut fresh = mem();
+    let mut got_text = String::new();
+    for _ in 0..3 {
+        let _ = tokio::time::timeout(Duration::from_secs(2), s2.next()).await;
+    }
+    s2.send(Ws::binary(fresh.sync_manifest().unwrap().encode())).await.unwrap();
+    while let Ok(Some(Ok(Ws::Binary(b)))) = tokio::time::timeout(Duration::from_millis(500), s2.next()).await {
+        let _ = fresh.sync_handle(Message::decode(&b).unwrap());
+        if fresh.list_docs().unwrap().contains(&"n1".to_string()) {
+            got_text = note_body(fresh.doc("n1").unwrap());
+        }
+    }
+    assert_eq!(got_text, "要搬家的內容");
+
+    // 換一個 ID 匯入，命令列也能備份、還原
+    let (st, rep) = {
+        let auth = format!("Bearer {ta2}");
+        let (st, out) = http(&url2, "POST", "/api/rooms/import?room=r1-copy", &[("Authorization", &auth)], &backup).await;
+        (st, serde_json::from_slice::<serde_json::Value>(&out).unwrap())
+    };
+    assert_eq!((st, rep["room"].as_str()), (200, Some("r1-copy")));
+    let file = dir2.path().join("cli.sdbackup");
+    let bin = env!("CARGO_BIN_EXE_sd-relay");
+    let ok = std::process::Command::new(bin).args(["backup", "r1", "--out"]).arg(&file).arg("--data").arg(dir2.path()).status().unwrap();
+    assert!(ok.success());
+    let out = std::process::Command::new(bin)
+        .args(["restore"])
+        .arg(&file)
+        .args(["--owner", "b@example.com", "--room", "r1-cli", "--data"])
+        .arg(dir2.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("r1-cli"));
+    let _ = ida;
+}
+
+#[tokio::test]
+async fn backup_of_encrypted_room_keeps_keys() {
+    let dir1 = tempfile::tempdir().unwrap();
+    let (url1, _s1) = start(dir1.path()).await;
+    let (ta, ida) = signup(&url1, "a@example.com").await;
+    let png = b"\x89PNG".to_vec();
+    assert_eq!(raw(&url1, "PUT", &format!("/blob/r1/{}", sd_core::blob::blob_id(&png)), &ta, &png).await.0, 204);
+    let ka = set_keys(&url1, &ta).await;
+    let wk = crypto::generate_key();
+    assert_eq!(api(&url1, "POST", "/api/rooms/r1/e2ee/begin", &ta, "").await.0, 200);
+    let mut tmp = Session::new("r1", &ida, AccountKeys::from_bytes(&ka.to_bytes()).unwrap(), b"");
+    tmp.add_workspace_key(1, wk);
+    let mut w = mem();
+    type_into(&mut w, "n1", "加密後搬家");
+    let snap = Message::Snapshot { doc: "n1".into(), upto: 1, sealed: tmp.seal_snapshot("n1", &w.load_doc("n1").unwrap()).unwrap() };
+    assert_eq!(raw(&url1, "PUT", "/api/rooms/r1/e2ee/staging/docs/n1", &ta, &snap.encode()).await.0, 200);
+    let wraps = serde_json::json!({ "keys": [{ "userId": ida, "public": b64(&ka.public().to_bytes()), "wrapped": b64(&crypto::seal(&ka.public(), &wk)) }] }).to_string();
+    assert_eq!(api(&url1, "POST", "/api/rooms/r1/e2ee/commit", &ta, &wraps).await.0, 200);
+    let (st, backup) = raw(&url1, "GET", "/api/rooms/r1/backup", &ta, b"").await;
+    assert_eq!(st, 200);
+    let n = "加密後搬家".as_bytes();
+    assert!(!backup.windows(n.len()).any(|x| x == n), "備份裡也是密文");
+
+    // 新的 Relay：a 還沒有帳號金鑰，帶入原本的公鑰和私鑰備份；包好的工作區金鑰對得上
+    let dir2 = tempfile::tempdir().unwrap();
+    let (url2, _s2) = start(dir2.path()).await;
+    let (ta2, ida2) = signup(&url2, "a@example.com").await;
+    let (st, _) = raw(&url2, "POST", "/api/rooms/import", &ta2, &backup).await;
+    assert_eq!(st, 200);
+    let (_, mine) = api(&url2, "GET", "/api/keys", &ta2, "").await;
+    assert_eq!(mine["keys"][0]["public"], b64(&ka.public().to_bytes()));
+    let c = connect(&url2, "r1", &ta2, &ida2, &ka, mem()).await;
+    let mut c = c;
+    assert_eq!(c.body("n1"), "加密後搬家");
+}

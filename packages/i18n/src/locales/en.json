@@ -555,5 +555,17 @@
     "approve": "Approve",
     "reject": "Reject",
     "deviceApproved": "Approved; the new device gets the key automatically"
+  },
+  "relayBackup": {
+    "title": "Backup and move",
+    "hint": "Saves the whole workspace on the relay (content, images, members, encryption key info) as one file that a server admin can restore with sd-relay restore. You can also move it to another relay directly.",
+    "download": "Download relay backup",
+    "downloaded": "Downloaded {{name}}",
+    "move": "Move to another relay…",
+    "moveTitle": "Move to another relay",
+    "moveDescription": "Moves this whole workspace away from {{from}} (content, images, members matched by email); this device then syncs with the new relay. Other members change their sync settings in their own apps.",
+    "moveConfirm": "Move",
+    "moved": "Moved to the new relay",
+    "movedSkipped": "Moved to the new relay; these people have no account there and weren't brought over: {{emails}}"
   }
 }

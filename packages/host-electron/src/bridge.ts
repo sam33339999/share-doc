@@ -109,6 +109,10 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       return backend.e2eeApproveDevice(str(args[0], 'url'), str(args[1], 'id'))
     case 'e2eeRejectDevice':
       return backend.e2eeRejectDevice(str(args[0], 'url'), str(args[1], 'id'))
+    case 'relayBackup':
+      return backend.relayBackup()
+    case 'relayMove':
+      return backend.relayMove(str(args[0], 'url'), args[1] === undefined ? undefined : str(args[1], 'room'))
     case 'deleteWorkspace':
       return backend.deleteWorkspace(str(args[0], 'id'))
     case 'leaveWorkspace':

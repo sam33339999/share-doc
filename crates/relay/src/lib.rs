@@ -22,6 +22,7 @@
 pub mod access;
 pub mod api;
 pub mod auth;
+pub mod backup;
 pub mod convert;
 pub mod keys;
 

@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS device_requests (
   sealed BLOB,
   created INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS extra_signers (
+  room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  public BLOB NOT NULL,
+  PRIMARY KEY (room, user_id, public)
+);
 CREATE TABLE IF NOT EXISTS e2ee_links (
   room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   doc TEXT NOT NULL,
@@ -360,7 +366,7 @@ impl Accounts {
                 "SELECT DISTINCT uk.user_id, uk.public FROM user_keys uk
                  WHERE uk.user_id IN (SELECT user_id FROM members WHERE room = ?1 UNION SELECT user_id FROM room_keys WHERE room = ?1
                                       UNION SELECT user_id FROM grants WHERE room = ?1 UNION SELECT user_id FROM guest_keys WHERE room = ?1)
-                 ORDER BY uk.user_id, uk.created",
+                 UNION SELECT user_id, public FROM extra_signers WHERE room = ?1",
             )
             .map_err(db_err)?;
         let signers = st

@@ -28,7 +28,7 @@ pub const INVITE_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// 每個 email + IP 一分鐘內最多登入失敗幾次。
 const LOGIN_FAILS_PER_MINUTE: u32 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Viewer,
@@ -338,6 +338,11 @@ impl Accounts {
     }
 
     // ── 帳號 ──
+
+    /// 用 email 找帳號（命令列用）。
+    pub fn user_by_email(&self, email: &str) -> R<Option<User>> {
+        Ok(self.user_by(&self.db(), "email", &normalize_email(email))?.map(|(u, _)| u))
+    }
 
     pub fn user_count(&self) -> R<i64> {
         self.db().query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).map_err(db_err)

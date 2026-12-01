@@ -1,7 +1,7 @@
 // Web 版的 Host：Rust core 編成 wasm（文件正本在記憶體），資料存在 IndexedDB。
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import {
-  BlobSync, convertToE2ee, E2eeAccounts, E2eeSession, RelayAccounts, SyncClient, withTimeout,
+  BlobSync, convertToE2ee, E2eeAccounts, E2eeSession, moveToRelay, RelayAccounts, SyncClient, withTimeout,
   type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
 } from '@share-doc/sync-client'
 import {
@@ -814,6 +814,23 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         // 別的分頁還開著：等它們關掉時瀏覽器才會真的刪，不用卡在這裡
         r.onsuccess = r.onerror = r.onblocked = () => resolve()
       })
+    },
+    async relayBackup() {
+      const w = await ws()
+      const info = (await listWorkspaces()).find((x) => x.id === w.id)
+      const c = info?.sync
+      if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步到 Relay' }
+      const r = await accounts.bytes(c.url, `/api/rooms/${encodeURIComponent(c.room)}/backup`)
+      if (!r.ok) return r
+      return { ok: true, data: { fileName: `${info.name}-${new Date().toISOString().slice(0, 10)}.sdbackup`, data: r.data } }
+    },
+    async relayMove(url, room) {
+      const w = await ws()
+      const c = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
+      if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步到 Relay' }
+      const r = await result(() => moveToRelay(accounts, c, url, room))
+      if (r.ok) await host.setSyncConfig({ url, room: r.data.room })
+      return r
     },
     async e2eeLinkKey(docId) {
       if (!isLeader()) return ((await ask({ t: 'rpc', method: 'e2eeLinkKey', args: [docId] })) as RelayResult<string> | undefined) ?? { ok: false, code: 'tabs', message: '別的分頁沒有回應' }

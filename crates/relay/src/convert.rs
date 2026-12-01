@@ -49,6 +49,8 @@ pub fn routes() -> Router<Arc<Relay>> {
         .route("/api/rooms/{room}/e2ee/guests/{user}", post(put_guest_keys))
         .route("/api/rooms/{room}/e2ee/links/{doc}", put(set_link_key))
         .route("/api/invites/{code}/e2ee", get(link_items))
+        .route("/api/rooms/{room}/backup", get(backup))
+        .route("/api/rooms/import", post(import).layer(axum::extract::DefaultBodyLimit::max(MAX_BACKUP)))
         .route("/api/rooms/{room}/e2ee/begin", post(begin))
         .route("/api/rooms/{room}/e2ee/staging", get(staging))
         .route("/api/rooms/{room}/e2ee/staging/docs/{doc}", put(stage_doc))
@@ -82,6 +84,39 @@ async fn authed<T: serde::Serialize + Send + 'static>(relay: Arc<Relay>, headers
 
 fn check_room(room: &str) -> Result<(), AuthError> {
     if is_valid_doc_id(room) { Ok(()) } else { Err(fail("bad-room", "room ID 只能有英數字、-、_、:")) }
+}
+
+/// 匯入的備份檔最大多少。
+pub const MAX_BACKUP: usize = 2 * 1024 * 1024 * 1024;
+
+// ── 備份和搬家（見 backup.rs） ──
+
+/// 擁有者下載整個工作區的備份（SQLite 檔）。
+async fn backup(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>) -> Response {
+    let (user, _) = match signed_in(&relay, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let r = relay.clone();
+    let name = room.clone();
+    match tokio::task::spawn_blocking(move || r.backup(&room, Some(&user))).await {
+        Ok(Ok(data)) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "application/vnd.share-doc.backup".to_owned()),
+                (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.sdbackup\"")),
+            ],
+            data,
+        )
+            .into_response(),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&fail("internal", e.to_string())),
+    }
+}
+
+/// 匯入備份成這台 Relay 上的新工作區（登入的人當擁有者）。`?room=` 指定新的 ID（沒給就用原本的）。
+async fn import(State(relay): State<Arc<Relay>>, headers: HeaderMap, axum::extract::RawQuery(q): axum::extract::RawQuery, body: Bytes) -> Response {
+    let room = q.unwrap_or_default().split('&').find_map(|kv| kv.strip_prefix("room=").map(str::to_owned));
+    authed(relay, &headers, move |r, user| r.restore(&body, &user, room.as_deref())).await
 }
 
 // ── 金鑰目錄 ──

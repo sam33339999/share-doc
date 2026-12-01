@@ -23,6 +23,13 @@ export interface Host {
   renameWorkspace(id: string, name: string): Promise<void>
   /** 打開某個 workspace；之後的文件操作都作用在它上面。 */
   openWorkspace(id: string): Promise<void>
+  /** 擁有者：下載 Relay 上整個工作區的備份（內容、圖片、成員、E2EE 的金鑰資訊；`sd-relay restore` 或「搬到另一台 Relay」用得到）。 */
+  relayBackup(): Promise<RelayResult<{ fileName: string; data: Uint8Array }>>
+  /**
+   * 擁有者：把目前的工作區搬到另一台 Relay（要先登入那台），成功後同步改到新的 Relay。
+   * `room` 沒給就用原本的 ID。新的 Relay 上沒有帳號的成員和訪客不會帶過去（回傳他們的 email）。
+   */
+  relayMove(url: string, room?: string): Promise<RelayResult<{ room: string; skipped: string[] }>>
   /** 刪掉這台裝置上的某個 workspace（不能是目前打開的；Relay 上的不受影響）。 */
   deleteWorkspace(id: string): Promise<void>
   /**

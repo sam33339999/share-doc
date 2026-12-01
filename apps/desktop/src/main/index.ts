@@ -35,6 +35,11 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => {
     if (url !== win.webContents.getURL()) e.preventDefault()
   })
+  // 下載（例如 Relay 上的備份）：平常跳出存檔對話框；E2E 測試時直接存到指定的資料夾
+  win.webContents.session.on('will-download', (_e, item) => {
+    const dir = process.env.SD_TEST_DOWNLOAD_DIR
+    if (dir) item.setSavePath(join(dir, item.getFilename()))
+  })
 
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))

@@ -12,6 +12,7 @@ import { useHost } from '../host-context'
 import { forgetRelay, getRelayHistory, lastRelay, rememberRelay } from '../relay-history'
 import { useNav } from '../stores'
 import { E2eeSection } from './E2eeSection'
+import { RelayBackup } from './RelayBackup'
 import { MembersDialog } from './MembersDialog'
 import { AuthForm, parseJoinInput, relayApi, useRelayUser } from './RelayAccount'
 
@@ -176,6 +177,7 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
             )}
             {signedIn && <AccountLine url={config.url} user={user} onMembers={status.role ? () => setMembers(true) : undefined} onLogout={refresh} />}
             {signedIn && <E2eeSection config={config} status={status} />}
+            {signedIn && status.role === 'owner' && <RelayBackup config={config} onMoved={() => void host.getSyncConfig().then(setConfig)} />}
             {status.guest && (
               <p className="text-muted-foreground" data-testid="sync-role">
                 {t('sync.role')}：{t('sync.guest')}

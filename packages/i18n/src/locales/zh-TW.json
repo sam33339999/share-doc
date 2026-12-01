@@ -555,5 +555,17 @@
     "approve": "核准",
     "reject": "拒絕",
     "deviceApproved": "已經核准，新裝置會自動拿到金鑰"
+  },
+  "relayBackup": {
+    "title": "備份和搬家",
+    "hint": "Relay 上整個工作區（內容、圖片、成員、加密的金鑰資訊）存成一個檔案，伺服器管理員可以用 sd-relay restore 還原；也可以直接搬到另一台 Relay。",
+    "download": "下載 Relay 上的備份",
+    "downloaded": "已經下載 {{name}}",
+    "move": "搬到另一台 Relay…",
+    "moveTitle": "搬到另一台 Relay",
+    "moveDescription": "把這個工作區從 {{from}} 整個搬過去（內容、圖片、成員依 email 對應），之後這台裝置改同步到新的 Relay。其他成員要在自己的 App 改同步設定。",
+    "moveConfirm": "搬過去",
+    "moved": "已經搬到新的 Relay",
+    "movedSkipped": "已經搬到新的 Relay；這些人在新的 Relay 上沒有帳號，沒有帶過去：{{emails}}"
   }
 }

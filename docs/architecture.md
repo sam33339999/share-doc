@@ -382,6 +382,12 @@ v0.15 的實作（2026-12-01）：
 
 ## 7. Relay（可以自架）
 
+整個工作區的備份和搬家（v0.22，`crates/relay/src/backup.rs`）：備份是一個 SQLite 檔——room 的資料庫用 `VACUUM INTO` 複製
+（明文或 E2EE 都一樣），加一張 `relay_backup` 表放工作區的資料（名稱、成員和單篇分享用 email、E2EE 的公鑰、私鑰備份、包好的金鑰、
+收件匣、權限索引、簽章者）。還原時匯入的人是擁有者，其他人依 email 對到已經有的帳號；E2EE 的紀錄作者換成新的使用者 ID，
+對不到的作者記在 `extra_signers`，舊的簽章還驗得過。HTTP：`GET /api/rooms/{room}/backup`（擁有者）、`POST /api/rooms/import[?room=]`；
+命令列：`sd-relay backup` / `restore`。App 的「搬到另一台 Relay」= 下載 + 匯入 + 改同步設定（E2EE：新的 Relay 上沒有帳號金鑰時先帶過去同一把）。
+
 > 目前的實作（`crates/relay`，`sd-relay`）：axum + tokio，每個 room 一個 SQLite 檔；有 Email + 密碼的帳號、工作區的 owner / editor / viewer、
 > 邀請、註冊模式（見 5.2 的「帳號和權限」），預設只聽 127.0.0.1。以下是完整版的規劃。
 

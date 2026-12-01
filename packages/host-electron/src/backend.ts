@@ -9,7 +9,7 @@ import {
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import {
-  BlobSync, convertToE2ee, E2eeAccounts, E2eeSession, RelayAccounts, SyncClient, withTimeout,
+  BlobSync, convertToE2ee, E2eeAccounts, E2eeSession, moveToRelay, RelayAccounts, SyncClient, withTimeout,
   type BlobCipher, type E2eeCrypto, type E2eeEngine, type Method, type SyncEngine,
 } from '@share-doc/sync-client'
 import { MirrorWriter } from './mirror'
@@ -214,6 +214,25 @@ export class DesktopBackend {
         }
       }
     }
+  }
+
+  /** 擁有者：下載 Relay 上整個工作區的備份。 */
+  async relayBackup(): Promise<RelayResult<{ fileName: string; data: Uint8Array }>> {
+    const c = this.getSyncConfig()
+    if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步到 Relay' }
+    const r = await this.accounts.bytes(c.url, `/api/rooms/${encodeURIComponent(c.room)}/backup`)
+    if (!r.ok) return r
+    const name = this.listWorkspaces().find((w) => w.id === this.current?.id)?.name ?? c.room
+    return { ok: true, data: { fileName: `${name}-${new Date().toISOString().slice(0, 10)}.sdbackup`, data: r.data } }
+  }
+
+  /** 擁有者：搬到另一台 Relay，成功後同步改到那裡。 */
+  async relayMove(url: string, room?: string): Promise<RelayResult<{ room: string; skipped: string[] }>> {
+    const c = this.getSyncConfig()
+    if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步到 Relay' }
+    const r = await this.result(() => moveToRelay(this.accounts, c, url, room))
+    if (r.ok) this.setSyncConfig({ url, room: r.data.room })
+    return r
   }
 
   /** 退出目前的工作區（成員移除自己、訪客拿掉分享給自己的頁面），停止同步。本機的副本留著。 */

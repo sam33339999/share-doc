@@ -128,6 +128,21 @@ export class RelayAccounts {
     this.setToken(relayOrigin(url), null)
   }
 
+  /** 帶 token 下載 `/api/...` 的二進位內容（例如工作區的備份）。 */
+  async bytes(url: string, path: string): Promise<RelayResult<Uint8Array>> {
+    if (!path.startsWith('/api')) return { ok: false, code: 'bad-path', message: '只能呼叫 /api 底下的路徑' }
+    const token = this.token(url)
+    let res: Response
+    try {
+      res = await this.f(`${relayOrigin(url)}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    } catch (e) {
+      return { ok: false, code: 'network', message: `連不上 Relay：${e instanceof Error ? e.message : String(e)}` }
+    }
+    if (res.ok) return { ok: true, data: new Uint8Array(await res.arrayBuffer()) }
+    const err = ((await res.json().catch(() => null)) ?? {}) as { error?: string; message?: string }
+    return { ok: false, code: err.error ?? `http-${res.status}`, message: err.message ?? `Relay 回應 ${res.status}` }
+  }
+
   /** 帶 token 呼叫 API。回 unauthorized 時清掉 token（登入失效）。 */
   async call<T>(url: string, method: Method, path: string, body?: unknown): Promise<RelayResult<T>> {
     if (!path.startsWith('/api')) return { ok: false, code: 'bad-path', message: '只能呼叫 /api 底下的路徑' }
