@@ -97,6 +97,49 @@ describe('slash 選單：選了之後', () => {
     expect(cursor(v)).toBe(3)
   })
 
+  /**
+   * 每個指令在空白文件選了之後插入的內容，`‸` 是游標位置。
+   * 型別是 Record<SlashCommandId, …>：SLASH_COMMANDS 加了新指令卻沒寫這裡，typecheck 就會失敗。
+   */
+  const INSERTS: Record<SlashCommandId, string> = {
+    h1: '# ‸',
+    h2: '## ‸',
+    h3: '### ‸',
+    bullet: '- ‸',
+    numbered: '1. ‸',
+    todo: '- [ ] ‸',
+    quote: '> ‸',
+    code: '```‸\n\n```',
+    mermaid: '```mermaid\n‸\n```',
+    table: '| ‸ |  |\n| --- | --- |\n|  |  |',
+    divider: '---\n‸',
+    center: ':::center\n‸\n:::',
+    right: ':::right\n‸\n:::',
+    row: ':::row\n‸\n|||\n\n:::',
+    group: ':::block\n‸\n:::',
+    wikilink: '[[‸]]',
+    rowlink: '[[‸]]',
+    giftime: '[[‸#t=]]',
+    link: '[‸]()',
+    bold: '**‸**',
+    italic: '*‸*',
+    strike: '~~‸~~',
+    inlineCode: '`‸`',
+  }
+
+  it('每個指令都有寫預期的插入結果', () => {
+    expect(Object.keys(INSERTS).sort()).toEqual(SLASH_COMMANDS.map((c) => c.id).sort())
+  })
+
+  it.each(SLASH_COMMANDS.map((c) => c.id))('%s：插入的內容和游標位置', (id) => {
+    const v = make('/')
+    pick(v, id)
+    const want = INSERTS[id]
+    const at = want.indexOf('‸')
+    expect(v.state.doc.toString()).toBe(want.slice(0, at) + want.slice(at + 1))
+    expect(cursor(v)).toBe(at)
+  })
+
   it('句子中間打區塊指令：另起一段，不留尾巴空白', () => {
     const v = make('文字 /todo')
     pick(v, 'todo')

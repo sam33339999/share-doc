@@ -8,7 +8,11 @@
 
 - 在 `SLASH_COMMANDS` 加一項：`id`、分組（`basic` / `layout` / `inline`）、英文 `keywords`、右邊顯示的 `syntax`、`snippet()` 範本
 - 在 `packages/i18n/src/locales/zh-TW.json` 和 `en.json` 的 `slash.commands` 補上名稱
-- 在 `packages/editor/test/slash-commands.test.ts` 補測試：選了之後插入的內容和游標位置
+- 在 `packages/editor/test/slash-commands.test.ts` 的 `INSERTS` 表補上選了之後插入的內容和游標位置（`‸`）
+
+後兩項有測試會擋：`INSERTS` 的型別是 `Record<SlashCommandId, …>`，漏寫 typecheck 就失敗；
+`packages/app-shell/test/slash-labels.test.ts` 檢查每個指令、分組在每種語言都有名稱。
+第一項（新語法有沒有進 `/` 選單）沒有自動檢查，要自己記得。
 
 ## 版本號和更新紀錄（SemVer）
 
