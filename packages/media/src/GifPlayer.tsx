@@ -33,6 +33,18 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
   const [error, setError] = useState<string | null>(null)
   const [index, setIndex] = useState(0)
   const [playing, setPlaying] = useState(autoPlay)
+  /**
+   * 暫停要立刻生效：播放的計時器可能在 React 重畫（清掉計時器）之前觸發，
+   * 跳轉之後又多走一格（例如點 `#frame=25` 停在第 26 格）。
+   */
+  const playingNow = useRef(autoPlay)
+  useEffect(() => {
+    playingNow.current = playing
+  }, [playing])
+  const pause = () => {
+    playingNow.current = false
+    setPlaying(false)
+  }
   const [speed, setSpeed] = useState(1)
   const [hover, setHover] = useState<{ x: number; time: number } | null>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -110,8 +122,11 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
   // 等畫完則只是播得比較慢。
   useEffect(() => {
     if (!info || !playing || info.frameCount < 2 || shown !== index) return
+    const from = index
     const timer = setTimeout(() => {
+      if (!playingNow.current) return
       setIndex((i) => {
+        if (i !== from) return i // 計時器觸發前已經跳到別格
         const next = (i + 1) % info.frameCount
         if (next === 0) {
           loops.current++
@@ -138,7 +153,7 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
       }
       const i = seekIndex(info, s)
       if (i === null) return
-      setPlaying(false)
+      pause()
       setIndex(i)
     }
     el.addEventListener(GIF_SEEK_EVENT, onSeek)
@@ -149,7 +164,7 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
     const i = seekIndex(info, pendingSeek.current)
     pendingSeek.current = null
     if (i === null) return
-    setPlaying(false)
+    pause()
     setIndex(i)
   }, [info])
 
@@ -161,7 +176,7 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
   }
   const seek = (time: number) => setIndex(frameAt(info!.starts, Math.min(time, info!.duration - 1)))
   const step = (d: number) => {
-    setPlaying(false)
+    pause()
     setIndex((i) => (i + d + info!.frameCount) % info!.frameCount)
   }
 
@@ -189,7 +204,7 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
   const segments = info.segments?.length ? info.segments : [0]
   const seg = segmentAt(segments, index)
   const toSegment = (k: number) => {
-    setPlaying(false)
+    pause()
     setIndex(segments[(k + segments.length) % segments.length]!)
   }
 
@@ -199,7 +214,7 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
     const p = timeFromPointer(e.clientX)
     setHover(p)
     if (e.buttons === 1) {
-      setPlaying(false)
+      pause()
       seek(p.time)
     }
   }
