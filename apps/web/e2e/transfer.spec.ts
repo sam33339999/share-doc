@@ -6,6 +6,9 @@ test('匯出 zip 下載，再匯入成新的工作區', async ({ page }) => {
   await page.getByTestId('new-note').click()
   await page.getByTestId('note-title').fill('網頁筆記')
   await page.getByTestId('note-title').press('Enter')
+  // 等編輯器真的拿到焦點再打字（WebKit 移動游標可能晚於自動化工具送出的第一個字，見 sync.spec.ts 的 focusedEditor）
+  await expect(page.locator('[data-testid="markdown-editor"] .cm-content')).toBeFocused()
+  await page.waitForTimeout(100)
   await page.keyboard.type('要被匯出的內容')
   await page.waitForTimeout(300)
 

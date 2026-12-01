@@ -16,6 +16,14 @@ const editor = (page: Page) => page.locator('[data-testid="markdown-editor"] .cm
 const treeItem = (page: Page, title: string) =>
   page.locator('[data-testid="tree-item"]').filter({ has: page.locator('.sd-tree-title', { hasText: new RegExp(`^${title}$`) }) })
 const status = (page: Page) => page.getByTestId('sync-status')
+/**
+ * 標題按 Enter 之後等編輯器真的拿到焦點再打字：WebKit 把游標移進編輯器的時間可能晚於自動化工具送出的第一個字，
+ * 第一個字會跑到最後面（真人不可能在按 Enter 後一毫秒內打字）。
+ */
+async function focusedEditor(page: Page) {
+  await expect(editor(page)).toBeFocused()
+  await page.waitForTimeout(100)
+}
 
 // Relay 要登入：兩個瀏覽器用同一個帳號（同一個人的兩台裝置）
 let seq = 0
@@ -77,6 +85,7 @@ test('兩個瀏覽器透過 Relay 即時同步，重新整理後還在', async (
   await a.getByTestId('new-note').click()
   await a.getByTestId('note-title').fill('網頁共筆')
   await a.getByTestId('note-title').press('Enter')
+  await focusedEditor(a)
   await a.keyboard.type('A 的內容')
   const me = newAccount('網頁使用者')
   await startSync(a, me)
@@ -177,6 +186,7 @@ test('端對端加密：設定金鑰、開啟加密、圖片；重新整理後�
   await a.getByTestId('new-note').click()
   await a.getByTestId('note-title').fill('加密筆記')
   await a.getByTestId('note-title').press('Enter')
+  await focusedEditor(a)
   await a.keyboard.type('網頁的秘密')
   const me = newAccount('加密使用者')
   await startSync(a, me)

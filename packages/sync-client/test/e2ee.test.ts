@@ -15,6 +15,9 @@ describe('E2eeSession', () => {
       takeState: () => new Uint8Array([1, 2, 3]),
       generations: () => [],
       workspaceKey: () => null,
+      refreshKeys: () => 0,
+      index: () => '{"hash":"","entries":[]}',
+      guestWraps: () => '[]',
     } as unknown as E2eeEngine
     const accounts = {
       account: async () => ({ id: 'u1', email: 'a@x.com', name: 'a', isAdmin: false }),
