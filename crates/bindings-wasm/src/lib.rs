@@ -51,6 +51,13 @@ impl WasmWorkspace {
         serde_json::to_string(&r).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    /// 文件還用得到的 blob ID（見 sd_core::gc）；還沒有檔案樹時是 undefined（分不出哪些沒人用）。
+    /// Web 版的 blob 在 IndexedDB，記錄和刪除由 JS 做。
+    #[wasm_bindgen(js_name = referencedBlobs)]
+    pub fn referenced_blobs(&mut self) -> Result<Option<Array>, JsError> {
+        Ok(self.inner.referenced_blobs().map_err(js_err)?.map(|ids| ids.iter().map(|id| JsValue::from_str(id)).collect()))
+    }
+
     /// GIF 是否已經載入（Web 版的 blob 在 IndexedDB，JS 要先用 gifLoad 傳進來）。
     #[wasm_bindgen(js_name = gifCached)]
     pub fn gif_cached(&self, blob_id: &str) -> bool {

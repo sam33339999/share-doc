@@ -4,7 +4,7 @@ import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
-import type { Blob, BlobRef, BlobStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
+import type { Blob, BlobGcReport, BlobRef, BlobStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, SyncConfig, SyncStatus, WorkspaceInfo } from './types'
 
 /**
  * UI 與平台之間唯一的介面。UI 套件只能依賴這個介面，
@@ -35,6 +35,11 @@ export interface Host {
   getBlob(id: string): Promise<Blob | null>
   /** 每個 blob 的同步狀態（見 BlobStatus）。只看本機和已知的 Relay 狀態，不會下載。 */
   blobStatus(ids: string[]): Promise<Record<string, BlobStatus>>
+  /**
+   * 清掉本機沒人用的 blob：沒有任何筆記、資料列（包括垃圾桶裡的）引用的，先記下來，連續 graceMs（預設 30 天）都沒人用才刪。
+   * Host 打開 workspace 後會自己定期執行（BLOB_GC_INTERVAL_MS），通常不用呼叫；now、graceMs 是給測試用的。
+   */
+  collectUnusedBlobs(opts?: { now?: number; graceMs?: number }): Promise<BlobGcReport>
 
   // ── Database（計算在 Rust 端） ──
   /** 執行檢視：篩選、排序、分組，以及 relation / rollup / formula 的計算結果。呼叫前要先把 update 都送出去（DocRegistry.flush）。 */
@@ -116,6 +121,38 @@ export interface ImportReport {
   rows: number
   blobs: number
   warnings: string[]
+}
+
+/** 沒人用的 blob 要連續多久沒人用才刪（跟 crates/core/src/gc.rs 的 BLOB_GRACE_MS 一樣）。 */
+export const BLOB_GRACE_MS = 30 * 24 * 60 * 60 * 1000
+/** Host 多久清一次沒人用的 blob（打開 workspace 一分鐘後先清一次）。 */
+export const BLOB_GC_INTERVAL_MS = 6 * 60 * 60 * 1000
+export const BLOB_GC_FIRST_DELAY_MS = 60 * 1000
+
+/**
+ * 決定這次要怎麼處理每個 blob（Web 版用；桌面版和 Relay 在 Rust 的 Workspace::gc_blobs，規則相同）：
+ * - 有人用：清掉「沒人用」的記錄（unmark）
+ * - 沒人用、還沒有記錄：記下現在（mark）
+ * - 沒人用、記錄超過寬限期：刪掉（remove）
+ * 記錄裡有、但 blob 已經不在的，也清掉記錄（unmark）。
+ */
+export function planBlobGc(all: Iterable<string>, referenced: Set<string>, since: Map<string, number>, now: number, graceMs: number) {
+  const plan = { mark: [] as string[], unmark: [] as string[], remove: [] as string[], used: 0, pending: 0 }
+  const present = new Set<string>()
+  for (const id of all) {
+    present.add(id)
+    const t = since.get(id)
+    if (referenced.has(id)) {
+      plan.used++
+      if (t !== undefined) plan.unmark.push(id)
+    } else if (t === undefined) {
+      plan.mark.push(id)
+      plan.pending++
+    } else if (now - t >= graceMs) plan.remove.push(id)
+    else plan.pending++
+  }
+  for (const id of since.keys()) if (!present.has(id)) plan.unmark.push(id)
+  return plan
 }
 
 /** 依「本機有沒有」「有沒有開同步」「Relay 上有沒有」決定 BlobStatus（各個 Host 共用）。 */

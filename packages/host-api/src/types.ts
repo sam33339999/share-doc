@@ -90,6 +90,18 @@ export type SyncState = 'off' | 'connecting' | 'online' | 'offline' | 'error'
  */
 export type BlobStatus = 'synced' | 'pending' | 'remote' | 'missing' | 'local'
 
+/** 清掉沒人用的 blob 的結果（規則見 crates/core/src/gc.rs）。 */
+export interface BlobGcReport {
+  /** 還有人用的 blob 數量。 */
+  used: number
+  /** 沒人用、還在寬限期內的 blob 數量（包括這次剛發現的）。 */
+  pending: number
+  /** 這次刪掉的 blob。 */
+  deleted: string[]
+  /** 刪掉的加起來多大（位元組）。 */
+  freed: number
+}
+
 export interface SyncStatus {
   state: SyncState
   message?: string

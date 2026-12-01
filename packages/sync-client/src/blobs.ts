@@ -2,8 +2,14 @@
 // - 連上 Relay 時「雙向補齊」：本地有、Relay 沒有的上傳；Relay 有、本地沒有的下載（離線也看得到）
 // - 貼上圖片時立刻上傳（別人收到 [[ ]]／![]() 的同時，大多已經下載得到）
 // - 打開筆記時本地沒有的 blob，按需下載
+// - 補齊時只下載本地文件還用得到的、不上傳本地確定沒人用的（見 LocalBlobs.referenced / unused），
+//   免得清掉的 blob 被兩邊互相傳回來（清理規則見 crates/core/src/gc.rs）
+// - 大檔案（超過 CHUNK_SIZE）分段上傳，斷線後從 Relay 已經收到的地方接著傳
 // blob ID 就是內容的 SHA-256：Relay 上傳時會驗證，下載後 Host 存進本地時也會再驗證一次。
 import type { SyncConfig } from '@share-doc/host-api'
+
+/** 超過這個大小就分段上傳，每段這麼大（Relay 每段最多收 8MB）。 */
+export const CHUNK_SIZE = 4 * 1024 * 1024
 
 export interface LocalBlob {
   mime: string
@@ -15,6 +21,10 @@ export interface LocalBlobs {
   list(): string[] | Promise<string[]>
   get(id: string): LocalBlob | null | Promise<LocalBlob | null>
   put(id: string, mime: string, data: Uint8Array): void | Promise<void>
+  /** 本地文件還用得到的 blob：補齊時只下載這些（沒有提供就全部下載）。按需下載不受影響。 */
+  referenced?(): string[] | Promise<string[]>
+  /** 本地確定沒人用、等著被清掉的 blob：補齊時不上傳（沒有提供就全部上傳）。 */
+  unused?(): string[] | Promise<string[]>
 }
 
 /** ws://host:8787/sync → http://host:8787/blob/<room> */
@@ -30,6 +40,8 @@ export function blobBaseUrl(config: SyncConfig): string {
 export interface BlobSyncOptions {
   fetch?: typeof fetch
   onError?: (e: unknown) => void
+  /** 分段上傳每段的大小（測試用）。 */
+  chunkSize?: number
 }
 
 export class BlobSync {
@@ -52,10 +64,57 @@ export class BlobSync {
     this.f = opts.fetch ?? ((...a) => fetch(...a))
   }
 
-  async upload(id: string, mime: string, data: Uint8Array): Promise<void> {
+  private uploads = new Map<string, Promise<void>>()
+
+  /** 上傳；大檔案分段傳（可以續傳）。同一個 blob 同時只會傳一次。 */
+  upload(id: string, mime: string, data: Uint8Array): Promise<void> {
+    let p = this.uploads.get(id)
+    if (!p) {
+      const chunk = this.opts.chunkSize ?? CHUNK_SIZE
+      p = (data.byteLength > chunk ? this.uploadChunked(id, mime, data, chunk) : this.uploadWhole(id, mime, data))
+        .then(() => void this.remote.add(id))
+        .finally(() => this.uploads.delete(id))
+      this.uploads.set(id, p)
+    }
+    return p
+  }
+
+  private async uploadWhole(id: string, mime: string, data: Uint8Array) {
     const res = await this.f(`${this.base}/${id}`, { method: 'PUT', headers: { 'Content-Type': mime || 'application/octet-stream' }, body: data as BodyInit })
     if (!res.ok) throw new Error(`上傳 blob 失敗（${res.status}）：${await res.text()}`)
-    this.remote.add(id)
+  }
+
+  /**
+   * 分段上傳：先問 Relay 已經收到多少，從那裡接著傳。409 = offset 對不上或別人正在傳同一個：照回傳的 offset 稍後再試。
+   * 舊版的 Relay 沒有分段上傳（404 / 405）：改成一次傳完。
+   */
+  private async uploadChunked(id: string, mime: string, data: Uint8Array, chunk: number) {
+    const url = `${this.base}/${id}/upload`
+    const parse = async (res: Response) => (await res.json()) as { offset: number; done: boolean }
+    const first = await this.f(url)
+    if (first.status === 404 || first.status === 405) return this.uploadWhole(id, mime, data)
+    if (!first.ok) throw new Error(`上傳 blob 失敗（${first.status}）：${await first.text()}`)
+    let { offset, done } = await parse(first)
+    let conflicts = 0
+    while (!done) {
+      if (this.disposed) throw new Error('上傳已取消')
+      if (offset > data.byteLength) offset = 0 // 不該發生：Relay 收到的比檔案還多，從頭來
+      const body = data.subarray(offset, Math.min(offset + chunk, data.byteLength))
+      const res = await this.f(`${url}?offset=${offset}&size=${data.byteLength}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': mime || 'application/octet-stream' },
+        body: body as BodyInit,
+      })
+      if (res.status === 409) {
+        if (++conflicts > 20) throw new Error('上傳 blob 失敗：一直跟其他上傳衝突')
+        ;({ offset, done } = await parse(res))
+        await new Promise((r) => setTimeout(r, 200 * Math.min(conflicts, 5)))
+        continue
+      }
+      if (!res.ok) throw new Error(`上傳 blob 失敗（${res.status}）：${await res.text()}`)
+      ;({ offset, done } = await parse(res))
+      conflicts = 0
+    }
   }
 
   /** 這個 blob 確定已經在 Relay 上（上傳過、下載過，或補齊時看到）。 */
@@ -104,16 +163,21 @@ export class BlobSync {
     const remote = new Set((await res.json()) as string[])
     for (const id of remote) this.remote.add(id)
     const mine = new Set(await this.local.list())
+    const unused = new Set((await this.local.unused?.()) ?? [])
+    const wanted = this.local.referenced ? new Set(await this.local.referenced()) : null
+    let failed: unknown = null
     for (const id of mine) {
       if (this.disposed) return
-      if (remote.has(id)) continue
+      if (remote.has(id) || unused.has(id)) continue
       const b = await this.local.get(id)
-      if (b) await this.upload(id, b.mime, b.data)
+      // 一個傳失敗（例如太大）不要擋住其他的
+      if (b) await this.upload(id, b.mime, b.data).catch((e) => (failed ??= e))
     }
     for (const id of remote) {
       if (this.disposed) return
-      if (!mine.has(id)) await this.download(id)
+      if (!mine.has(id) && (!wanted || wanted.has(id))) await this.download(id).catch((e) => (failed ??= e))
     }
+    if (failed) throw failed
   }
 
   /** 收到遠端修改時呼叫：等一下再補齊（可能有新的圖片）。 */

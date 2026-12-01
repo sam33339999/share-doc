@@ -63,8 +63,8 @@ export interface FileEntry {
   size: number
 }
 
-/** 單一檔案的大小上限（跟 Relay 的 MAX_BLOB 一樣）。 */
-export const MAX_FILE_BYTES = 64 * 1024 * 1024
+/** 單一檔案的大小上限（跟 Relay 的 MAX_BLOB 一樣；超過 4MB 的分段上傳）。 */
+export const MAX_FILE_BYTES = 256 * 1024 * 1024
 
 /** file 儲存格裡的檔案（格式不對、blob ID 不合法的跳過，跟 Rust 的 file_entries 一樣）。 */
 export function fileEntries(value: unknown): FileEntry[] {

@@ -206,9 +206,10 @@ async fn http(url: &str, method: &str, path: &str, headers: &[(&str, &str)], bod
     }
     req.push_str("\r\n");
     s.write_all(req.as_bytes()).await.unwrap();
-    s.write_all(body).await.unwrap();
+    // 伺服器可能不讀完太大的 body 就回 413 並關閉連線：寫入、讀取的錯誤都不管，看收到的回應
+    let _ = s.write_all(body).await;
     let mut buf = Vec::new();
-    s.read_to_end(&mut buf).await.unwrap();
+    let _ = s.read_to_end(&mut buf).await;
     let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     let head = String::from_utf8_lossy(&buf[..split]).to_lowercase();
     let status: u16 = head.split_whitespace().nth(1).unwrap().parse().unwrap();
@@ -255,4 +256,107 @@ async fn blobs_over_http() {
     assert_eq!(relay.loaded_rooms(), 1);
     assert_eq!(http(&url, "GET", "/blob/ws-1", &[], b"").await.0, 200);
     assert_eq!(relay.loaded_rooms(), 1, "有連線時 HTTP 不會卸下 room");
+}
+
+#[tokio::test]
+async fn chunked_upload_resumes_and_verifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop, _relay) = start(dir.path()).await;
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let id = sd_core::blob::blob_id(&data);
+    let size = data.len();
+    let up = format!("/blob/ws-1/{id}/upload");
+    let chunk = |o: usize, n: usize| (format!("{up}?offset={o}&size={size}"), data[o..(o + n).min(size)].to_vec());
+
+    // 還沒傳過
+    let (st, _, body) = http(&url, "GET", &up, &[], b"").await;
+    assert_eq!((st, String::from_utf8(body).unwrap()), (200, "{\"offset\":0,\"done\":false}".to_string()));
+
+    // 第一段
+    let (p, b) = chunk(0, 100_000);
+    let (st, _, body) = http(&url, "PUT", &p, &[("Content-Type", "application/pdf")], &b).await;
+    assert_eq!((st, String::from_utf8(body).unwrap()), (200, "{\"offset\":100000,\"done\":false}".to_string()));
+    // 斷線後重來：問一下傳到哪裡
+    let (_, _, body) = http(&url, "GET", &up, &[], b"").await;
+    assert_eq!(String::from_utf8(body).unwrap(), "{\"offset\":100000,\"done\":false}");
+    // offset 對不上：409，告訴客戶端該從哪裡接
+    let (p, b) = chunk(0, 100_000);
+    let (st, _, body) = http(&url, "PUT", &p, &[], &b).await;
+    assert_eq!((st, String::from_utf8(body).unwrap()), (409, "{\"offset\":100000,\"done\":false}".to_string()));
+    // 還沒傳完，下載不到
+    assert_eq!(http(&url, "GET", &format!("/blob/ws-1/{id}"), &[], b"").await.0, 404);
+    // 接著傳完
+    let (p, b) = chunk(100_000, 100_000);
+    assert_eq!(http(&url, "PUT", &p, &[("Content-Type", "application/pdf")], &b).await.0, 200);
+    let (p, b) = chunk(200_000, 100_000);
+    let (st, _, body) = http(&url, "PUT", &p, &[("Content-Type", "application/pdf")], &b).await;
+    assert_eq!((st, String::from_utf8(body).unwrap()), (200, format!("{{\"offset\":{size},\"done\":true}}")));
+    let (st, head, body) = http(&url, "GET", &format!("/blob/ws-1/{id}"), &[], b"").await;
+    assert_eq!(st, 200);
+    assert!(head.contains("content-type: application/pdf"), "{head}");
+    assert_eq!(body, data);
+    // 已經有了：直接 done
+    let (_, _, body) = http(&url, "GET", &up, &[], b"").await;
+    assert_eq!(String::from_utf8(body).unwrap(), "{\"offset\":0,\"done\":true}");
+    assert!(std::fs::read_dir(dir.path().join("uploads")).unwrap().next().is_none(), "暫存檔已經刪掉");
+
+    // 內容跟 ID 不符：收完才知道，整個丟掉
+    let fake = sd_core::blob::blob_id(b"something else");
+    let (st, _, _) = http(&url, "PUT", &format!("/blob/ws-1/{fake}/upload?offset=0&size=5"), &[], b"hello").await;
+    assert_eq!(st, 400);
+    let (_, _, body) = http(&url, "GET", &format!("/blob/ws-1/{fake}/upload"), &[], b"").await;
+    assert_eq!(String::from_utf8(body).unwrap(), "{\"offset\":0,\"done\":false}");
+
+    // 參數不對、太大、超過 size
+    assert_eq!(http(&url, "PUT", &up, &[], b"x").await.0, 400);
+    let too_big = sd_relay::MAX_BLOB + 1;
+    assert_eq!(http(&url, "PUT", &format!("/blob/ws-1/{fake}/upload?offset=0&size={too_big}"), &[], b"x").await.0, 413);
+    assert_eq!(http(&url, "PUT", &format!("/blob/ws-1/{fake}/upload?offset=0&size=2"), &[], b"xyz").await.0, 400);
+    let big_chunk = vec![0u8; sd_relay::MAX_CHUNK + 1];
+    assert_eq!(http(&url, "PUT", &format!("/blob/ws-1/{fake}/upload?offset=0&size={}", big_chunk.len()), &[], &big_chunk).await.0, 413);
+}
+
+#[tokio::test]
+async fn unused_blobs_are_collected_after_grace_period() {
+    use sd_core::schema::{insert_node, NodeInfo, NodeKind, NODES, WORKSPACE_DOC};
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop, relay) = start(dir.path()).await;
+    let used = b"used image".to_vec();
+    let unused = b"deleted image".to_vec();
+    let (used_id, unused_id) = (sd_core::blob::blob_id(&used), sd_core::blob::blob_id(&unused));
+    for b in [&used, &unused] {
+        let id = sd_core::blob::blob_id(b);
+        assert_eq!(http(&url, "PUT", &format!("/blob/ws-1/{id}"), &[("Content-Type", "image/png")], b).await.0, 204);
+    }
+    // 還沒有檔案樹（資料還沒同步上來）：什麼都不刪
+    let r = relay.gc_all(100 * DAY, 0);
+    assert_eq!(r.len(), 1);
+    assert!(r[0].1.as_ref().unwrap().deleted.is_empty());
+
+    // 一篇筆記引用其中一張
+    let mut ws = mem();
+    let d = new_doc();
+    let m = d.get_or_insert_map(NODES);
+    {
+        let mut txn = d.transact_mut();
+        insert_node(&mut txn, &m, &NodeInfo { id: "n1".into(), kind: NodeKind::Note, title: "n1".into(), parent: String::new(), order: "a".into(), trashed: false });
+    }
+    ws.apply_update(WORKSPACE_DOC, &d.transact().encode_state_as_update_v1(&Default::default())).unwrap();
+    let mut c = Client::connect(&url, "ws-1", ws).await;
+    c.pump().await;
+    c.type_text("n1", &format!("![](blob:{used_id})")).await;
+    c.pump().await;
+
+    // 第一次只記下來；寬限期過了才刪（有連線的 room 也照樣清）
+    let r = relay.gc_all(0, 30 * DAY);
+    let rep = r[0].1.as_ref().unwrap();
+    assert_eq!((rep.used, rep.pending, rep.deleted.len()), (1, 1, 0));
+    assert_eq!(http(&url, "GET", &format!("/blob/ws-1/{unused_id}"), &[], b"").await.0, 200);
+    let r = relay.gc_all(30 * DAY, 30 * DAY);
+    assert_eq!(r[0].1.as_ref().unwrap().deleted, vec![unused_id.clone()]);
+    assert_eq!(http(&url, "GET", &format!("/blob/ws-1/{unused_id}"), &[], b"").await.0, 404);
+    assert_eq!(http(&url, "GET", &format!("/blob/ws-1/{used_id}"), &[], b"").await.0, 200);
+    let (_, _, body) = http(&url, "GET", "/blob/ws-1", &[], b"").await;
+    assert_eq!(String::from_utf8(body).unwrap(), format!("[\"{used_id}\"]"));
 }

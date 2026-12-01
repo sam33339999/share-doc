@@ -13,7 +13,9 @@ fn err(e: rusqlite::Error) -> Error {
     Error::Store(e.to_string())
 }
 
+// auto_vacuum 只對新的資料庫有效（要在建立第一個資料表之前設定）；舊的資料庫刪掉 blob 後空間留著給之後的資料用。
 const SCHEMA: &str = r#"
+PRAGMA auto_vacuum = INCREMENTAL;
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
@@ -26,6 +28,7 @@ CREATE TABLE IF NOT EXISTS updates (
 );
 CREATE INDEX IF NOT EXISTS updates_doc ON updates (doc_id, seq);
 CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS blob_orphans (id TEXT PRIMARY KEY, since INTEGER NOT NULL);
 "#;
 
 /// 資料庫格式版本；之後要改格式時用來做遷移。
@@ -141,6 +144,42 @@ impl Store for SqliteStore {
         let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
         rows.collect::<std::result::Result<_, _>>().map_err(err)
     }
+
+    fn delete_blob(&mut self, id: &str) -> Result<u64> {
+        let tx = self.conn.transaction().map_err(err)?;
+        let size: Option<i64> = tx.query_row("SELECT length(data) FROM blobs WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(err)?;
+        tx.execute("DELETE FROM blobs WHERE id = ?1", [id]).map_err(err)?;
+        tx.execute("DELETE FROM blob_orphans WHERE id = ?1", [id]).map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok(size.unwrap_or(0) as u64)
+    }
+
+    fn blob_orphans(&self) -> Result<Vec<(String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT id, since FROM blob_orphans ORDER BY id").map_err(err)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(err)
+    }
+
+    fn set_blob_orphan(&mut self, id: &str, since: Option<i64>) -> Result<()> {
+        match since {
+            Some(t) => self.conn.execute(
+                "INSERT INTO blob_orphans (id, since) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET since = excluded.since",
+                params![id, t],
+            ),
+            None => self.conn.execute("DELETE FROM blob_orphans WHERE id = ?1", [id]),
+        }
+        .map_err(err)?;
+        Ok(())
+    }
+
+    fn reclaim(&mut self) -> Result<()> {
+        // auto_vacuum = INCREMENTAL 的資料庫才有作用；其他的什麼都不做。
+        // incremental_vacuum 每 step 一次只還一頁，要一直 step 到結束（execute_batch 只 step 一次）
+        let mut stmt = self.conn.prepare("PRAGMA incremental_vacuum").map_err(err)?;
+        let mut rows = stmt.query([]).map_err(err)?;
+        while rows.next().map_err(err)?.is_some() {}
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -171,5 +210,39 @@ mod tests {
             assert!(!s.has_blob("nope").unwrap());
         }
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn orphans_and_delete_reclaim_space() {
+        let dir = tempfile_dir("gc");
+        let path = dir.join("ws.sqlite");
+        let mut s = SqliteStore::open(&path).unwrap();
+        let big = vec![7u8; 4 * 1024 * 1024];
+        s.put_blob("big", "application/octet-stream", &big).unwrap();
+        s.put_blob("small", "image/png", b"png").unwrap();
+        s.set_blob_orphan("big", Some(5)).unwrap();
+        s.set_blob_orphan("small", Some(1)).unwrap();
+        s.set_blob_orphan("small", None).unwrap();
+        assert_eq!(s.blob_orphans().unwrap(), vec![("big".to_string(), 5)]);
+        s.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        let before = std::fs::metadata(&path).unwrap().len();
+        let av: i64 = s.conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)).unwrap();
+        assert_eq!(av, 2, "新的資料庫是 INCREMENTAL");
+        assert_eq!(s.delete_blob("big").unwrap(), big.len() as u64);
+        assert_eq!(s.delete_blob("big").unwrap(), 0);
+        assert!(s.blob_orphans().unwrap().is_empty());
+        s.reclaim().unwrap();
+        s.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        let after = std::fs::metadata(&path).unwrap().len();
+        assert!(after + 3 * 1024 * 1024 < before, "新的資料庫刪掉之後檔案會變小：{before} → {after}");
+        assert_eq!(s.list_blobs().unwrap(), vec!["small".to_string()]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    fn tempfile_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("sd-storage-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 }

@@ -9,6 +9,8 @@ const USAGE: &str = "用法：sd-relay [--listen 127.0.0.1:8787] [--data ./relay
   --listen   監聽的位址（預設 127.0.0.1:8787；環境變數 SD_RELAY_LISTEN）
   --data     資料夾，每個 room 一個 SQLite 檔（預設 ./relay-data；環境變數 SD_RELAY_DATA）
 
+沒有任何筆記、資料列用到的 blob 連續 30 天後會自動刪掉（每 6 小時檢查一次）。
+
 注意：這是最小版本，沒有帳號和權限，知道 room ID 就能讀寫。只在本機或信任的區網使用。";
 
 #[tokio::main]

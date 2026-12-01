@@ -111,6 +111,13 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       if (!Array.isArray(args[0])) throw new TypeError('ids 必須是陣列')
       return backend.blobStatus(args[0].map((x, i) => str(x, `ids[${i}]`)))
     }
+    case 'collectUnusedBlobs': {
+      const o = (args[0] ?? {}) as { now?: unknown; graceMs?: unknown }
+      return backend.collectUnusedBlobs({
+        now: o.now === undefined ? undefined : num(o.now, 'now'),
+        graceMs: o.graceMs === undefined ? undefined : num(o.graceMs, 'graceMs'),
+      })
+    }
     case 'queryView':
       return backend.queryView(str(args[0], 'dbId'), str(args[1], 'viewId'))
     case 'gifInfo':

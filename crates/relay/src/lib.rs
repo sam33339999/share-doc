@@ -4,25 +4,32 @@
 //! - 客戶端用 WebSocket 連到 `/sync`，第一則訊息是 Hello（指定 room 和協定版本）
 //! - 收到的 update 先寫進伺服器的正本，再轉播給同一個 room 的其他連線
 //! - 圖片、GIF 等 blob 走 HTTP（跟 WebSocket 同一個埠）：
-//!   `GET /blob/{room}` 列出 ID、`PUT /blob/{room}/{id}` 上傳、`GET /blob/{room}/{id}` 下載。
+//!   `GET /blob/{room}` 列出 ID、`PUT /blob/{room}/{id}` 上傳（一次傳完，最多 [`MAX_PUT`]）、`GET /blob/{room}/{id}` 下載。
 //!   ID 就是內容的 SHA-256，上傳時會驗證，不能用別人的 ID 塞假內容
+//! - 大檔案分段上傳（可以續傳，最多 [`MAX_BLOB`]）：
+//!   `GET /blob/{room}/{id}/upload` 問已經收到多少；
+//!   `PUT /blob/{room}/{id}/upload?offset=<已收到>&size=<總大小>` 傳下一段（每段最多 [`MAX_CHUNK`]）。
+//!   兩個都回 `{"offset":<已收到>,"done":<是否完成>}`；offset 對不上（或別人正在傳同一個）回 409，照回傳的 offset 接著傳。
+//!   收完時驗證 SHA-256，才存進 room。傳到一半的暫存在 `<data>/uploads/`，一天沒動就刪掉
+//! - 沒人用的 blob 定期清掉（[`Relay::gc_all`]，規則見 `sd_core::gc`：連續 30 天沒有任何筆記、資料列引用才刪）
 //!
 //! **還沒有帳號、權限和 E2EE**：知道 room ID 就能讀寫。預設只聽 127.0.0.1，只適合本機或信任的區網測試。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::Router;
 use sd_core::blob::{blob_id, is_valid_blob_id};
 use futures_util::{SinkExt, StreamExt};
@@ -35,8 +42,16 @@ use tokio::sync::broadcast;
 
 /// 單則訊息的上限（圖片不走這裡，blob 用 HTTP）。
 const MAX_MESSAGE: usize = 32 * 1024 * 1024;
-/// 單一 blob 的上限。
-pub const MAX_BLOB: usize = 64 * 1024 * 1024;
+/// 單一 blob 的上限（分段上傳）。
+pub const MAX_BLOB: usize = 256 * 1024 * 1024;
+/// 一次傳完（`PUT /blob/{room}/{id}`）的上限。比這個大的要分段上傳。
+pub const MAX_PUT: usize = 64 * 1024 * 1024;
+/// 分段上傳每一段的上限。
+pub const MAX_CHUNK: usize = 8 * 1024 * 1024;
+/// 多久清一次沒人用的 blob。
+pub const GC_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// 傳到一半的分段上傳，多久沒動就刪掉。
+const STALE_UPLOAD: Duration = Duration::from_secs(24 * 60 * 60);
 /// 每個 room 轉播佇列的長度；跟不上的連線會被斷開，重新連線後用 Manifest 補齊。
 const BROADCAST_CAPACITY: usize = 1024;
 /// 等 Hello 的時間。
@@ -54,11 +69,13 @@ pub struct Relay {
     data: PathBuf,
     rooms: Mutex<HashMap<String, Arc<Room>>>,
     next_conn: AtomicU64,
+    /// 正在處理的分段上傳（`room/id`）：同一個 blob 同時只讓一個請求寫。
+    uploading: Mutex<HashSet<String>>,
 }
 
 impl Relay {
     pub fn new(data: PathBuf) -> Arc<Self> {
-        Arc::new(Self { data, rooms: Mutex::new(HashMap::new()), next_conn: AtomicU64::new(1) })
+        Arc::new(Self { data, rooms: Mutex::new(HashMap::new()), next_conn: AtomicU64::new(1), uploading: Mutex::new(HashSet::new()) })
     }
 
     fn room(&self, id: &str) -> Result<Arc<Room>, String> {
@@ -88,6 +105,82 @@ impl Relay {
     pub fn loaded_rooms(&self) -> usize {
         self.rooms.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
+
+    /// 所有存在磁碟上的 room。
+    fn room_ids(&self) -> Vec<String> {
+        let Ok(dir) = std::fs::read_dir(&self.data) else { return vec![] };
+        let mut ids: Vec<String> = dir
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".db")).map(str::to_owned))
+            .filter(|id| is_valid_doc_id(id))
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// 清掉每個 room 裡沒人用的 blob（規則見 `sd_core::gc`），以及太久沒動的分段上傳暫存檔。
+    /// `now_ms` 是現在的時間（毫秒），`grace_ms` 通常是 [`sd_core::gc::BLOB_GRACE_MS`]。回傳每個 room 的結果。
+    pub fn gc_all(&self, now_ms: i64, grace_ms: i64) -> Vec<(String, Result<sd_core::gc::BlobGcReport, String>)> {
+        let mut out = vec![];
+        for id in self.room_ids() {
+            let r = match self.room(&id) {
+                Ok(room) => {
+                    let res = room.ws.lock().unwrap_or_else(|p| p.into_inner()).gc_blobs(now_ms, grace_ms).map_err(|e| e.to_string());
+                    self.release(&id, &room);
+                    res
+                }
+                Err(e) => Err(e),
+            };
+            out.push((id, r));
+        }
+        self.clean_uploads(STALE_UPLOAD);
+        out
+    }
+
+    fn uploads_dir(&self) -> PathBuf {
+        self.data.join("uploads")
+    }
+
+    fn part_path(&self, room: &str, id: &str) -> PathBuf {
+        self.uploads_dir().join(format!("{room}.{id}.part"))
+    }
+
+    /// 刪掉超過 `older_than` 沒動的分段上傳暫存檔（正在傳的不動）。
+    fn clean_uploads(&self, older_than: Duration) {
+        let Ok(dir) = std::fs::read_dir(self.uploads_dir()) else { return };
+        let busy = self.uploading.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        for e in dir.filter_map(|e| e.ok()) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(key) = name.strip_suffix(".part").and_then(|k| k.rsplit_once('.')).map(|(r, i)| format!("{r}/{i}")) else { continue };
+            let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
+            if age >= older_than && !busy.contains(&key) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// 拿著的期間，同一個 blob 的其他分段上傳請求會收到 409。
+struct UploadLock<'a> {
+    relay: &'a Relay,
+    key: String,
+}
+
+impl<'a> UploadLock<'a> {
+    fn try_new(relay: &'a Relay, room: &str, id: &str) -> Option<Self> {
+        let key = format!("{room}/{id}");
+        relay.uploading.lock().unwrap_or_else(|p| p.into_inner()).insert(key.clone()).then_some(Self { relay, key })
+    }
+}
+
+impl Drop for UploadLock<'_> {
+    fn drop(&mut self) {
+        self.relay.uploading.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.key);
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 pub fn router(relay: Arc<Relay>) -> Router {
@@ -97,7 +190,8 @@ pub fn router(relay: Arc<Relay>) -> Router {
         .route("/sync", get(upgrade))
         .route("/blob/{room}", get(list_blobs))
         .route("/blob/{room}/{id}", get(get_blob).put(put_blob))
-        .layer(DefaultBodyLimit::max(MAX_BLOB))
+        .route("/blob/{room}/{id}/upload", get(upload_status).merge(put(put_chunk).layer(DefaultBodyLimit::max(MAX_CHUNK))))
+        .layer(DefaultBodyLimit::max(MAX_PUT))
         .layer(axum::middleware::from_fn(cors))
         .with_state(relay)
 }
@@ -168,9 +262,131 @@ async fn put_blob(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(Strin
     }
 }
 
-/// 在 listener 上提供服務，直到 shutdown 完成。
+fn upload_json(status: StatusCode, offset: u64, done: bool) -> Response {
+    (status, [(header::CONTENT_TYPE, "application/json")], format!("{{\"offset\":{offset},\"done\":{done}}}")).into_response()
+}
+
+fn check_ids(room: &str, id: &str) -> Result<(), Response> {
+    if !is_valid_doc_id(room) {
+        return Err(bad(StatusCode::BAD_REQUEST, "room ID 只能有英數字、-、_、:"));
+    }
+    if !is_valid_blob_id(id) {
+        return Err(bad(StatusCode::BAD_REQUEST, "blob ID 是 64 個十六進位字元"));
+    }
+    Ok(())
+}
+
+/// 分段上傳：已經收到多少（blob 已經在的話 `done: true`）。
+async fn upload_status(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>) -> Response {
+    if let Err(r) = check_ids(&room, &id) {
+        return r;
+    }
+    match with_room(&relay, &room, |ws| ws.has_blob(&id)) {
+        Ok(true) => upload_json(StatusCode::OK, 0, true),
+        Ok(false) => upload_json(StatusCode::OK, std::fs::metadata(relay.part_path(&room, &id)).map_or(0, |m| m.len()), false),
+        Err(r) => r,
+    }
+}
+
+fn query_u64(q: &str, key: &str) -> Option<u64> {
+    q.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
+}
+
+/// 分段上傳：接著已經收到的部分寫下一段；收完就驗證雜湊、存進 room。
+async fn put_chunk(State(relay): State<Arc<Relay>>, Path((room, id)): Path<(String, String)>, RawQuery(q): RawQuery, headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = check_ids(&room, &id) {
+        return r;
+    }
+    let q = q.unwrap_or_default();
+    let (Some(offset), Some(size)) = (query_u64(&q, "offset"), query_u64(&q, "size")) else {
+        return bad(StatusCode::BAD_REQUEST, "要有 offset 和 size");
+    };
+    if size as usize > MAX_BLOB {
+        return bad(StatusCode::PAYLOAD_TOO_LARGE, format!("檔案最大 {} MB", MAX_BLOB / 1024 / 1024));
+    }
+    if offset + body.len() as u64 > size {
+        return bad(StatusCode::BAD_REQUEST, "超過 size");
+    }
+    let mime = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).filter(|m| m.len() <= 100 && !m.is_empty()).unwrap_or("application/octet-stream").to_owned();
+    // 檔案 IO、雜湊、寫進 SQLite 都是同步的，放到 blocking 執行緒
+    tokio::task::spawn_blocking(move || write_chunk(&relay, &room, &id, offset, size, &mime, &body))
+        .await
+        .unwrap_or_else(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+fn write_chunk(relay: &Relay, room: &str, id: &str, offset: u64, size: u64, mime: &str, body: &[u8]) -> Response {
+    let part = relay.part_path(room, id);
+    let current = || std::fs::metadata(&part).map_or(0, |m| m.len());
+    let Some(_lock) = UploadLock::try_new(relay, room, id) else {
+        return upload_json(StatusCode::CONFLICT, current(), false);
+    };
+    match with_room(relay, room, |ws| ws.has_blob(id)) {
+        Ok(true) => {
+            let _ = std::fs::remove_file(&part);
+            return upload_json(StatusCode::OK, size, true);
+        }
+        Ok(false) => {}
+        Err(r) => return r,
+    }
+    let have = current();
+    if have != offset {
+        return upload_json(StatusCode::CONFLICT, have, false);
+    }
+    let io = |e: std::io::Error| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("寫入暫存檔失敗：{e}"));
+    if let Err(e) = std::fs::create_dir_all(relay.uploads_dir()) {
+        return io(e);
+    }
+    let written = std::fs::OpenOptions::new().create(true).append(true).open(&part).and_then(|mut f| f.write_all(body).and_then(|_| f.sync_data()));
+    if let Err(e) = written {
+        // 寫到一半失敗：截回原本的長度，讓客戶端從 offset 重傳
+        let _ = std::fs::OpenOptions::new().write(true).open(&part).and_then(|f| f.set_len(offset));
+        return io(e);
+    }
+    let have = offset + body.len() as u64;
+    if have < size {
+        return upload_json(StatusCode::OK, have, false);
+    }
+    // 收完了：驗證、存進 room、刪掉暫存檔（不管成功與否，內容不對就要整個重傳）
+    let data = std::fs::read(&part);
+    let _ = std::fs::remove_file(&part);
+    let data = match data {
+        Ok(d) => d,
+        Err(e) => return io(e),
+    };
+    if blob_id(&data) != id {
+        return bad(StatusCode::BAD_REQUEST, "內容跟 blob ID（SHA-256）不符，請重新上傳");
+    }
+    match with_room(relay, room, |ws| ws.put_blob(&data, mime)) {
+        Ok(_) => upload_json(StatusCode::OK, size, true),
+        Err(r) => r,
+    }
+}
+
+/// 在 listener 上提供服務，直到 shutdown 完成。也會定期清掉沒人用的 blob（[`GC_INTERVAL`]）。
 pub async fn serve(listener: TcpListener, relay: Arc<Relay>, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> std::io::Result<()> {
-    axum::serve(listener, router(relay).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown).await
+    let gc = {
+        let relay = relay.clone();
+        tokio::spawn(async move {
+            // 啟動一分鐘後先清一次，之後每 GC_INTERVAL 一次
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            loop {
+                let r = relay.clone();
+                if let Ok(results) = tokio::task::spawn_blocking(move || r.gc_all(now_ms(), sd_core::gc::BLOB_GRACE_MS)).await {
+                    for (room, res) in results {
+                        match res {
+                            Ok(rep) if !rep.deleted.is_empty() => eprintln!("[relay] {room}：清掉 {} 個沒人用的 blob（{:.1} MB）", rep.deleted.len(), rep.freed / 1048576.0),
+                            Ok(_) => {}
+                            Err(e) => eprintln!("[relay] {room}：清理 blob 失敗：{e}"),
+                        }
+                    }
+                }
+                tokio::time::sleep(GC_INTERVAL).await;
+            }
+        })
+    };
+    let out = axum::serve(listener, router(relay).into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown).await;
+    gc.abort();
+    out
 }
 
 async fn upgrade(ws: WebSocketUpgrade, State(relay): State<Arc<Relay>>) -> impl IntoResponse {

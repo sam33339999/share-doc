@@ -25,6 +25,15 @@ pub struct JsBlob {
     pub data: Buffer,
 }
 
+/// 清掉沒人用的 blob 的結果（見 sd_core::gc）。
+#[napi(object)]
+pub struct JsBlobGcReport {
+    pub used: u32,
+    pub pending: u32,
+    pub deleted: Vec<String>,
+    pub freed: f64,
+}
+
 #[napi(object)]
 pub struct JsGifThumbs {
     /// GifThumbsMeta 的 JSON
@@ -291,6 +300,25 @@ impl NativeWorkspace {
     #[napi]
     pub fn list_blobs(&self) -> Result<Vec<String>> {
         self.ws().list_blobs().map_err(to_napi)
+    }
+
+    /// 本地文件還用得到的 blob（從檔案樹走得到的筆記、資料庫、資料列，包括垃圾桶）。還沒有檔案樹時是空的。
+    #[napi]
+    pub fn referenced_blobs(&self) -> Result<Vec<String>> {
+        Ok(self.ws().referenced_blobs().map_err(to_napi)?.unwrap_or_default().into_iter().collect())
+    }
+
+    /// 沒人用、等著被清掉的 blob。
+    #[napi]
+    pub fn unused_blobs(&self) -> Result<Vec<String>> {
+        Ok(self.ws().store().blob_orphans().map_err(to_napi)?.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// 標記並清掉沒人用的 blob（連續 grace_ms 都沒人用才刪）。
+    #[napi]
+    pub fn gc_blobs(&self, now_ms: f64, grace_ms: f64) -> Result<JsBlobGcReport> {
+        let r = self.ws().gc_blobs(now_ms as i64, grace_ms as i64).map_err(to_napi)?;
+        Ok(JsBlobGcReport { used: r.used, pending: r.pending, deleted: r.deleted, freed: r.freed })
     }
 
     #[napi]

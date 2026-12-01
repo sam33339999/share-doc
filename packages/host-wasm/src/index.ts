@@ -2,7 +2,7 @@
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import { BlobSync, SyncClient, withTimeout, type SyncEngine, type SyncReceived } from '@share-doc/sync-client'
 import {
-  blobStatusOf, clockNow, validateSyncConfig, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, planBlobGc, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, { isValidDocId, planImport, WasmWorkspace } from '../pkg/sd_bindings_wasm.js'
@@ -31,11 +31,15 @@ class OpenWorkspace {
 
   static async open(prefix: string, id: string) {
     await ensureWasm()
-    const db = await openDb(`${prefix}-ws-${id}`, 1, (db) => {
-      db.createObjectStore('snapshots', { keyPath: 'docId' })
-      const u = db.createObjectStore('updates', { keyPath: 'seq', autoIncrement: true })
-      u.createIndex('docId', 'docId')
-      db.createObjectStore('blobs', { keyPath: 'id' })
+    // 版本 1：snapshots、updates、blobs；版本 2：加上 blobOrphans（沒人用的 blob 從什麼時候開始沒人用）
+    const db = await openDb(`${prefix}-ws-${id}`, 2, (db) => {
+      if (!db.objectStoreNames.contains('snapshots')) {
+        db.createObjectStore('snapshots', { keyPath: 'docId' })
+        const u = db.createObjectStore('updates', { keyPath: 'seq', autoIncrement: true })
+        u.createIndex('docId', 'docId')
+        db.createObjectStore('blobs', { keyPath: 'id' })
+      }
+      if (!db.objectStoreNames.contains('blobOrphans')) db.createObjectStore('blobOrphans', { keyPath: 'id' })
     })
     const w = new OpenWorkspace(id, db, new WasmWorkspace())
     await w.hydrateAll()
@@ -118,6 +122,39 @@ class OpenWorkspace {
     return (await req(tx.objectStore('blobs').getAllKeys())) as string[]
   }
 
+  /** 文件還用得到的 blob；還沒有檔案樹時是 undefined（見 crates/core/src/gc.rs）。 */
+  referencedBlobs(): string[] | undefined {
+    return this.ws.referencedBlobs() as string[] | undefined
+  }
+
+  /** 沒人用的 blob 和「從什麼時候開始沒人用」。 */
+  private async blobOrphans(): Promise<Map<string, number>> {
+    const tx = this.db.transaction('blobOrphans', 'readonly')
+    const rows = (await req(tx.objectStore('blobOrphans').getAll())) as { id: string; since: number }[]
+    return new Map(rows.map((r) => [r.id, r.since]))
+  }
+
+  /** 清掉沒人用的 blob：規則跟桌面版、Relay 一樣（Rust 的 Workspace::gc_blobs），記錄存在 IndexedDB。 */
+  async collectUnusedBlobs(now: number, graceMs: number): Promise<BlobGcReport> {
+    const used = this.referencedBlobs()
+    if (!used) return { used: 0, pending: 0, deleted: [], freed: 0 }
+    const plan = planBlobGc(await this.listBlobs(), new Set(used), await this.blobOrphans(), now, graceMs)
+    const tx = this.db.transaction(['blobs', 'blobOrphans'], 'readwrite')
+    const blobs = tx.objectStore('blobs')
+    const orphans = tx.objectStore('blobOrphans')
+    let freed = 0
+    for (const id of plan.mark) orphans.put({ id, since: now })
+    for (const id of plan.unmark) orphans.delete(id)
+    for (const id of plan.remove) {
+      const row = (await req(blobs.get(id))) as { data: Uint8Array } | undefined
+      freed += row?.data.byteLength ?? 0
+      blobs.delete(id)
+      orphans.delete(id)
+    }
+    await done(tx)
+    return { used: plan.used, pending: plan.pending, deleted: plan.remove, freed }
+  }
+
   /** 給 BlobSync 用：存進 IndexedDB，內容雜湊要等於 id。 */
   blobStore() {
     return {
@@ -126,6 +163,8 @@ class OpenWorkspace {
       put: async (id: string, mime: string, data: Uint8Array) => {
         if ((await this.putBlob(data, mime)).id !== id) throw new Error(`blob 內容跟 ID 不符：${id}`)
       },
+      referenced: () => this.referencedBlobs() ?? [],
+      unused: async () => [...(await this.blobOrphans()).keys()],
     }
   }
 
@@ -280,6 +319,17 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   const docSubs = new Map<string, Set<(u: Uint8Array) => void>>()
   // GitHub：設定存在工作區清單，token 存在 localStorage（瀏覽器沒有系統鑰匙圈）
   let github: GitHubExporter | null = null
+  // 定期清掉沒人用的 blob
+  let gcTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleGc = (w: OpenWorkspace, delay: number) => {
+    gcTimer = setTimeout(() => {
+      if (current !== w) return
+      w.collectUnusedBlobs(Date.now(), BLOB_GRACE_MS)
+        .then((r) => r.deleted.length && console.info(`[blob] 清掉 ${r.deleted.length} 個沒人用的檔案（${(r.freed / 1048576).toFixed(1)} MB）`))
+        .catch((e) => console.warn('[blob] 清理失敗', e))
+        .finally(() => current === w && scheduleGc(w, BLOB_GC_INTERVAL_MS))
+    }, delay)
+  }
   const updateInfo = async (id: string, f: (w: WorkspaceInfo) => void) => {
     const tx = (await reg()).transaction('workspaces', 'readwrite')
     const store = tx.objectStore('workspaces')
@@ -370,6 +420,8 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     if (current?.id === id) return
     if (!(await listWorkspaces()).some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
     stopSync()
+    if (gcTimer) clearTimeout(gcTimer)
+    gcTimer = null
     current?.close()
     current = null
     opening = OpenWorkspace.open(prefix, id)
@@ -378,6 +430,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     } finally {
       opening = null
     }
+    scheduleGc(current, BLOB_GC_FIRST_DELAY_MS)
     startSync(current, (await listWorkspaces()).find((w) => w.id === id)?.sync)
     github?.dispose()
     github = createGitHub(id)
@@ -467,6 +520,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       const local = new Set(await w.listBlobs())
       return Object.fromEntries(ids.map((id) => [id, blobStatusOf(local.has(id), !!blobs, !!blobs?.isRemote(id))]))
     },
+    collectUnusedBlobs: async (o = {}) => (await ws()).collectUnusedBlobs(o.now ?? Date.now(), o.graceMs ?? BLOB_GRACE_MS),
     queryView: async (dbId, viewId) => (await ws()).queryView(dbId, viewId),
     checkFormula: async (dbId, expression) => (await ws()).checkFormula(dbId, expression),
     gifInfo: async (blobId) => (await ws()).gifInfo(blobId),

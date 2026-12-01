@@ -58,7 +58,7 @@
 - person 存人員 ID 的陣列；人員清單整個 workspace 共用，放在 Workspace Doc 的 `people: Y.Map<personId, {name, color}>`
   （TS：`packages/model/src/people.ts`，Rust：`read_people` / `fill_people`，讀取時填進欄位的 options，之後跟 multi_select 一樣處理）。
   改名會套用到所有資料列；刪除的人員在欄位裡忽略。選人時目前在線的共編者會列成建議（選了才加進清單）。
-- file 存 `[{id: blobId, name, mime, size}]`；內容跟圖片一樣是 blob（Relay 的 HTTP 同步，單一檔案最大 64MB）。
+- file 存 `[{id: blobId, name, mime, size}]`；內容跟圖片一樣是 blob（Relay 的 HTTP 同步，單一檔案最大 256MB，超過 4MB 分段上傳）。
   `Host.blobStatus` 回報每個檔案的同步狀態（synced / pending / remote / missing / local），`BlobSync` 記得哪些 blob 確定在 Relay 上。
 - 相簿檢視的封面（`views.cover`）：`"body"` 是正文的第一張圖，或某個 file 欄位的第一張圖；在 Rust 查詢時算好（`ViewResult.covers`）。
   列表檢視就是一列一行（標題加上勾選要顯示的欄位）。
@@ -94,6 +94,18 @@
   - E2EE：`HMAC(workspace key, 內容)`，避免外人用已知檔案確認 workspace 裡有它。
 - 離線時先放在本地的待上傳佇列，連上線後補傳。本地有快取。
 - 衍生資料（GIF 時間軸、縮圖）存成附屬 blob，跟原始 blob 綁在一起。
+- 清掉沒人用的 blob（2026-12-01，`crates/core/src/gc.rs`）：
+  - 「有人用」= 從檔案樹走得到的文件（workspace 文件、每個節點，**包括垃圾桶裡的**，資料庫的每一列）裡，
+    任何字串出現 64 個小寫十六進位字元的片段（`blob:<id>`、`blob:<id>#t=3`、file 欄位的 `id` 都算；寧可多留）。
+    永久刪除的節點、刪掉的資料列，文件還留在儲存層但走不到，所以不算。
+  - 沒人用的先記下時間（SQLite 的 `blob_orphans`；Web 版是 IndexedDB 的 `blobOrphans`），**連續 30 天**沒人用才刪；期間又被用到就清掉記錄。
+    寬限期涵蓋：復原刪掉的圖片、圖片先上傳但引用它的修改還沒同步到、資料列被刪又被別人的修改救回來。
+  - 還沒有 workspace 文件時（剛加入 Relay、還沒下載完）分不出來，什麼都不做。
+  - 桌面版和 Relay 用 `Workspace::gc_blobs`；Web 版只跟 wasm 拿 `referencedBlobs()`，記錄和刪除在 JS（`planBlobGc`，規則相同）。
+    Host 打開工作區一分鐘後清一次，之後每 6 小時；Relay 啟動一分鐘後清所有 room，之後每 6 小時。
+  - SQLite 新建立的資料庫用 `auto_vacuum = INCREMENTAL`，刪掉後 `incremental_vacuum` 把空間還給檔案系統；舊的資料庫空間留著重複使用。
+  - 補齊時只下載本地文件用得到的、不上傳本地已經標記沒人用的，免得兩邊互相把清掉的 blob 傳回來。按需下載不受影響。
+  - 之後做版本歷史時，舊版本引用的 blob 也要算「有人用」。
 
 ### 3.5 顯示模式與版面容器
 - 四種模式，每篇筆記各自記住（預設混合）：**原始碼**（只有語法上色）、**混合**（live preview）、**分割**（像 HackMD：左邊原始碼、右邊即時預覽）、**預覽**（唯讀 HTML）。`Ctrl+E` 在編輯和預覽之間切換。
@@ -182,7 +194,11 @@ client → SyncStep2（server 缺的）
 - 同一個 `Workspace` 型別直接當伺服器的正本（SQLite store），伺服器端沒有另外的資料模型。
 
 Blob（圖片、GIF）同步（2026-11-30）：
-- 走 Relay 的 HTTP，跟 WebSocket 同一個埠：`GET /blob/{room}` 列出 ID、`PUT` / `GET /blob/{room}/{id}`。有 CORS（Web 版）。
+- 走 Relay 的 HTTP，跟 WebSocket 同一個埠：`GET /blob/{room}` 列出 ID、`PUT` / `GET /blob/{room}/{id}`（一次傳完最多 64MB）。有 CORS（Web 版）。
+- 分段上傳（2026-12-01，可以續傳，單一 blob 最多 256MB）：`GET /blob/{room}/{id}/upload` 問已經收到多少；
+  `PUT /blob/{room}/{id}/upload?offset=<已收到>&size=<總大小>` 傳下一段（每段最多 8MB，客戶端用 4MB）。
+  都回 `{"offset","done"}`；offset 對不上、或同一個 blob 有別的請求正在寫，回 409 和目前的 offset，客戶端照著接。
+  收完才驗證 SHA-256 並存進 room；暫存在 `<data>/uploads/`，一天沒動就刪。客戶端遇到舊版 Relay（404 / 405）改成一次傳完。
   ID 就是內容的 SHA-256，Relay 上傳時驗證、客戶端存進本地時再驗證一次；存在 room 的 SQLite（同一個 `Store`）。
 - 客戶端（`packages/sync-client/src/blobs.ts`）：連上 Relay 時雙向補齊（本地有的上傳、Relay 有的下載，下載到本地之後離線也看得到）；
   貼上時同步上傳（最多等 10 秒，失敗就等下次補齊）；收到遠端修改後等 1.5 秒再補齊一次；本地沒有的 blob 按需下載。

@@ -15,6 +15,22 @@ declare module 'vitest' {
   }
 }
 
+/** 在檔案樹加一篇筆記並寫入正文（清理和補齊只看得到從檔案樹走得到的文件）。 */
+async function addNote(reg: DocRegistry, id: string, body = '', opts: { trashed?: boolean } = {}) {
+  const tree = await reg.acquire('workspace')
+  const m = new Y.Map<unknown>()
+  tree.getMap<Y.Map<unknown>>('nodes').set(id, m)
+  m.set('kind', 'note')
+  m.set('title', id)
+  m.set('parent', '')
+  m.set('order', 'a0')
+  m.set('trashed', opts.trashed === true)
+  if (body) (await reg.acquire(id)).getText('body').insert(0, body)
+  await reg.flush()
+}
+
+const DAY = 24 * 60 * 60 * 1000
+
 export function runHostContract(name: string, makeHost: () => Promise<Host>) {
   describe(`Host 契約：${name}`, () => {
     it('可以建立、列出、改名 workspace', async () => {
@@ -202,6 +218,49 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       expect((await host.getBlob(img.id))?.mime).toBe('image/png')
     })
 
+    it('清掉沒人用的 blob：垃圾桶裡的還算有人用；連續超過寬限期沒人用才刪', async () => {
+      const host = await makeHost()
+      const ws = await host.createWorkspace('w')
+      await host.openWorkspace(ws.id)
+      const reg = new DocRegistry(host)
+      const used = await host.putBlob(new Uint8Array([1]), 'image/png')
+      const trashed = await host.putBlob(new Uint8Array([2]), 'image/png')
+      const file = await host.putBlob(new Uint8Array([3]), 'application/pdf')
+      const unused = await host.putBlob(new Uint8Array([4, 4, 4]), 'image/png')
+      // 還沒有檔案樹（例如剛加入、資料還沒下載完）：分不出哪些沒人用，什麼都不做
+      expect(await host.collectUnusedBlobs({ now: 100 * DAY, graceMs: 0 })).toEqual({ used: 0, pending: 0, deleted: [], freed: 0 })
+
+      await addNote(reg, 'n1', `圖 ![](blob:${used.id})`)
+      await addNote(reg, 'n2', `垃圾桶裡的 ![](blob:${trashed.id})`, { trashed: true })
+      // 資料庫的 file 欄位
+      const tree = await reg.acquire('workspace')
+      const dbNode = new Y.Map<unknown>()
+      tree.getMap<Y.Map<unknown>>('nodes').set('db1', dbNode)
+      dbNode.set('kind', 'database')
+      dbNode.set('title', 'db')
+      dbNode.set('parent', '')
+      dbNode.set('order', 'a1')
+      const row = new Y.Map<unknown>()
+      ;(await reg.acquire('db1')).getMap<Y.Map<unknown>>('rows').set('r1', row)
+      row.set('p_file', [{ id: file.id, name: 'a.pdf', mime: 'application/pdf', size: 1 }])
+      await reg.flush()
+
+      expect(await host.collectUnusedBlobs({ now: 0, graceMs: 30 * DAY })).toEqual({ used: 3, pending: 1, deleted: [], freed: 0 })
+      expect(await host.getBlob(unused.id)).not.toBeNull()
+      expect(await host.collectUnusedBlobs({ now: 29 * DAY, graceMs: 30 * DAY })).toEqual({ used: 3, pending: 1, deleted: [], freed: 0 })
+      expect(await host.collectUnusedBlobs({ now: 30 * DAY, graceMs: 30 * DAY })).toEqual({ used: 3, pending: 0, deleted: [unused.id], freed: 3 })
+      expect(await host.getBlob(unused.id)).toBeNull()
+      for (const b of [used, trashed, file]) expect(await host.getBlob(b.id)).not.toBeNull()
+
+      // 刪掉引用後重新計時；中間又用到就不算
+      ;(await reg.acquire('n1')).getText('body').delete(0, 999)
+      await reg.flush()
+      expect((await host.collectUnusedBlobs({ now: 40 * DAY, graceMs: 30 * DAY })).pending).toBe(1)
+      ;(await reg.acquire('n1')).getText('body').insert(0, `![](blob:${used.id})`)
+      await reg.flush()
+      expect(await host.collectUnusedBlobs({ now: 80 * DAY, graceMs: 30 * DAY })).toMatchObject({ used: 3, pending: 0, deleted: [] })
+    })
+
     it('拒絕不合法的文件 ID', async () => {
       const host = await makeHost()
       const ws = await host.createWorkspace('w')
@@ -282,6 +341,7 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
     it('圖片：連線中貼的立刻上傳；離線時貼的重新連線後補傳；別人的圖片會下載到本地（離線也看得到）', async () => {
       const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, n, n, n])
       const a = await device()
+      await addNote(a.reg, 'n1') // 補齊只下載檔案樹裡的文件用得到的
       await a.connect()
       await a.online()
       const img1 = await a.host.putBlob(png(1), 'image/png') // 連線中：立刻上傳
@@ -357,6 +417,7 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
     it('檔案的同步狀態：沒開同步是 local；離線時加的是 pending，連上後補傳變成 synced；別人的是 remote，下載後 synced', async () => {
       const a = await device()
       const f1 = await a.host.putBlob(new Uint8Array([1, 2, 3]), 'application/pdf')
+      await addNote(a.reg, 'n1', `[a.pdf](blob:${f1.id})`) // 補齊只下載檔案樹裡的文件用得到的
       expect(await a.host.blobStatus([f1.id, 'f'.repeat(64)])).toEqual({ [f1.id]: 'local', ['f'.repeat(64)]: 'missing' })
       await a.connect()
       await a.online()
@@ -373,6 +434,41 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       }, 'B 補齊完成')
       await a.host.setSyncConfig(null)
       await b.host.setSyncConfig(null)
+    })
+
+    it('本機清掉的 blob 不會在補齊時又被下載回來；分段上傳的大檔案別人拿得到', async () => {
+      const a = await device()
+      const big = Uint8Array.from({ length: 5 * 1024 * 1024 + 7 }, (_, i) => (i * 7) % 256) // 超過 4MB：分段上傳
+      const img = await a.host.putBlob(new Uint8Array([9, 9, 9]), 'image/png')
+      const file = await a.host.putBlob(big, 'video/mp4')
+      await addNote(a.reg, 'n1', `![](blob:${img.id}) [v](blob:${file.id})`)
+      await a.connect()
+      await a.online()
+      await until(async () => {
+        const s = await a.host.blobStatus([img.id, file.id])
+        return s[img.id] === 'synced' && s[file.id] === 'synced'
+      }, 'A 上傳完（大檔案分段）', 20_000)
+
+      const b = await device(a.ws.id)
+      await b.connect()
+      await b.online()
+      await until(async () => (await b.host.blobStatus([file.id]))[file.id] === 'synced', 'B 下載大檔案', 20_000)
+      expect((await b.host.getBlob(file.id))?.data).toEqual(big)
+      await b.host.setSyncConfig(null)
+
+      // A 刪掉圖片，寬限期過了在本機清掉；重新連線補齊時不會再下載回來（Relay 上的由 Relay 自己清）
+      const body = (await a.reg.acquire('n1')).getText('body')
+      body.delete(0, body.length)
+      await a.reg.flush()
+      await a.host.setSyncConfig(null)
+      await a.host.collectUnusedBlobs({ now: 0, graceMs: DAY })
+      expect((await a.host.collectUnusedBlobs({ now: DAY, graceMs: DAY })).deleted.sort()).toEqual([img.id, file.id].sort())
+      await a.connect()
+      await a.online()
+      await until(async () => (await a.host.blobStatus([img.id]))[img.id] === 'remote', 'A 補齊時看到 Relay 上還有')
+      await new Promise((r) => setTimeout(r, 500))
+      expect((await a.host.blobStatus([img.id, file.id]))).toEqual({ [img.id]: 'remote', [file.id]: 'remote' })
+      await a.host.setSyncConfig(null)
     })
 
     it('拒絕不合法的設定', async () => {

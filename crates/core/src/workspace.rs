@@ -155,6 +155,10 @@ impl Workspace {
     pub fn store(&self) -> &dyn Store {
         self.store.as_ref()
     }
+
+    pub(crate) fn store_mut(&mut self) -> &mut dyn Store {
+        self.store.as_mut()
+    }
 }
 
 #[cfg(test)]

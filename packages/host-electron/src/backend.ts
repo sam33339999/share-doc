@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
-  blobStatusOf, clockNow, validateSyncConfig, type Blob, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
   type Backlink, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type SearchHit, type SyncConfig, type SyncStatus,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
@@ -50,6 +50,7 @@ export class DesktopBackend {
   private listeners = new Set<(docId: string, update: Uint8Array) => void>()
   private sync: SyncClient | null = null
   private blobs: BlobSync | null = null
+  private gcTimer: ReturnType<typeof setTimeout> | null = null
   private mirror: MirrorWriter | null = null
   private github: GitHubExporter | null = null
   private syncState: SyncStatus = { state: 'off' }
@@ -116,11 +117,13 @@ export class DesktopBackend {
     if (this.current?.id === id) return
     this.stopSync()
     this.stopMirror()
+    this.stopGc()
     const dir = this.workspaceDir(id)
     mkdirSync(dir, { recursive: true })
     this.current = { id, ws: native.NativeWorkspace.open(join(dir, 'workspace.sqlite')) }
     this.startSync()
     this.startMirror()
+    this.scheduleGc(BLOB_GC_FIRST_DELAY_MS)
     this.github?.dispose()
     this.github = this.createGitHub(id)
   }
@@ -342,6 +345,8 @@ export class DesktopBackend {
       put: (id, mime, data) => {
         if (ws.putBlob(buf(data), mime).id !== id) throw new Error(`blob 內容跟 ID 不符：${id}`)
       },
+      referenced: () => ws.referencedBlobs(),
+      unused: () => ws.unusedBlobs(),
     })
     this.sync.start()
   }
@@ -358,6 +363,7 @@ export class DesktopBackend {
   dispose() {
     this.stopSync()
     this.stopMirror()
+    this.stopGc()
     this.github?.dispose()
   }
 
@@ -368,6 +374,30 @@ export class DesktopBackend {
       await withTimeout(this.blobs.upload(ref.id, mime, data).catch((e) => console.warn('[blob] 上傳失敗，稍後補傳', e)), 10_000)
     }
     return ref
+  }
+
+  /** 清掉沒人用的 blob（規則見 crates/core/src/gc.rs）。 */
+  collectUnusedBlobs(opts: { now?: number; graceMs?: number } = {}): BlobGcReport {
+    const r = this.ws().gcBlobs(opts.now ?? Date.now(), opts.graceMs ?? BLOB_GRACE_MS)
+    return { used: r.used, pending: r.pending, deleted: r.deleted, freed: r.freed }
+  }
+
+  private scheduleGc(delay: number) {
+    this.gcTimer = setTimeout(() => {
+      try {
+        const r = this.collectUnusedBlobs()
+        if (r.deleted.length) console.info(`[blob] 清掉 ${r.deleted.length} 個沒人用的檔案（${(r.freed / 1048576).toFixed(1)} MB）`)
+      } catch (e) {
+        console.warn('[blob] 清理失敗', e)
+      }
+      this.scheduleGc(BLOB_GC_INTERVAL_MS)
+    }, delay)
+    this.gcTimer.unref?.() // 不要因為這個計時器讓 Node 不能結束
+  }
+
+  private stopGc() {
+    if (this.gcTimer) clearTimeout(this.gcTimer)
+    this.gcTimer = null
   }
 
   blobStatus(ids: string[]): Record<string, BlobStatus> {
