@@ -239,7 +239,8 @@ describe('MCP server（經過 Relay）', () => {
     await user.withDoc(page, (d) => d.getText('body').insert(0, '只有成員看得到'))
     await user.flush()
     expect((await user.host.e2eeSetup(url)).ok).toBe(true)
-    await vi.waitFor(() => expect(user.status.state).toBe('online'))
+    // 設定金鑰後會重新連線；Windows 的 CI 比較慢，等久一點（預設只等 1 秒）
+    await vi.waitFor(() => expect(user.status.state).toBe('online'), { timeout: 15_000 })
     expect((await user.host.e2eeEnable()).ok).toBe(true)
     await vi.waitFor(() => expect(user.status.e2ee).toBe(1), { timeout: 15_000 })
 
@@ -261,11 +262,11 @@ describe('MCP server（經過 Relay）', () => {
     await vi.waitFor(async () => {
       const r = await user.host.relayCall<{ holders: { label: string; wrapped: boolean }[] }>(url, 'GET', `/api/rooms/${room}/e2ee`)
       expect(r.ok && r.data.holders.some((h) => h.label.startsWith('token:') && h.wrapped)).toBe(true)
-    })
+    }, { timeout: 15_000 })
     const call = await mcp(await open(room, { token: created.data.token, e2eeKey: key.data }))
     expect((await call('read_page', { page: '加密的筆記' })).text).toContain('只有成員看得到')
     expect((await call('edit_page', { page: '加密的筆記', action: 'append', text: '（Claude 補充）' })).isError).toBe(false)
-    await vi.waitFor(() => user.withDoc(page, (d) => expect(d.getText('body').toString()).toContain('（Claude 補充）')))
+    await vi.waitFor(() => user.withDoc(page, (d) => expect(d.getText('body').toString()).toContain('（Claude 補充）')), { timeout: 15_000 })
   })
 
   it('資料庫：建立、新增列（用名稱填單選、多選、人員、關聯、日期）、讀取、修改', async () => {
