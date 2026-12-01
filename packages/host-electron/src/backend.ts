@@ -556,6 +556,7 @@ export class DesktopBackend {
       console.warn('[e2ee] 存同步狀態失敗', e)
     }
     this.current?.ws.e2eeStop()
+    this.e2ee?.dispose()
     this.e2ee = null
     this.sync?.stop()
     this.sync = null

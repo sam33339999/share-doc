@@ -249,7 +249,8 @@
     "delete": "刪除",
     "rename": "重新命名",
     "close": "關閉",
-    "create": "建立"
+    "create": "建立",
+    "done": "完成"
   },
   "error": {
     "generic": "發生錯誤：{{message}}"
@@ -499,5 +500,39 @@
       "strike": "刪除線",
       "inlineCode": "行內程式碼"
     }
+  },
+  "e2ee": {
+    "title": "端對端加密",
+    "off": "沒有開啟：Relay 看得到這個工作區的內容。",
+    "on": "已開啟（第 {{generation}} 代金鑰）：Relay 只存加密過的內容，看不到筆記、資料庫和圖片。",
+    "lockedSetup": "這個工作區開啟了端對端加密。請先設定你的帳號金鑰，然後等其他成員上線把工作區的金鑰給你。",
+    "lockedRestore": "這個工作區開啟了端對端加密，這台裝置還沒有你的帳號金鑰。請用設定時抄下的恢復碼還原。",
+    "waiting": "你的帳號金鑰已經設定好，等其他成員上線後會自動把這個工作區的金鑰給你。",
+    "fingerprint": "這台裝置的金鑰指紋：{{fingerprint}}",
+    "setup": "設定帳號金鑰",
+    "restore": "用恢復碼還原",
+    "restored": "已經還原帳號金鑰",
+    "enable": "開啟端對端加密",
+    "enabled": "已經開啟端對端加密",
+    "enabling": "正在加密並上傳…",
+    "recoveryTitle": "你的恢復碼",
+    "recoveryDescription": "換新的電腦、手機，或這台裝置的資料不見時，要用這 24 個字還原金鑰。請抄在紙上或存進密碼管理工具。",
+    "recoveryWarning": "恢復碼只會顯示這一次。恢復碼和所有裝置都不見的話，加密的工作區就再也打不開，沒有人救得回來。",
+    "recoverySaved": "我已經把恢復碼存好了",
+    "copyCode": "複製恢復碼",
+    "restoreTitle": "用恢復碼還原",
+    "restoreDescription": "輸入設定金鑰時抄下的 24 個字（大小寫、空白不影響）。",
+    "restorePlaceholder": "例如：apple banana …（24 個字）",
+    "forgot": "忘記恢復碼了？",
+    "resetWarning": "可以重設一組新的金鑰，但用舊金鑰加入的加密工作區，要等其他成員上線把金鑰重新給你；如果你是唯一的成員，那些內容就打不開了。",
+    "reset": "重設帳號金鑰",
+    "enableTitle": "開啟端對端加密？",
+    "enableDescription": "App 會把整個工作區加密後重新上傳，Relay 刪掉原本看得懂的那份。之後 Relay 只看得到加密過的內容。",
+    "enableOneWay": "開啟後不能關掉。要改回不加密，只能匯出後另開一個工作區。",
+    "enableMembers": "每位成員都要在自己的 App 設定帳號金鑰；設定好之後，其他成員上線時會自動把工作區的金鑰給他。",
+    "enableNoShare": "加密的工作區暫時不能分享單頁給訪客（有單篇分享的話要先取消）。",
+    "enableGitHub": "匯出到 GitHub 的內容是不加密的。",
+    "enableSure": "我了解，開啟後不能關掉",
+    "mcpKey": "這個工作區開啟了端對端加密：MCP server 還需要這把金鑰（設定成環境變數 SHARE_DOC_KEY），只會顯示這一次。"
   }
 }

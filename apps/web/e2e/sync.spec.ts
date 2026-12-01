@@ -160,3 +160,82 @@ test('共編游標：兩個瀏覽器打開同一篇，看得到對方的頭像�
   await ctxA.close()
   await ctxB.close()
 })
+
+test('端對端加密：設定金鑰、開啟加密、圖片；重新整理後金鑰還在（WebCrypto + IndexedDB）；另一個瀏覽器用恢復碼還原', async ({ browser }) => {
+  const ctxA = await browser.newContext()
+  const ctxB = await browser.newContext()
+  const a = await ctxA.newPage()
+  const b = await ctxB.newPage()
+  await a.goto('/')
+  await b.goto('/')
+  await a.getByTestId('new-note').click()
+  await a.getByTestId('note-title').fill('加密筆記')
+  await a.getByTestId('note-title').press('Enter')
+  await a.keyboard.type('網頁的秘密')
+  const me = newAccount('加密使用者')
+  await startSync(a, me)
+
+  // 設定金鑰、開啟加密
+  await status(a).click()
+  const section = a.getByTestId('sync-dialog').getByTestId('e2ee-section')
+  await section.getByTestId('e2ee-setup').click()
+  const recovery = a.getByTestId('e2ee-recovery-dialog')
+  const code = (await recovery.getByTestId('e2ee-recovery-code').getAttribute('data-code'))!
+  await recovery.getByTestId('e2ee-recovery-saved').click()
+  await recovery.getByTestId('e2ee-recovery-done').click()
+  await section.getByTestId('e2ee-enable').click()
+  const enable = a.getByTestId('e2ee-enable-dialog')
+  await enable.getByTestId('e2ee-enable-sure').click()
+  await enable.getByTestId('e2ee-enable-confirm').click()
+  await expect(section).toHaveAttribute('data-e2ee', '1', { timeout: 20_000 })
+  await a.keyboard.press('Escape')
+
+  // 加密之後貼的圖片
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  await editor(a).click()
+  await a.keyboard.press('ControlOrMeta+End')
+  await a.keyboard.press('Enter')
+  await editor(a).evaluate((el, b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], 'p.png', { type: 'image/png' }))
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+  }, png)
+  await expect(editor(a)).toContainText(/blob:[0-9a-f]{64}/)
+
+  // 重新整理：金鑰還在，自動用加密的方式連上
+  await a.waitForTimeout(300)
+  await a.reload()
+  await expect(status(a)).toHaveAttribute('data-state', 'online')
+  await status(a).click()
+  await expect(a.getByTestId('sync-dialog').getByTestId('e2ee-section')).toHaveAttribute('data-e2ee', '1')
+  await a.keyboard.press('Escape')
+
+  // B：同一個帳號的另一個瀏覽器，用恢復碼還原
+  await b.getByTestId('workspace-switcher').click()
+  await b.getByTestId('join-workspace').click()
+  const dlg = b.getByTestId('join-dialog')
+  await dlg.getByTestId('join-url').fill(relay.url)
+  await signIn(dlg, me, 'login')
+  await dlg.getByTestId('join-room-option').first().click()
+  await dlg.getByTestId('join-name').fill('加入')
+  await dlg.getByTestId('join-submit').click()
+  await expect(status(b)).toHaveAttribute('data-state', 'error')
+  await status(b).click()
+  const bSection = b.getByTestId('sync-dialog').getByTestId('e2ee-section')
+  await bSection.getByTestId('e2ee-restore').click()
+  await b.getByTestId('e2ee-restore-input').fill(code)
+  await b.getByTestId('e2ee-restore-submit').click()
+  await expect(bSection).toHaveAttribute('data-e2ee', '1', { timeout: 20_000 })
+  // 還原的對話框疊在同步設定上面：都關掉
+  for (let i = 0; i < 5 && (await b.getByRole('dialog').count()) > 0; i++) {
+    await b.keyboard.press('Escape')
+    await b.waitForTimeout(150)
+  }
+  await expect(b.getByRole('dialog')).toHaveCount(0)
+  await treeItem(b, '加密筆記').click()
+  await expect(editor(b)).toContainText('網頁的秘密')
+  await expect.poll(() => b.locator('.cm-sd-image img').evaluate((i: HTMLImageElement) => i.naturalWidth), { timeout: 15_000 }).toBe(1)
+  await ctxA.close()
+  await ctxB.close()
+})

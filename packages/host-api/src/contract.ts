@@ -639,6 +639,20 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       expect(restored.ok, restored.ok ? '' : restored.message).toBe(true)
       await until(() => c.statuses.at(-1)?.state === 'online' && c.statuses.at(-1)?.e2ee === 1, 'C 連上', 15000)
       await until(async () => (await text(c.reg, 'n1')).startsWith('[B]'), 'C 收到內容')
+
+      // 移除 B：擁有者的 App 換一代金鑰（B 拿不到），大家用新的金鑰重連；換之前的內容還讀得到
+      const members = await a.host.relayCall<{ userId: string; email: string }[]>(url, 'GET', `/api/rooms/${a.ws.id}/members`)
+      const bId = members.ok ? members.data.find((m) => m.email === b.account.email)?.userId : undefined
+      expect((await a.host.relayCall(url, 'DELETE', `/api/rooms/${a.ws.id}/members/${bId}`)).ok).toBe(true)
+      await until(() => b.statuses.at(-1)?.code === 'forbidden', 'B 被移除後停止同步')
+      await a.host.setSyncConfig(null)
+      await a.connect()
+      await until(() => a.statuses.at(-1)?.e2ee === 2 && a.statuses.at(-1)?.state === 'online', 'A 換成第 2 代金鑰', 15000)
+      await until(() => c.statuses.at(-1)?.e2ee === 2 && c.statuses.at(-1)?.state === 'online', 'C 也用第 2 代重連', 15000)
+      ;(await c.reg.acquire('n1')).getText('body').insert(0, '[第二代]')
+      await until(async () => (await text(a.reg, 'n1')).startsWith('[第二代][B]'), 'A 收到 C 用新金鑰送的修改')
+      const keys = await a.host.relayCall<{ generation: number; rotate: boolean }>(url, 'GET', `/api/rooms/${a.ws.id}/e2ee`)
+      expect(keys.ok && [keys.data.generation, keys.data.rotate]).toEqual([2, false])
       for (const d of [a, b, c]) await d.host.setSyncConfig(null)
     }, 60_000)
 

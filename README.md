@@ -68,7 +68,14 @@ pnpm relay                                    # 或：cargo run -p sd-relay --re
 但不能新增、改名或搬移頁面。單篇分享也能把只能檢視的成員提高成可以編輯那一頁。
 忘記密碼：在伺服器上執行 `sd-relay reset-password <email> --data <資料夾>` 換成臨時密碼。
 
-> ⚠️ 還沒有端對端加密：Relay 看得到內容。請用自己架設或信任的 Relay（對外開放時放在 HTTPS 反向代理後面，用 `wss://`）。
+端對端加密（每個工作區自己選）：同步設定裡的「端對端加密」。第一次要設定帳號金鑰，App 會給你一組 24 個字的**恢復碼**，
+請抄下來：換裝置時要用它還原金鑰，恢復碼和所有裝置都不見的話，加密的工作區就再也打不開。擁有者按「開啟端對端加密」後，
+App 把整個工作區加密後重新上傳，Relay 刪掉原本的明文，之後只存加密過的內容（筆記、資料庫、圖片、游標都加密）。
+其他成員在自己的 App 設定好金鑰，其他成員的 App 上線時會自動把工作區的金鑰給他。開啟後**不能關掉**；移除成員時會自動換一代金鑰。
+目前加密的工作區不能分享單頁給訪客；匯出到 GitHub 的內容不加密。
+
+> ⚠️ 沒有開啟端對端加密的工作區，Relay 看得到內容。請用自己架設或信任的 Relay（對外開放時放在 HTTPS 反向代理後面，用 `wss://`），
+> 也建議把 Relay 的資料夾放在加密的磁碟上。
 
 區域網路：在當伺服器的那台跑 `pnpm relay --listen 0.0.0.0:8787 --data ~/share-doc-relay`，其他裝置填 `ws://<那台的 IP>:8787/sync`。
 同步的範圍是整個工作區：檔案樹、筆記、資料庫，以及圖片和 GIF。
@@ -87,6 +94,9 @@ Claude 寫的內容會一段一段出現在 App 裡，App 也會顯示 Claude �
 claude mcp add share-doc --env SHARE_DOC_TOKEN=<token> -- node /path/to/share-doc/apps/mcp/dist/main.js \
   --relay ws://127.0.0.1:8787/sync --room <Room ID>
 ```
+
+端對端加密的工作區：設定好帳號金鑰之後建立 token，App 會一起顯示一把給 MCP 的金鑰，再加上 `--env SHARE_DOC_KEY=<金鑰>`。
+工作區的金鑰會在你的 App 上線時自動給它；撤銷 token 時這把金鑰也作廢（工作區會換一代金鑰）。
 
 其他選項：`--name`（App 裡顯示的名字，預設 Claude）、`--color`、`--typing-ms`（打字速度，0 = 一次寫完）、
 `--data`（本地副本的位置，預設 `~/.local/share/share-doc-mcp`）。也可以用環境變數 `SHARE_DOC_RELAY`、`SHARE_DOC_ROOM`…

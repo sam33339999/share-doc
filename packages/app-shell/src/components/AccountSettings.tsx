@@ -64,6 +64,7 @@ function Tokens({ url }: { url: string }) {
   const [tokens, setTokens] = useState<RelayToken[]>([])
   const [label, setLabel] = useState('')
   const [created, setCreated] = useState('')
+  const [createdKey, setCreatedKey] = useState('')
   const load = useCallback(async () => {
     try {
       setTokens(await relayApi<RelayToken[]>(host, url, 'GET', '/api/tokens'))
@@ -112,11 +113,19 @@ function Tokens({ url }: { url: string }) {
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          void relayApi<{ token: string }>(host, url, 'POST', '/api/tokens', { label }).then(
-            (r) => {
+          void relayApi<{ token: string; info: RelayToken }>(host, url, 'POST', '/api/tokens', { label }).then(
+            async (r) => {
               setCreated(r.token)
+              setCreatedKey('')
               setLabel('')
               void load()
+              // 開啟了端對端加密的帳號：MCP 也要一把自己的金鑰（工作區金鑰由成員的 App 上線時自動包給它）
+              const e2ee = await host.e2eeStatus(url)
+              if (e2ee.ok && e2ee.data.configured) {
+                const k = await host.e2eeTokenKey(url, r.info.id)
+                if (k.ok) setCreatedKey(k.data)
+                else toast.error(k.message)
+              }
             },
             (err) => toast.error(message(err)),
           )
@@ -131,6 +140,12 @@ function Tokens({ url }: { url: string }) {
         <div className="flex flex-col gap-1">
           <p className="text-xs text-muted-foreground">{t('account.tokenCreated')}</p>
           <Secret value={created} testId="token-value" />
+          {createdKey && (
+            <>
+              <p className="text-xs text-muted-foreground">{t('e2ee.mcpKey')}</p>
+              <Secret value={createdKey} testId="token-e2ee-key" />
+            </>
+          )}
         </div>
       )}
     </div>

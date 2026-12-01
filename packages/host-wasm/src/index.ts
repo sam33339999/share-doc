@@ -466,6 +466,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   const stopSync = () => {
     persistE2ee()
     current?.ws.e2eeStop()
+    e2ee?.dispose()
     e2ee = null
     sync?.stop()
     sync = null

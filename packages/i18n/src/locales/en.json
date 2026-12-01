@@ -249,7 +249,8 @@
     "delete": "Delete",
     "rename": "Rename",
     "close": "Close",
-    "create": "Create"
+    "create": "Create",
+    "done": "Done"
   },
   "error": {
     "generic": "Something went wrong: {{message}}"
@@ -499,5 +500,39 @@
       "strike": "Strikethrough",
       "inlineCode": "Inline code"
     }
+  },
+  "e2ee": {
+    "title": "End-to-end encryption",
+    "off": "Off: the relay can read this workspace.",
+    "on": "On (key generation {{generation}}): the relay only stores encrypted data and cannot read notes, databases or images.",
+    "lockedSetup": "This workspace is end-to-end encrypted. Set up your account key first, then wait for another member to come online and share the workspace key with you.",
+    "lockedRestore": "This workspace is end-to-end encrypted and this device doesn't have your account key yet. Restore it with the recovery code you saved.",
+    "waiting": "Your account key is set up. Another member's app will share this workspace's key with you automatically when they come online.",
+    "fingerprint": "Key fingerprint on this device: {{fingerprint}}",
+    "setup": "Set up account key",
+    "restore": "Restore with recovery code",
+    "restored": "Account key restored",
+    "enable": "Turn on end-to-end encryption",
+    "enabled": "End-to-end encryption is on",
+    "enabling": "Encrypting and uploading…",
+    "recoveryTitle": "Your recovery code",
+    "recoveryDescription": "You need these 24 words to restore your key on a new computer or phone, or if this device loses its data. Write them down or keep them in a password manager.",
+    "recoveryWarning": "The recovery code is shown only once. If you lose it and all your devices, encrypted workspaces can never be opened again. Nobody can recover them.",
+    "recoverySaved": "I have saved my recovery code",
+    "copyCode": "Copy recovery code",
+    "restoreTitle": "Restore with recovery code",
+    "restoreDescription": "Enter the 24 words you saved when you set up your key (case and spacing don't matter).",
+    "restorePlaceholder": "e.g. apple banana … (24 words)",
+    "forgot": "Forgot your recovery code?",
+    "resetWarning": "You can set up a new key, but encrypted workspaces you joined with the old key need another member to come online and share the key again. If you are the only member, their content can't be opened.",
+    "reset": "Reset account key",
+    "enableTitle": "Turn on end-to-end encryption?",
+    "enableDescription": "The app encrypts the whole workspace and uploads it again; the relay deletes the readable copy. From then on the relay only sees encrypted data.",
+    "enableOneWay": "This can't be turned off. To go back, export and import into a new workspace.",
+    "enableMembers": "Every member sets up an account key in their own app; once they have, other members' apps share the workspace key with them automatically.",
+    "enableNoShare": "Encrypted workspaces can't share single pages with guests yet (remove existing page shares first).",
+    "enableGitHub": "Exports to GitHub are not encrypted.",
+    "enableSure": "I understand this can't be turned off",
+    "mcpKey": "This account uses end-to-end encryption: the MCP server also needs this key (set it as SHARE_DOC_KEY). It is shown only once."
   }
 }

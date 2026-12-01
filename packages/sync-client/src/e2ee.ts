@@ -194,11 +194,16 @@ export interface E2eeSessionOptions {
   secret?: () => string | null
 }
 
+/** 連線期間多久檢查一次要不要補包、換金鑰（新成員設定好金鑰、有人被移除時，不用等誰重新連線）。 */
+export const E2EE_MAINTAIN_MS = 30_000
+
 /** 一個工作區的 E2EE：給 SyncClient 的 e2ee 選項用，連上之後補包、換金鑰。 */
 export class E2eeSession {
   private room: string
   private url: string
   private me = ''
+  private timer: ReturnType<typeof setInterval> | null = null
+  private maintaining = false
 
   constructor(private readonly opts: E2eeSessionOptions) {
     this.room = opts.config.room
@@ -227,9 +232,26 @@ export class E2eeSession {
       if (String(e).includes('e2ee-no-key')) throw new SyncError('e2ee-no-key', '還沒有人把這個工作區的金鑰給你，等其他成員上線後會自動補上')
       throw e
     }
-    // 連上之後在背景補包、換金鑰（不擋住同步）
-    setTimeout(() => void this.maintain().catch((e) => console.warn('[e2ee] 補包金鑰失敗', e)), 0)
+    // 連上之後在背景補包、換金鑰（不擋住同步），之後定期再檢查
+    const tick = () => {
+      if (this.maintaining) return
+      this.maintaining = true
+      void this.maintain()
+        .catch((e) => console.warn('[e2ee] 補包金鑰失敗', e))
+        .finally(() => (this.maintaining = false))
+    }
+    setTimeout(tick, 0)
+    if (!this.timer) {
+      this.timer = setInterval(tick, E2EE_MAINTAIN_MS)
+      ;(this.timer as { unref?: () => void }).unref?.()
+    }
     return this.opts.engine.pull()
+  }
+
+  /** 停止定期檢查（停止同步、換工作區時）。 */
+  dispose() {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
   }
 
   /** 存同步狀態（有變的話）。 */
