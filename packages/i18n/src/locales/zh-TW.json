@@ -25,6 +25,11 @@
     "moveToRoot": "移到最上層",
     "label": "檔案樹"
   },
+  "sidebar": {
+    "collapse": "收起側欄",
+    "expand": "展開側欄",
+    "resize": "拖曳調整側欄寬度，按兩下恢復預設"
+  },
   "trash": {
     "title": "垃圾桶",
     "empty": "垃圾桶是空的",
@@ -364,7 +369,9 @@
     "role": "你的權限",
     "guest": "訪客",
     "sharedWithMe": "分享給你的頁面",
-    "sharedBy": "{{name}} 分享了「{{title}}」給你（{{role}}）"
+    "sharedBy": "{{name}} 分享了「{{title}}」給你（{{role}}）",
+    "recentRelays": "用過的 Relay",
+    "forgetRelay": "從清單移除 {{url}}"
   },
   "account": {
     "title": "帳號",

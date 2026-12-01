@@ -25,6 +25,11 @@
     "moveToRoot": "Move to top level",
     "label": "File tree"
   },
+  "sidebar": {
+    "collapse": "Collapse sidebar",
+    "expand": "Expand sidebar",
+    "resize": "Drag to resize the sidebar, double-click to reset"
+  },
   "trash": {
     "title": "Trash",
     "empty": "Trash is empty",
@@ -364,7 +369,9 @@
     "role": "Your access",
     "guest": "Guest",
     "sharedWithMe": "Shared with you",
-    "sharedBy": "{{name}} shared “{{title}}” with you ({{role}})"
+    "sharedBy": "{{name}} shared “{{title}}” with you ({{role}})",
+    "recentRelays": "Relays you have used",
+    "forgetRelay": "Remove {{url}} from the list"
   },
   "account": {
     "title": "Account",

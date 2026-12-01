@@ -5,17 +5,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Label } from '@share-doc/ui-kit/components/label'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { AlertTriangle, Cloud, CloudOff, Copy, Eye, Loader2, LogOut, Users } from 'lucide-react'
+import { AlertTriangle, Cloud, CloudOff, Copy, Eye, Loader2, LogOut, Server, Users, X } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
+import { forgetRelay, getRelayHistory, lastRelay, rememberRelay } from '../relay-history'
 import { useNav } from '../stores'
 import { MembersDialog } from './MembersDialog'
 import { AuthForm, parseJoinInput, relayApi, useRelayUser } from './RelayAccount'
-
-const LAST_URL_KEY = 'sd:last-relay-url'
-export const DEFAULT_RELAY_URL = 'ws://127.0.0.1:8787/sync'
-const lastUrl = () => localStorage.getItem(LAST_URL_KEY) ?? DEFAULT_RELAY_URL
 
 /** 每個 Host 只訂閱一次同步狀態，所有元件共用（檔案樹的每一項都會用到，不能每項各自訂閱）。 */
 const statusStores = new WeakMap<Host, { status: SyncStatus; listeners: Set<() => void> }>()
@@ -79,7 +76,7 @@ export function ReadOnlyBanner() {
 const ICONS = { off: CloudOff, connecting: Loader2, online: Cloud, offline: CloudOff, error: AlertTriangle } as const
 
 /** 側欄底部的同步狀態；點了打開同步設定。 */
-export function SyncIndicator({ workspaceId, workspaceName }: { workspaceId: string; workspaceName: string }) {
+export function SyncIndicator({ workspaceId, workspaceName, compact }: { workspaceId: string; workspaceName: string; compact?: boolean }) {
   const t = useT()
   const status = useSyncStatus()
   const [open, setOpen] = useState(false)
@@ -92,7 +89,7 @@ export function SyncIndicator({ workspaceId, workspaceName }: { workspaceId: str
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+            className={compact ? 'size-7 text-muted-foreground' : 'h-7 gap-1.5 px-2 text-xs text-muted-foreground'}
             onClick={() => setOpen(true)}
             aria-label={`${t('sync.title')}：${label}`}
             data-testid="sync-status"
@@ -100,7 +97,7 @@ export function SyncIndicator({ workspaceId, workspaceName }: { workspaceId: str
             data-role={status.role ?? ''}
           >
             <Icon className={`size-4 ${status.state === 'connecting' ? 'animate-spin' : ''} ${status.state === 'online' ? 'text-emerald-600 dark:text-emerald-400' : ''} ${status.state === 'error' ? 'text-destructive' : ''}`} />
-            {status.state !== 'off' && label}
+            {!compact && status.state !== 'off' && label}
           </Button>
         </TooltipTrigger>
         <TooltipContent>{status.message ? `${label}：${status.message}` : `${t('sync.title')}：${label}`}</TooltipContent>
@@ -114,7 +111,7 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
   const t = useT()
   const { host } = useHost()
   const [config, setConfig] = useState<SyncConfig | null | undefined>(undefined)
-  const [url, setUrl] = useState(lastUrl)
+  const [url, setUrl] = useState(lastRelay)
   const [room, setRoom] = useState(workspaceId)
   const [busy, setBusy] = useState(false)
   const [members, setMembers] = useState(false)
@@ -127,7 +124,9 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
     setConfig(undefined)
     void host.getSyncConfig().then((c) => {
       setConfig(c)
-      setUrl(c?.url ?? lastUrl())
+      setUrl(c?.url ?? lastRelay())
+      // 已經在同步的 Relay 也算用過（舊版設定好的同步，這樣別的工作區也選得到）
+      if (c) rememberRelay(c.url)
       setRoom(c?.room ?? workspaceId)
     })
   }, [open, host, workspaceId])
@@ -141,7 +140,7 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
     try {
       await host.setSyncConfig(c)
       if (c) {
-        localStorage.setItem(LAST_URL_KEY, c.url.trim())
+        rememberRelay(c.url)
         // 第一個連進去的人建立這個工作區：把名稱告訴 Relay（別人加入時從清單看得到）
         void host.relayCall(c.url, 'PATCH', `/api/rooms/${encodeURIComponent(c.room.trim())}`, { name: workspaceName })
       }
@@ -156,7 +155,7 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
   const signedIn = user !== null && user !== undefined
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent data-testid="sync-dialog">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md" data-testid="sync-dialog">
         <DialogHeader>
           <DialogTitle>{t('sync.title')}</DialogTitle>
           <DialogDescription>{t('sync.description')}</DialogDescription>
@@ -196,6 +195,7 @@ function SyncDialog({ open, onClose, workspaceId, workspaceName, status }: { ope
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="sync-url">{t('sync.url')}</Label>
               <Input id="sync-url" value={url} onChange={(e) => setUrl(e.target.value)} data-testid="sync-url" />
+              <RelayPicker value={url} onPick={setUrl} />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="sync-room">{t('sync.room')}</Label>
@@ -254,6 +254,49 @@ function AccountLine({ url, user, onMembers, onLogout }: { url: string; user: Re
   )
 }
 
+/** 用過的 Relay（同步來源）：點一下填進位址，可以從清單移除。 */
+function RelayPicker({ value, onPick }: { value: string; onPick: (url: string) => void }) {
+  const t = useT()
+  const [list, setList] = useState(getRelayHistory)
+  if (list.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1" data-testid="relay-history">
+      <span className="text-xs text-muted-foreground">{t('sync.recentRelays')}</span>
+      <ul className="flex max-h-36 flex-col gap-1 overflow-auto" role="listbox" aria-label={t('sync.recentRelays')}>
+        {list.map((u) => {
+          const selected = u === value.trim()
+          return (
+            <li key={u} className="group flex items-center gap-1 rounded-md border pr-1 aria-selected:border-primary aria-selected:bg-accent" role="option" aria-selected={selected}>
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+                onClick={() => onPick(u)}
+                data-testid="relay-history-item"
+              >
+                <Server className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">{u}</span>
+              </button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t('sync.forgetRelay', { url: u })}
+                onClick={() => {
+                  forgetRelay(u)
+                  setList(getRelayHistory())
+                }}
+                data-testid="relay-history-forget"
+              >
+                <X />
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 function Field({ label, value, copy, testId }: { label: string; value: string; copy?: boolean; testId?: string }) {
   const t = useT()
   return (
@@ -287,7 +330,7 @@ function Field({ label, value, copy, testId }: { label: string; value: string; c
 export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: () => void; onJoin: (name: string, config: SyncConfig) => Promise<void> }) {
   const t = useT()
   const { host } = useHost()
-  const [input, setInput] = useState(lastUrl)
+  const [input, setInput] = useState(lastRelay)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [invite, setInvite] = useState<RelayInvite | null>(null)
@@ -299,7 +342,7 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
   useEffect(() => {
     if (open) {
       setName('')
-      setInput(lastUrl())
+      setInput(lastRelay())
       setRoom('')
     }
   }, [open])
@@ -349,7 +392,7 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
       }
       if (!target) return
       await onJoin(name.trim() || target.name || t('sync.unnamedRoom'), { url, room: target.id })
-      localStorage.setItem(LAST_URL_KEY, url)
+      rememberRelay(url)
       onClose()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
@@ -362,7 +405,7 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
   const canJoin = signedIn && (code ? !!invite?.roomId : !!room)
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent data-testid="join-dialog">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md" data-testid="join-dialog">
         <DialogHeader>
           <DialogTitle>{t('sync.joinTitle')}</DialogTitle>
           <DialogDescription>{t('sync.joinDescription')}</DialogDescription>
@@ -371,6 +414,7 @@ export function JoinDialog({ open, onClose, onJoin }: { open: boolean; onClose: 
           <Label htmlFor="join-url">{t('sync.joinLink')}</Label>
           <Input id="join-url" autoFocus value={input} onChange={(e) => setInput(e.target.value)} data-testid="join-url" />
           <p className="text-xs text-muted-foreground">{t('sync.joinLinkHint')}</p>
+          <RelayPicker value={url ?? ''} onPick={setInput} />
         </div>
         {invite && (
           <p className="text-sm" data-testid="join-invite-info">
