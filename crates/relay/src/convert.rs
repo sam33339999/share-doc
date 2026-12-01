@@ -39,6 +39,9 @@ pub fn routes() -> Router<Arc<Relay>> {
         .route("/api/rooms/{room}/e2ee", get(room_keys))
         .route("/api/rooms/{room}/e2ee/wrap", post(wrap_keys))
         .route("/api/rooms/{room}/e2ee/rotate", post(rotate))
+        .route("/api/rooms/{room}/e2ee/index", put(put_index))
+        .route("/api/rooms/{room}/e2ee/guests", get(guests))
+        .route("/api/rooms/{room}/e2ee/guests/{user}", post(put_guest_keys))
         .route("/api/rooms/{room}/e2ee/begin", post(begin))
         .route("/api/rooms/{room}/e2ee/staging", get(staging))
         .route("/api/rooms/{room}/e2ee/staging/docs/{doc}", put(stage_doc))
@@ -117,21 +120,36 @@ async fn rotate(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room):
     authed(relay, &headers, move |r, user| r.accounts.rotate(&room, &user, b.generation, &b.keys).map(|_| json!({}))).await
 }
 
+async fn put_index(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>, Json(b): Json<Vec<crate::keys::IndexIn>>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.put_index(&room, &user, &b).map(|_| json!({}))).await
+}
+
+async fn guests(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(room): Path<String>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.guests(&room, &user)).await
+}
+
+#[derive(Deserialize)]
+struct GuestKeysBody {
+    public: String,
+    items: Vec<crate::keys::ItemIn>,
+}
+
+async fn put_guest_keys(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, target)): Path<(String, String)>, Json(b): Json<GuestKeysBody>) -> Response {
+    authed(relay, &headers, move |r, user| r.accounts.put_guest_keys(&room, &user, &target, &b.public, &b.items).map(|_| json!({}))).await
+}
+
 // ── 轉換 ──
 
 fn staging_path(relay: &Relay, room: &str) -> std::path::PathBuf {
     relay.data_dir().join(format!("{room}.staging"))
 }
 
-/// 擁有者、而且還是明文、沒有單篇分享。
+/// 擁有者、而且還是明文。
 fn require_convertible(r: &Relay, room: &str, user: &User) -> Result<(), AuthError> {
     check_room(room)?;
     r.accounts.require(room, user, Role::Owner)?;
     if r.accounts.generation(room)? > 0 {
         return Err(fail("already-e2ee", "這個工作區已經開啟端對端加密"));
-    }
-    if r.accounts.has_grants(room)? {
-        return Err(fail("has-shares", "這個工作區有單篇分享。端對端加密的工作區還不能分享單頁，請先取消分享"));
     }
     Ok(())
 }

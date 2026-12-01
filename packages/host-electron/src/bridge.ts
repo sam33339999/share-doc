@@ -95,6 +95,8 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(m)) throw new TypeError(`不支援的 method：${m}`)
       return backend.relayCall(str(args[0], 'url'), m as 'GET', str(args[2], 'path'), args[3])
     }
+    case 'relaySharedNodes':
+      return backend.relaySharedNodes()
     case 'e2eeStatus':
       return backend.e2eeStatus(str(args[0], 'url'))
     case 'e2eeSetup':

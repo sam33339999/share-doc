@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::{self, AccountKeys, Key, PublicKeys};
 use crate::e2ee::{self, Session};
 use crate::sync::{Message, Outcome, Received};
+use std::collections::HashMap;
+
 use crate::{Error, Result, Workspace};
 
 pub fn unb64(s: &str) -> Result<Vec<u8>> {
@@ -35,6 +37,54 @@ pub struct RoomKeysJson {
     pub mine: Vec<WrappedJson>,
     #[serde(default)]
     pub signers: Vec<SignerJson>,
+    /// 訪客：包給自己的文件和圖片金鑰。
+    #[serde(default)]
+    pub guest: Vec<GuestItemJson>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GuestItemJson {
+    pub public: String,
+    pub item: String,
+    pub wrapped: String,
+}
+
+/// Relay 的 `GET /api/rooms/{room}/e2ee/guests`：每位訪客的公鑰、分享給他的節點、已經包給他的 item。
+#[derive(Debug, Deserialize)]
+pub struct GuestJson {
+    #[serde(rename = "userId")]
+    pub user_id: String,
+    /// 還沒設定帳號金鑰的訪客沒有公鑰，先跳過。
+    pub public: Option<String>,
+    pub grants: Vec<String>,
+    #[serde(default)]
+    pub has: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GuestWrap {
+    #[serde(rename = "userId")]
+    pub user_id: String,
+    pub public: String,
+    pub items: Vec<ItemWrap>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ItemWrap {
+    pub item: String,
+    pub wrapped: String,
+}
+
+/// 權限索引的一個節點（`PUT /api/rooms/{room}/e2ee/index`）。
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct IndexEntry {
+    pub id: String,
+    pub parent: String,
+    /// folder / note / database / row
+    pub kind: String,
+    /// 加密的 `{title, order}`（base64；資料列沒有）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +106,8 @@ pub struct SyncEngine {
     session: Option<Session>,
     /// 最近一次 Access 的角色可不可以寫（E2EE 的 session 晚一點才建立，先記著）。
     can_write: bool,
+    /// 單篇權限可以編輯的文件。
+    writable: Vec<String>,
 }
 
 /// 還沒拿到目前這一代的金鑰（還沒有人包給自己）。JS 據此顯示「等其他成員上線把金鑰給你」。
@@ -72,8 +124,10 @@ impl SyncEngine {
         match (&mut self.session, msg) {
             (_, Message::Access { role, docs }) => {
                 self.can_write = role == "owner" || role == "editor";
+                self.writable = docs.iter().filter(|(_, r)| r == "owner" || r == "editor").map(|(d, _)| d.clone()).collect();
                 if let Some(s) = &mut self.session {
                     s.set_can_write(self.can_write);
+                    s.set_writable(self.writable.clone());
                 }
                 Ok(Received::Access { role, docs })
             }
@@ -96,22 +150,25 @@ impl SyncEngine {
         let keys: RoomKeysJson = serde_json::from_str(keys).map_err(|e| Error::Invalid(format!("金鑰資訊格式錯誤：{e}")))?;
         let mut s = Session::new(room, me, account, state);
         let mine = b64(&public.to_bytes());
-        for w in keys.mine.iter().filter(|w| w.public == mine) {
-            // 有一把壞掉的不要擋住其他的
-            let _ = s.open_workspace_key(w.generation, &unb64(&w.wrapped)?);
-        }
-        for sg in &keys.signers {
-            if let Ok(k) = PublicKeys::from_bytes(&unb64(&sg.public)?) {
-                s.add_signer(&sg.user_id, k);
-            }
-        }
-        if s.workspace_key(keys.generation).is_none() {
+        let guest_items = add_keys(&mut s, &mine, &keys)?;
+        // 成員要有目前這一代的工作區金鑰；訪客至少要有一份文件的金鑰
+        if s.workspace_key(keys.generation).is_none() && guest_items == 0 {
             return Err(Error::Invalid(NO_KEY.into()));
         }
         s.set_can_write(self.can_write);
+        s.set_writable(self.writable.clone());
         let generation = s.generation();
         self.session = Some(s);
         Ok(generation)
+    }
+
+    /// 重新拿到金鑰資訊（定期檢查時）：加入新的工作區金鑰、訪客的文件金鑰、成員的公鑰。回傳新的訪客 item 數
+    /// （訪客拿到新的文件金鑰時要重新連線，讓 Relay 再送一次剛才解不開的內容）。
+    pub fn refresh_keys(&mut self, keys: &str) -> Result<u32> {
+        let keys: RoomKeysJson = serde_json::from_str(keys).map_err(|e| Error::Invalid(format!("金鑰資訊格式錯誤：{e}")))?;
+        let s = self.session.as_mut().ok_or_else(|| Error::Invalid("還沒有開始 E2EE 的同步".into()))?;
+        let mine = b64(&s.public().to_bytes());
+        add_keys(s, &mine, &keys)
     }
 
     pub fn stop_e2ee(&mut self) {
@@ -175,25 +232,155 @@ impl SyncEngine {
         self.session.as_ref().map(Session::generations).unwrap_or_default()
     }
 
-    /// E2EE 工作區的 blob 在 Relay 上的 ID（命名金鑰固定用第 1 代）。
+    /// E2EE 工作區的 blob 在 Relay 上的 ID（命名金鑰固定用第 1 代；訪客用包給他的）。
     pub fn blob_relay_id(&self, plain_id: &str) -> Result<String> {
-        let k = self.workspace_key(1).ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
-        Ok(e2ee::blob_relay_id(&k, plain_id))
+        let s = self.session.as_ref().ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        if let Some(k) = s.workspace_key(1) {
+            return Ok(e2ee::blob_relay_id(&k, plain_id));
+        }
+        s.guest_blob(plain_id).map(|(rid, _)| rid.clone()).ok_or_else(|| Error::Invalid(format!("{NO_KEY}：沒有這張圖的金鑰")))
     }
 
-    /// 用目前這一代的金鑰加密 blob。
+    /// 用目前這一代的金鑰加密 blob（訪客不能上傳新的圖片：沒有工作區的命名金鑰）。
     pub fn seal_blob(&self, plain_id: &str, data: &[u8]) -> Result<Vec<u8>> {
         let s = self.session.as_ref().ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
         let g = s.generation();
-        let k = s.workspace_key(g).ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        let k = s.workspace_key(g).ok_or_else(|| Error::Invalid("訪客不能在端對端加密的工作區上傳圖片".into()))?;
         Ok(e2ee::seal_blob(&k, g, plain_id, data))
     }
 
     /// 解開 blob（加密時綁定了 `plain_id`，搬到別的 ID 會解不開；內容雜湊由存進本地時驗證）。
     pub fn open_blob(&self, plain_id: &str, sealed: &[u8]) -> Result<Vec<u8>> {
         let s = self.session.as_ref().ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
-        e2ee::open_blob(|g| s.workspace_key(g), plain_id, sealed)
+        if s.is_member() {
+            return e2ee::open_blob(|g| s.workspace_key(g), plain_id, sealed);
+        }
+        let keys = s.guest_blob(plain_id).map(|(_, k)| k.clone()).unwrap_or_default();
+        e2ee::open_blob_keyed(|g| keys.get(&g).copied(), plain_id, sealed)
     }
+
+    /// 權限索引（成員）：檔案樹的節點和資料庫的列，節點附上加密的標題和排序。回傳 `{hash, entries}`。
+    pub fn index(&self, ws: &mut Workspace) -> Result<String> {
+        use crate::schema::{read_nodes, row_ids, NodeKind, WORKSPACE_DOC};
+        let s = self.session.as_ref().filter(|s| s.is_member()).ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        let mut out = vec![];
+        let nodes = read_nodes(ws.doc(WORKSPACE_DOC)?);
+        let existing: std::collections::HashSet<String> = ws.list_docs()?.into_iter().collect();
+        for n in &nodes {
+            let kind = match n.kind {
+                NodeKind::Folder => "folder",
+                NodeKind::Note => "note",
+                NodeKind::Database => "database",
+            };
+            let meta = serde_json::json!({ "title": n.title, "order": n.order }).to_string();
+            out.push(IndexEntry { id: n.id.clone(), parent: n.parent.clone(), kind: kind.into(), meta: Some(b64(&s.seal_meta(&n.id, meta.as_bytes())?)) });
+            if n.kind == NodeKind::Database && existing.contains(&n.id) {
+                for row in row_ids(ws.doc(&n.id)?) {
+                    out.push(IndexEntry { id: row, parent: n.id.clone(), kind: "row".into(), meta: None });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        // 標題每次加密都不一樣（隨機 nonce），呼叫端用明文算的 hash 判斷有沒有變（hash 不會送出去）
+        let mut plain: Vec<(&str, &str, &str, &str)> = nodes.iter().map(|n| (n.id.as_str(), n.parent.as_str(), n.title.as_str(), n.order.as_str())).collect();
+        plain.sort();
+        let rows: Vec<(&str, &str)> = out.iter().filter(|e| e.kind == "row").map(|e| (e.id.as_str(), e.parent.as_str())).collect();
+        let hash = crate::blob::blob_id(serde_json::to_string(&(plain, rows)).expect("JSON").as_bytes());
+        Ok(serde_json::json!({ "hash": hash, "entries": out }).to_string())
+    }
+
+    /// 解開索引裡的標題和排序（訪客的側欄；成員也能用），回傳 `{title, order}` 的 JSON。
+    pub fn open_meta(&self, doc: &str, meta: &str) -> Result<String> {
+        let s = self.session.as_ref().ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        String::from_utf8(s.open_meta(doc, &unb64(meta)?)?).map_err(|_| Error::Invalid("標題格式錯誤".into()))
+    }
+
+    /// 成員：依本地的檔案樹算出每位訪客該拿到、但還沒拿到的金鑰，包好回傳（`guests` 是 Relay 的訪客清單）。
+    pub fn guest_wraps(&self, ws: &mut Workspace, guests: &str) -> Result<String> {
+        use crate::schema::{read_nodes, row_ids, NodeKind, WORKSPACE_DOC};
+        let s = self.session.as_ref().filter(|s| s.is_member()).ok_or_else(|| Error::Invalid(NO_KEY.into()))?;
+        let guests: Vec<GuestJson> = serde_json::from_str(guests).map_err(|e| Error::Invalid(format!("訪客清單格式錯誤：{e}")))?;
+        let g = s.generation();
+        let gens = s.generations();
+        let nodes = read_nodes(ws.doc(WORKSPACE_DOC)?);
+        let existing: std::collections::HashSet<String> = ws.list_docs()?.into_iter().collect();
+        let mut kids: HashMap<&str, Vec<&crate::schema::NodeInfo>> = HashMap::new();
+        for n in &nodes {
+            kids.entry(n.parent.as_str()).or_default().push(n);
+        }
+        let first = s.workspace_key(1);
+        let mut out = vec![];
+        for guest in guests {
+            let Some(public) = guest.public else { continue };
+            let Ok(pk) = PublicKeys::from_bytes(&unb64(&public)?) else { continue };
+            // 分享的節點和底下的所有節點、資料庫的列
+            let mut docs = std::collections::BTreeSet::new();
+            let mut stack: Vec<&crate::schema::NodeInfo> = nodes.iter().filter(|n| guest.grants.contains(&n.id)).collect();
+            while let Some(n) = stack.pop() {
+                if !docs.insert(n.id.clone()) {
+                    continue;
+                }
+                if n.kind == NodeKind::Database && existing.contains(&n.id) {
+                    docs.extend(row_ids(ws.doc(&n.id)?));
+                }
+                stack.extend(kids.get(n.id.as_str()).into_iter().flatten().copied());
+            }
+            let mut blobs = std::collections::HashSet::new();
+            for d in &docs {
+                if existing.contains(d) {
+                    crate::gc::doc_blob_ids(ws.doc(d)?, &mut blobs);
+                }
+            }
+            let has: std::collections::HashSet<&str> = guest.has.iter().map(String::as_str).collect();
+            let mut items = vec![];
+            for d in &docs {
+                let item = e2ee::item_name(g, &format!("doc:{d}"));
+                if has.contains(item.as_str()) {
+                    continue;
+                }
+                let keys = gens.iter().filter_map(|gg| s.workspace_key(*gg).map(|wk| (*gg, crypto::doc_key(&wk, *gg, d)))).collect();
+                let bundle = e2ee::GuestBundle { keys, relay: None };
+                items.push(ItemWrap { item, wrapped: b64(&crypto::seal(&pk, &serde_json::to_vec(&bundle).expect("JSON"))) });
+            }
+            let mut blobs: Vec<String> = blobs.into_iter().collect();
+            blobs.sort();
+            for b in blobs {
+                let item = e2ee::item_name(g, &format!("blob:{b}"));
+                let Some(first) = first else { break };
+                if has.contains(item.as_str()) {
+                    continue;
+                }
+                let keys = gens.iter().filter_map(|gg| s.workspace_key(*gg).map(|wk| (*gg, e2ee::blob_key(&wk, *gg, &b)))).collect();
+                let bundle = e2ee::GuestBundle { keys, relay: Some(e2ee::blob_relay_id(&first, &b)) };
+                items.push(ItemWrap { item, wrapped: b64(&crypto::seal(&pk, &serde_json::to_vec(&bundle).expect("JSON"))) });
+            }
+            if !items.is_empty() {
+                out.push(GuestWrap { user_id: guest.user_id, public, items });
+            }
+        }
+        Ok(serde_json::to_string(&out).expect("JSON 編碼不會失敗"))
+    }
+}
+
+/// 把金鑰資訊裡包給自己（`mine` 是自己公鑰的 base64）的東西加進 session，回傳新的訪客 item 數。
+fn add_keys(s: &mut Session, mine: &str, keys: &RoomKeysJson) -> Result<u32> {
+    for w in keys.mine.iter().filter(|w| w.public == mine) {
+        // 有一把壞掉的不要擋住其他的
+        let _ = s.open_workspace_key(w.generation, &unb64(&w.wrapped)?);
+    }
+    for sg in &keys.signers {
+        if let Ok(k) = PublicKeys::from_bytes(&unb64(&sg.public)?) {
+            s.add_signer(&sg.user_id, k);
+        }
+    }
+    let mut new = 0;
+    for it in keys.guest.iter().filter(|w| w.public == mine) {
+        if s.open_guest_item(&it.item, &unb64(&it.wrapped)?).unwrap_or(false) {
+            new += 1;
+        }
+    }
+    s.set_generation(keys.generation);
+    Ok(new)
 }
 
 // ───────────────────────────── 金鑰管理 ─────────────────────────────

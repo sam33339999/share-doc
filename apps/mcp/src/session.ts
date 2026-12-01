@@ -3,7 +3,7 @@
 // 組法跟桌面版一樣（DesktopBackend → dispatch → createElectronHost），只是不經過 Electron IPC，
 // 所以同步、正本（SQLite）、搜尋、資料庫查詢都用同一套程式。
 import { mkdirSync } from 'node:fs'
-import { DocRegistry, Presence, relayOrigin, type Host, type PresenceUser, type RelaySharedNode, type SyncStatus } from '@share-doc/host-api'
+import { DocRegistry, Presence, relayOrigin, type Host, type PresenceUser, type SyncStatus } from '@share-doc/host-api'
 import { DesktopBackend, MemorySecrets, relayTokenKey } from '@share-doc/host-electron/backend'
 import { dispatch } from '@share-doc/host-electron/bridge'
 import { createElectronHost } from '@share-doc/host-electron/renderer'
@@ -113,7 +113,7 @@ export class Session {
     if (!s.guest) return []
     const rev = s.accessRev ?? 0
     if (this.shared?.rev === rev) return this.shared.nodes
-    const r = await this.host.relayCall<RelaySharedNode[]>(this.opts.relay, 'GET', `/api/rooms/${encodeURIComponent(this.opts.room)}/shared`)
+    const r = await this.host.relaySharedNodes()
     const nodes = r.ok ? r.data.map((n) => ({ id: n.id, kind: n.kind, title: n.title, parent: n.parent, order: n.order, trashed: false, created: 0 })) : (this.shared?.nodes ?? [])
     this.shared = { rev, nodes }
     return nodes

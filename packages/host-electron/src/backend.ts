@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type E2eeAccountStatus, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus,
+  type Backlink, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
@@ -182,6 +182,7 @@ export class DesktopBackend {
   pushUpdate(docId: string, update: Uint8Array) {
     this.ws().applyUpdate(docId, Buffer.from(update.buffer, update.byteOffset, update.byteLength))
     this.sync?.pushLocal(docId, update)
+    if (this.syncState.e2ee) this.e2ee?.touched()
     this.mirror?.schedule()
     this.github?.schedule()
   }
@@ -350,6 +351,17 @@ export class DesktopBackend {
     }
   }
 
+  /** 訪客：分享給自己的頁面（E2EE 的工作區在這裡解開標題）。 */
+  async relaySharedNodes(): Promise<RelayResult<RelaySharedNode[]>> {
+    const c = this.getSyncConfig()
+    if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步' }
+    if (this.syncState.e2ee && this.e2ee) {
+      const e2ee = this.e2ee
+      return this.result(() => e2ee.sharedNodes())
+    }
+    return this.accounts.call<RelaySharedNode[]>(c.url, 'GET', `/api/rooms/${encodeURIComponent(c.room)}/shared`)
+  }
+
   e2eeStatus(url: string): Promise<RelayResult<E2eeAccountStatus>> {
     return this.result(() => this.e2eeAccounts.status(url))
   }
@@ -474,6 +486,10 @@ export class DesktopBackend {
       blobRelayId: (id) => ws.e2eeBlobRelayId(id),
       sealBlob: (id, data) => new Uint8Array(ws.e2eeSealBlob(id, buf(data))),
       openBlob: (id, sealed) => new Uint8Array(ws.e2eeOpenBlob(id, buf(sealed))),
+      refreshKeys: (keys) => ws.e2eeRefreshKeys(keys),
+      index: () => ws.e2eeIndex(),
+      guestWraps: (guests) => ws.e2eeGuestWraps(guests),
+      openMeta: (doc, meta) => ws.e2eeOpenMeta(doc, meta),
     }
     // E2EE 的同步狀態（收到第幾筆、哪些文件有沒送出的修改）存在工作區資料夾
     const statePath = join(dir, 'e2ee-state.json')
@@ -489,6 +505,13 @@ export class DesktopBackend {
         renameSync(`${statePath}.tmp`, statePath)
       },
       secret: this.opts.e2eeKey ? () => this.opts.e2eeKey ?? null : undefined,
+      // 訪客拿到新的文件金鑰：重新連線，Relay 會再送一次剛才解不開的內容
+      onNewKeys: () =>
+        setTimeout(() => {
+          if (this.e2ee !== e2ee) return
+          this.stopSync()
+          this.startSync()
+        }, 0),
     })
     this.e2ee = e2ee
     const cipher: BlobCipher = {

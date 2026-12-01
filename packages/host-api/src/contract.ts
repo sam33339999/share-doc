@@ -656,6 +656,47 @@ export function runSyncContract(name: string, makeHost: () => Promise<Host>, rel
       for (const d of [a, b, c]) await d.host.setSyncConfig(null)
     }, 60_000)
 
+    it('端對端加密的單篇分享：訪客只拿到分享那一頁的金鑰（含圖片），看得到標題、可以編輯；沒分享的收不到', async () => {
+      const url = relayUrl()
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9, 9])
+      const a = await device()
+      await addNote(a.reg, 'n1', '分享給訪客的')
+      await addNote(a.reg, 'n2', '不分享的')
+      await a.connect()
+      await a.online()
+      const img = await a.host.putBlob(png, 'image/png')
+      ;(await a.reg.acquire('n1')).getText('body').insert(0, `![](blob:${img.id})`)
+      await a.reg.flush()
+      expect((await a.host.e2eeSetup(url)).ok).toBe(true)
+      await a.online()
+      expect((await a.host.e2eeEnable()).ok).toBe(true)
+      await until(() => a.statuses.at(-1)?.state === 'online' && a.statuses.at(-1)?.e2ee === 1, 'A 用 E2EE 連上', 15000)
+
+      // 訪客 G：自己的帳號、設定好金鑰；A 分享 n1（可以編輯）
+      const g = await device({ room: a.ws.id })
+      expect((await g.host.e2eeSetup(url)).ok).toBe(true)
+      const share = await a.host.relayCall(url, 'POST', `/api/rooms/${a.ws.id}/docs/n1/share`, { email: g.account.email, role: 'editor' })
+      expect(share.ok, share.ok ? '' : share.message).toBe(true)
+      // A 的 App 檢查時（連上時、之後定期）上傳權限索引、把 n1 和圖片的金鑰包給 G
+      await a.host.setSyncConfig(null)
+      await a.connect()
+      await until(async () => {
+        const r = await a.host.relayCall<{ has: string[] }[]>(url, 'GET', `/api/rooms/${a.ws.id}/e2ee/guests`)
+        return r.ok && r.data[0]?.has.some((i) => i.endsWith(':doc:n1')) === true && r.data[0].has.some((i) => i.includes(':blob:'))
+      }, 'A 把金鑰包給 G', 15000)
+
+      await g.connect()
+      await until(() => g.statuses.at(-1)?.state === 'online' && g.statuses.at(-1)?.guest === true && g.statuses.at(-1)?.e2ee === 1, 'G 以訪客連上', 15000)
+      await until(async () => (await text(g.reg, 'n1')).includes('分享給訪客的'), 'G 收到 n1')
+      expect(await text(g.reg, 'n2')).toBe('')
+      const nodes = await g.host.relaySharedNodes()
+      expect(nodes.ok && nodes.data.map((n) => [n.id, n.title])).toEqual([['n1', 'n1']])
+      expect((await g.host.getBlob(img.id))?.data).toEqual(png)
+      ;(await g.reg.acquire('n1')).getText('body').insert(0, '[G]')
+      await until(async () => (await text(a.reg, 'n1')).startsWith('[G]'), 'A 收到 G 的修改')
+      for (const d of [a, g]) await d.host.setSyncConfig(null)
+    }, 60_000)
+
     it('拒絕不合法的設定', async () => {
       const a = await device()
       await expect(a.host.setSyncConfig({ url: 'http://127.0.0.1:1', room: 'r' })).rejects.toThrow(/ws/)

@@ -52,6 +52,7 @@ function fakeHost() {
     relayLogout: async () => {},
     relayCall: async () => ({ ok: false, code: 'x', message: '' }),
     e2eeStatus: async () => ({ ok: false, code: 'x', message: '' }),
+    relaySharedNodes: async () => ({ ok: false, code: 'x', message: '' }),
     e2eeSetup: async () => ({ ok: false, code: 'x', message: '' }),
     e2eeRestore: async () => ({ ok: false, code: 'x', message: '' }),
     e2eeEnable: async () => ({ ok: false, code: 'x', message: '' }),

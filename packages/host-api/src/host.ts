@@ -5,7 +5,7 @@ import type { GifThumbsMeta } from './generated/GifThumbsMeta'
 import type { SearchHit } from './generated/SearchHit'
 import type { ViewResult } from './generated/ViewResult'
 import type {
-  Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, RegisterInput, RelayResult, RelayUser, SyncConfig, SyncStatus, WorkspaceInfo,
+  Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, RelaySharedNode, GitHubConfig, GitHubPushResult, GitHubSettings, Platform, RegisterInput, RelayResult, RelayUser, SyncConfig, SyncStatus, WorkspaceInfo,
 } from './types'
 
 /**
@@ -91,6 +91,8 @@ export interface Host {
   relayLogout(url: string): Promise<void>
   /** 帶登入 token 呼叫 Relay 的 API（`/api/...`，JSON）。 */
   relayCall<T>(url: string, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<RelayResult<T>>
+  /** 訪客：目前的工作區分享給自己的頁面（`/api/rooms/{room}/shared`；端對端加密的工作區在這裡解開標題）。 */
+  relaySharedNodes(): Promise<RelayResult<RelaySharedNode[]>>
 
   // ── 端對端加密（E2EE；私鑰只放在 Host 端，UI 拿不到） ──
   /** 這台 Relay 上自己的帳號金鑰設定好了沒、這台裝置有沒有。 */

@@ -13,7 +13,6 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::access::Access;
 use crate::auth::{AuthError, Registration, Role, User};
 use crate::{signed_in, Relay};
 
@@ -273,7 +272,7 @@ async fn shared_nodes(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(
         if role.is_some() {
             return Ok(json!([]));
         }
-        let access = r.with_tree(&room, |ws| Access::compute(ws, role, &grants)).map_err(|e| AuthError { code: "internal", message: e })?;
+        let access = r.access_of(&room, role, &grants).map_err(|e| AuthError { code: "internal", message: e })?;
         Ok(json!(access.shared_nodes()))
     })
     .await
@@ -281,11 +280,7 @@ async fn shared_nodes(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path(
 
 /// 要分享的節點一定要在檔案樹裡（不能拿任意 ID 去分享）。
 fn require_node(r: &Relay, room: &str, doc: &str) -> Result<(), AuthError> {
-    r.accounts.forbid_guests(room)?;
-    match r.node(room, doc) {
-        Some(_) => Ok(()),
-        None => Err(AuthError { code: "not-found", message: "找不到這一頁".into() }),
-    }
+    if r.has_node(room, doc) { Ok(()) } else { Err(AuthError { code: "not-found", message: "找不到這一頁".into() }) }
 }
 
 async fn doc_shares(State(relay): State<Arc<Relay>>, headers: HeaderMap, Path((room, doc)): Path<(String, String)>) -> Response {

@@ -33,6 +33,22 @@ CREATE TABLE IF NOT EXISTS room_keys (
   wrapped BLOB NOT NULL,
   PRIMARY KEY (room, generation, public)
 );
+CREATE TABLE IF NOT EXISTS e2ee_index (
+  room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  doc TEXT NOT NULL,
+  parent TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  meta BLOB,
+  PRIMARY KEY (room, doc)
+);
+CREATE TABLE IF NOT EXISTS guest_keys (
+  room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public BLOB NOT NULL,
+  item TEXT NOT NULL,
+  wrapped BLOB NOT NULL,
+  PRIMARY KEY (room, public, item)
+);
 ";
 
 pub(crate) fn migrate(conn: &Connection) -> Result<(), String> {
@@ -130,8 +146,45 @@ pub struct RoomKeys {
     pub mine: Vec<WrappedKey>,
     /// 目前的成員和他們現在的公鑰（包括 token 的），App 用來補包、換金鑰。
     pub holders: Vec<Holder>,
-    /// 驗證簽章用：成員和曾經拿過這個工作區金鑰的人，所有用過的公鑰。
+    /// 驗證簽章用：成員、訪客，和曾經拿過這個工作區金鑰的人，所有用過的公鑰。
     pub signers: Vec<Signer>,
+    /// 訪客：包給自己的文件和圖片金鑰（v0.15）。
+    pub guest: Vec<GuestItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GuestItem {
+    pub public: String,
+    pub item: String,
+    pub wrapped: String,
+}
+
+/// 訪客（不是成員、只有單篇權限的人）：成員的 App 依此把金鑰包給他。
+#[derive(Debug, Clone, Serialize)]
+pub struct GuestInfo {
+    #[serde(rename = "userId")]
+    pub user_id: String,
+    /// 他現在的帳號公鑰；還沒設定時是 null。
+    pub public: Option<String>,
+    /// 分享給他的節點。
+    pub grants: Vec<String>,
+    /// 已經包給他現在的公鑰的 item。
+    pub has: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct IndexIn {
+    pub id: String,
+    pub parent: String,
+    pub kind: String,
+    #[serde(default)]
+    pub meta: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ItemIn {
+    pub item: String,
+    pub wrapped: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -206,7 +259,10 @@ impl Accounts {
 
     /// E2EE 的金鑰資訊（成員才能看）。
     pub fn room_keys(&self, room: &str, user: &User) -> R<RoomKeys> {
-        self.require(room, user, Role::Viewer)?;
+        let member = self.role(room, user)?.is_some();
+        if !member && self.grants_for(room, &user.id)?.is_empty() {
+            return Err(AuthError::new("forbidden", "你不是這個工作區的成員"));
+        }
         let conn = self.db();
         let (generation, rotate): (u32, bool) = conn.query_row("SELECT generation, rotate FROM rooms WHERE id = ?1", [room], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
         let mut st = conn
@@ -214,6 +270,12 @@ impl Accounts {
             .map_err(db_err)?;
         let mine = st
             .query_map([room, &user.id], |r| Ok(WrappedKey { generation: r.get(0)?, public: b64(&r.get::<_, Vec<u8>>(1)?), wrapped: b64(&r.get::<_, Vec<u8>>(2)?) }))
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        let mut st = conn.prepare("SELECT public, item, wrapped FROM guest_keys WHERE room = ?1 AND user_id = ?2 ORDER BY item").map_err(db_err)?;
+        let guest = st
+            .query_map([room, &user.id], |r| Ok(GuestItem { public: b64(&r.get::<_, Vec<u8>>(0)?), item: r.get(1)?, wrapped: b64(&r.get::<_, Vec<u8>>(2)?) }))
             .map_err(db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
@@ -236,7 +298,8 @@ impl Accounts {
         let mut st = conn
             .prepare(
                 "SELECT DISTINCT uk.user_id, uk.public FROM user_keys uk
-                 WHERE uk.user_id IN (SELECT user_id FROM members WHERE room = ?1 UNION SELECT user_id FROM room_keys WHERE room = ?1)
+                 WHERE uk.user_id IN (SELECT user_id FROM members WHERE room = ?1 UNION SELECT user_id FROM room_keys WHERE room = ?1
+                                      UNION SELECT user_id FROM grants WHERE room = ?1 UNION SELECT user_id FROM guest_keys WHERE room = ?1)
                  ORDER BY uk.user_id, uk.created",
             )
             .map_err(db_err)?;
@@ -245,7 +308,9 @@ impl Accounts {
             .map_err(db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
-        Ok(RoomKeys { generation, rotate: rotate && generation > 0, mine, holders, signers })
+        // 訪客看不到成員清單（只需要驗證簽章用的公鑰）
+        let holders = if member { holders } else { vec![] };
+        Ok(RoomKeys { generation, rotate: rotate && generation > 0 && member, mine, holders, signers, guest })
     }
 
     /// 檢查並寫入包好的金鑰：對象要是目前的成員、公鑰要是他現在的。
@@ -334,17 +399,108 @@ impl Accounts {
         Ok(())
     }
 
-    /// E2EE 的 room 不能分享單頁給訪客（v0.15 才做）。
-    pub(crate) fn forbid_guests(&self, room: &str) -> R<()> {
-        if self.generation(room)? > 0 {
-            return Err(AuthError::new("e2ee-no-share", "端對端加密的工作區還不能分享單頁，請改用邀請成員"));
+    /// 上傳權限索引（可以編輯以上的成員；整份換掉）。連線中的人重新計算能存取的文件。
+    pub fn put_index(&self, room: &str, user: &User, entries: &[IndexIn]) -> R<()> {
+        self.require(room, user, Role::Editor)?;
+        if entries.len() > 1_000_000 {
+            return Err(AuthError::new("bad-index", "索引太大"));
         }
+        let mut conn = self.db();
+        let tx = conn.transaction().map_err(db_err)?;
+        let generation: u32 = tx.query_row("SELECT generation FROM rooms WHERE id = ?1", [room], |r| r.get(0)).map_err(db_err)?;
+        if generation == 0 {
+            return Err(AuthError::new("not-e2ee", "這個工作區沒有開啟端對端加密"));
+        }
+        tx.execute("DELETE FROM e2ee_index WHERE room = ?1", [room]).map_err(db_err)?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO e2ee_index (room, doc, parent, kind, meta) VALUES (?1, ?2, ?3, ?4, ?5)").map_err(db_err)?;
+            for e in entries {
+                if !sd_core::workspace::is_valid_doc_id(&e.id) || !matches!(e.kind.as_str(), "folder" | "note" | "database" | "row") || e.parent.len() > 100 {
+                    return Err(AuthError::new("bad-index", format!("索引的節點格式不對：{}", e.id)));
+                }
+                let meta = e.meta.as_deref().map(|m| unb64(m, "標題")).transpose()?;
+                if meta.as_ref().is_some_and(|m| m.len() > 4096) {
+                    return Err(AuthError::new("bad-index", "標題太長"));
+                }
+                st.execute(params![room, e.id, e.parent, e.kind, meta]).map_err(db_err)?;
+            }
+        }
+        tx.commit().map_err(db_err)?;
+        self.changed(Change::Grants { room: room.into() });
         Ok(())
     }
 
-    /// E2EE 的 room 不能有訪客：已經有單篇分享的 room 不能轉換。
-    pub(crate) fn has_grants(&self, room: &str) -> R<bool> {
-        Ok(self.db().query_row("SELECT 1 FROM grants WHERE room = ?1 LIMIT 1", [room], |_| Ok(())).optional().map_err(db_err)?.is_some())
+    /// 權限索引：(ID, 上層, 種類, 加密的標題)。
+    pub fn index(&self, room: &str) -> R<Vec<(String, String, String, Option<String>)>> {
+        let conn = self.db();
+        let mut st = conn.prepare("SELECT doc, parent, kind, meta FROM e2ee_index WHERE room = ?1").map_err(db_err)?;
+        let rows = st
+            .query_map([room], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<Vec<u8>>>(3)?.map(|m| b64(&m)))))
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        Ok(rows)
+    }
+
+    /// 訪客清單（可以編輯以上的成員看得到，他們的 App 負責把金鑰包給訪客）。
+    pub fn guests(&self, room: &str, user: &User) -> R<Vec<GuestInfo>> {
+        self.require(room, user, Role::Editor)?;
+        let conn = self.db();
+        let mut st = conn
+            .prepare("SELECT DISTINCT g.user_id FROM grants g WHERE g.room = ?1 AND NOT EXISTS (SELECT 1 FROM members m WHERE m.room = g.room AND m.user_id = g.user_id)")
+            .map_err(db_err)?;
+        let ids: Vec<String> = st.query_map([room], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+        let mut out = vec![];
+        for id in ids {
+            let public: Option<Vec<u8>> = conn
+                .query_row("SELECT public FROM user_keys WHERE user_id = ?1 AND label = 'account' AND current = 1", [&id], |r| r.get(0))
+                .optional()
+                .map_err(db_err)?;
+            let mut st = conn.prepare("SELECT doc FROM grants WHERE room = ?1 AND user_id = ?2 ORDER BY doc").map_err(db_err)?;
+            let grants: Vec<String> = st.query_map([room, &id], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+            let has: Vec<String> = match &public {
+                Some(p) => {
+                    let mut st = conn.prepare("SELECT item FROM guest_keys WHERE room = ?1 AND public = ?2").map_err(db_err)?;
+                    st.query_map(params![room, p], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?
+                }
+                None => vec![],
+            };
+            out.push(GuestInfo { user_id: id, public: public.map(|p| b64(&p)), grants, has });
+        }
+        Ok(out)
+    }
+
+    /// 把金鑰包給訪客（可以編輯以上的成員）。對象要是有單篇權限的訪客、公鑰要是他現在的帳號金鑰。
+    pub fn put_guest_keys(&self, room: &str, user: &User, target: &str, public: &str, items: &[ItemIn]) -> R<()> {
+        self.require(room, user, Role::Editor)?;
+        let public = unb64(public, "公鑰")?;
+        let mut conn = self.db();
+        let tx = conn.transaction().map_err(db_err)?;
+        let ok = tx
+            .query_row(
+                "SELECT 1 FROM user_keys uk WHERE uk.user_id = ?2 AND uk.public = ?3 AND uk.label = 'account' AND uk.current = 1
+                 AND EXISTS (SELECT 1 FROM grants g WHERE g.room = ?1 AND g.user_id = ?2)",
+                params![room, target, public],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(db_err)?
+            .is_some();
+        if !ok {
+            return Err(AuthError::new("bad-key", "只能包給有分享頁面的訪客現在的公鑰"));
+        }
+        for it in items {
+            let wrapped = unb64(&it.wrapped, "金鑰")?;
+            if it.item.len() > 200 || wrapped.len() > 64 * 1024 {
+                return Err(AuthError::new("bad-key", "金鑰包太大"));
+            }
+            tx.execute(
+                "INSERT INTO guest_keys (room, user_id, public, item, wrapped) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (room, public, item) DO NOTHING",
+                params![room, target, public, it.item, wrapped],
+            )
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)
     }
 }
 
@@ -385,7 +541,6 @@ mod tests {
         a.enable_e2ee("r1", &owner, &[wrap_for(&owner, &ko, &[1; 32])]).unwrap();
         assert_eq!(a.generation("r1").unwrap(), 1);
         assert!(a.take_changes().contains(&Change::Rekey { room: "r1".into() }));
-        assert!(a.forbid_guests("r1").is_err());
 
         // bob 之後才設定金鑰：holders 裡看得到他還沒拿到，任何成員都能補包
         a.set_account_key(&bob, &b64(&kb.public().to_bytes()), &b64(b"b")).unwrap();

@@ -7,7 +7,7 @@
 // - 轉換：把整個工作區加密後上傳到 Relay 的暫存區，最後一次換上（單向，轉了不能回來）。
 //
 // 金鑰在 JS 裡都是 base64 字串；加解密都在 Rust（napi / wasm）。
-import { relayOrigin, type E2eeAccountStatus, type SyncConfig } from '@share-doc/host-api'
+import { relayOrigin, type E2eeAccountStatus, type RelaySharedNode, type SyncConfig } from '@share-doc/host-api'
 import type { RelayAccounts } from './accounts'
 import { SyncError } from './errors'
 
@@ -23,6 +23,14 @@ export interface E2eeEngine {
   blobRelayId(plainId: string): string
   sealBlob(plainId: string, data: Uint8Array): Uint8Array
   openBlob(plainId: string, sealed: Uint8Array): Uint8Array
+  /** 重新拿到金鑰資訊，回傳新的訪客金鑰數。 */
+  refreshKeys(keys: string): number
+  /** 權限索引 `{hash, entries}` 的 JSON（成員）。 */
+  index(): string
+  /** 依本地的檔案樹把金鑰包給訪客，回傳 `[{userId, public, items}]` 的 JSON。 */
+  guestWraps(guests: string): string
+  /** 解開權限索引裡的標題，回傳 `{title, order}` 的 JSON。 */
+  openMeta(doc: string, meta: string): string
 }
 
 export interface NewAccount {
@@ -62,6 +70,7 @@ interface MyKeys {
 export interface RoomKeys {
   generation: number
   rotate: boolean
+  guest?: { public: string; item: string; wrapped: string }[]
   mine: { generation: number; public: string; wrapped: string }[]
   holders: { userId: string; name: string; email: string; role: string; public: string; label: string; wrapped: boolean }[]
   signers: { userId: string; public: string }[]
@@ -192,6 +201,8 @@ export interface E2eeSessionOptions {
   saveState(state: Uint8Array): void
   /** 用這把私鑰（MCP 的 token 金鑰）而不是帳號金鑰。 */
   secret?: () => string | null
+  /** 訪客拿到新的文件金鑰：重新連線，讓 Relay 再送一次剛才解不開的內容。 */
+  onNewKeys?: () => void
 }
 
 /** 連線期間多久檢查一次要不要補包、換金鑰（新成員設定好金鑰、有人被移除時，不用等誰重新連線）。 */
@@ -204,6 +215,9 @@ export class E2eeSession {
   private me = ''
   private timer: ReturnType<typeof setInterval> | null = null
   private maintaining = false
+  private indexTimer: ReturnType<typeof setTimeout> | null = null
+  /** 上次上傳的權限索引（明文算的 hash）。 */
+  private indexHash = ''
 
   constructor(private readonly opts: E2eeSessionOptions) {
     this.room = opts.config.room
@@ -252,6 +266,28 @@ export class E2eeSession {
   dispose() {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    if (this.indexTimer) clearTimeout(this.indexTimer)
+    this.indexTimer = null
+  }
+
+  /** 本地修改之後（檔案樹、資料庫可能變了）：兩秒內沒有新的修改就更新權限索引。 */
+  touched() {
+    if (this.indexTimer) clearTimeout(this.indexTimer)
+    this.indexTimer = setTimeout(() => {
+      this.indexTimer = null
+      void this.uploadIndex().catch((e) => console.warn('[e2ee] 更新權限索引失敗', e))
+    }, 2000)
+    ;(this.indexTimer as { unref?: () => void }).unref?.()
+  }
+
+  /** 成員：權限索引有變就上傳（Relay 用它決定送哪些密文給訪客）。 */
+  private async uploadIndex() {
+    if (this.opts.engine.generations().length === 0) return // 訪客沒有工作區金鑰
+    const { hash, entries } = JSON.parse(this.opts.engine.index()) as { hash: string; entries: unknown[] }
+    if (hash === this.indexHash) return
+    const r = await this.opts.accounts.call(this.url, 'PUT', this.path('/index'), entries)
+    if (r.ok) this.indexHash = hash
+    else if (r.code !== 'forbidden') throw new SyncError(r.code, r.message) // 只能檢視的成員不能傳，沒關係
   }
 
   /** 存同步狀態（有變的話）。 */
@@ -280,9 +316,17 @@ export class E2eeSession {
     return saved.subarray(head.length)
   }
 
-  /** 把我有的每一代金鑰補包給還沒拿到的成員；擁有者看到 rotate 就換一代。 */
+  /**
+   * 定期檢查：把我有的每一代金鑰補包給還沒拿到的成員；擁有者看到 rotate 就換一代；
+   * 更新權限索引、把金鑰包給訪客。訪客：拿新的文件金鑰。
+   */
   async maintain(): Promise<void> {
     const keys = await this.keys()
+    if (this.opts.engine.generations().length === 0) {
+      // 訪客
+      if (this.opts.engine.refreshKeys(JSON.stringify(keys)) > 0) this.opts.onNewKeys?.()
+      return
+    }
     const missing = keys.holders.filter((h) => !h.wrapped)
     if (missing.length) {
       for (const g of this.opts.engine.generations()) {
@@ -293,7 +337,35 @@ export class E2eeSession {
       }
     }
     const me = keys.holders.find((h) => h.userId === this.me)
-    if (keys.rotate && me?.role === 'owner') await this.rotate(keys)
+    if (keys.rotate && me?.role === 'owner') return this.rotate(keys) // 換完會重連，之後再處理訪客
+    if (me?.role === 'owner' || me?.role === 'editor') {
+      await this.uploadIndex()
+      await this.wrapGuests()
+    }
+  }
+
+  /** 依本地的檔案樹，把訪客該拿到、還沒拿到的金鑰包給他（分享的頁面、底下新增的頁面、用到的圖片、換金鑰之後的新一代）。 */
+  private async wrapGuests() {
+    const guests = fail(await this.opts.accounts.call<unknown[]>(this.url, 'GET', this.path('/guests')))
+    if (!guests.length) return
+    const wraps = JSON.parse(this.opts.engine.guestWraps(JSON.stringify(guests))) as { userId: string; public: string; items: unknown[] }[]
+    for (const w of wraps) {
+      fail(await this.opts.accounts.call(this.url, 'POST', this.path(`/guests/${encodeURIComponent(w.userId)}`), { public: w.public, items: w.items }))
+    }
+  }
+
+  /** 訪客側欄的頁面：E2EE 的工作區標題是加密的，在這裡解開。 */
+  async sharedNodes(): Promise<RelaySharedNode[]> {
+    const nodes = fail(await this.opts.accounts.call<(RelaySharedNode & { meta?: string })[]>(this.url, 'GET', `/api/rooms/${encodeURIComponent(this.room)}/shared`))
+    return nodes.map(({ meta, ...n }) => {
+      if (!meta) return n
+      try {
+        const m = JSON.parse(this.opts.engine.openMeta(n.id, meta)) as { title: string; order: string }
+        return { ...n, title: m.title, order: m.order }
+      } catch {
+        return n // 還沒拿到那一頁的金鑰
+      }
+    })
   }
 
   /** 換一代金鑰：新金鑰包給目前的成員（被移除的人拿不到）。Relay 會斷開所有連線，大家用新金鑰重連。 */

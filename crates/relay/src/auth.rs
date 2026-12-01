@@ -806,7 +806,11 @@ impl Accounts {
 
     pub fn unshare_doc(&self, room: &str, actor: &User, doc: &str, user_id: &str) -> R<()> {
         self.require(room, actor, Role::Owner)?;
-        self.db().execute("DELETE FROM grants WHERE room = ?1 AND doc = ?2 AND user_id = ?3", [room, doc, user_id]).map_err(db_err)?;
+        let conn = self.db();
+        conn.execute("DELETE FROM grants WHERE room = ?1 AND doc = ?2 AND user_id = ?3", [room, doc, user_id]).map_err(db_err)?;
+        // E2EE：他手上有那幾頁的金鑰，換一代
+        crate::keys::mark_rotate(&conn, room)?;
+        drop(conn);
         self.changed(Change::Grants { room: room.into() });
         Ok(())
     }

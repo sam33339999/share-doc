@@ -349,6 +349,32 @@ impl NativeWorkspace {
         self.engine().take_state().map(Into::into)
     }
 
+    /// 重新拿到金鑰資訊（定期檢查時），回傳新的訪客金鑰數。
+    #[napi(js_name = "e2eeRefreshKeys")]
+    pub fn e2ee_refresh_keys(&self, keys: String) -> Result<u32> {
+        self.engine().refresh_keys(&keys).map_err(to_napi)
+    }
+
+    /// 權限索引 `{hash, entries}` 的 JSON（成員）。
+    #[napi(js_name = "e2eeIndex")]
+    pub fn e2ee_index(&self) -> Result<String> {
+        let e = self.engine();
+        e.index(&mut self.ws()).map_err(to_napi)
+    }
+
+    /// 依本地的檔案樹把金鑰包給訪客（`guests` 是 Relay 的訪客清單），回傳要上傳的 JSON。
+    #[napi(js_name = "e2eeGuestWraps")]
+    pub fn e2ee_guest_wraps(&self, guests: String) -> Result<String> {
+        let e = self.engine();
+        e.guest_wraps(&mut self.ws(), &guests).map_err(to_napi)
+    }
+
+    /// 解開權限索引裡的標題，回傳 `{title, order}` 的 JSON。
+    #[napi(js_name = "e2eeOpenMeta")]
+    pub fn e2ee_open_meta(&self, doc: String, meta: String) -> Result<String> {
+        self.engine().open_meta(&doc, &meta).map_err(to_napi)
+    }
+
     /// 有哪幾代的工作區金鑰。
     #[napi(js_name = "e2eeGenerations")]
     pub fn e2ee_generations(&self) -> Vec<u32> {

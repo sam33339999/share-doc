@@ -420,3 +420,50 @@ fn blobs() {
     assert!(open_blob(keys, &"cd".repeat(32), &sealed).is_err(), "搬到別的 ID");
     assert!(open_blob(|_| None, &id, &sealed).is_err());
 }
+
+#[test]
+fn guest_reads_and_writes_only_shared_docs() {
+    let (mut relay, mut a, _) = setup();
+    connect(&mut relay, &mut a, &mut []);
+    live(&mut relay, &mut a, "n1", "分享的", &mut []);
+    live(&mut relay, &mut a, "n2", "沒分享的", &mut []);
+
+    // 訪客：沒有工作區金鑰，只有 n1 的 DK（成員包給他的一包）
+    let gk = AccountKeys::generate();
+    let gpub = gk.public();
+    let mut g = Client { user: "guest".into(), ws: ws(), s: Session::new(ROOM, "guest", gk, b"") };
+    g.s.add_signer("alice", a.s.keys.public());
+    a.s.add_signer("guest", gpub);
+    let bundle = GuestBundle { keys: [(1, crypto::doc_key(&wk(), 1, "n1"))].into(), relay: None };
+    assert!(g.s.open_guest_item("g1:doc:n1", &crypto::seal(&gpub, &serde_json::to_vec(&bundle).unwrap())).unwrap());
+    assert!(!g.s.add_guest_bundle("g1:doc:n1", &bundle), "同一包再加一次不算新的");
+    g.s.set_generation(1);
+    g.s.set_writable(["n1".to_string()]);
+    assert!(!g.s.is_member());
+    assert!(g.s.has_doc_key("n1") && !g.s.has_doc_key("n2"));
+
+    // Relay 只送 n1（權限由 Relay 擋）
+    let pull = g.s.pull(&mut g.ws).unwrap();
+    let Message::Pull { docs } = pull else { panic!() };
+    let out = relay.room.pull(&docs, |d| d == "n1").unwrap();
+    g.handle(out);
+    assert_eq!(g.body("n1"), "分享的");
+    // 送 n2 的密文來也解不開
+    let n2 = relay.room.store.entries_after("n2", 0).unwrap();
+    assert!(g.s.receive(&mut g.ws, Message::Entries { doc: "n2".into(), snapshot: None, entries: n2, pending: 1 }).is_err());
+
+    // 可以編輯 n1：送出；n2 沒有權限、也沒有金鑰：不送（本地的修改不會讓整個同步失敗）
+    let u = type_into(&mut g.ws, "n1", "（訪客）");
+    let push = g.s.local("n1", &u).unwrap().expect("可以編輯的文件要送出");
+    let (reply, broadcast) = relay.handle("guest", push);
+    assert!(matches!(reply[0], Message::Ack { .. }));
+    a.handle(broadcast);
+    assert_eq!(a.body("n1"), "分享的（訪客）");
+    let u = type_into(&mut g.ws, "n2", "x");
+    assert!(g.s.local("n2", &u).unwrap().is_none());
+
+    // 標題：成員加密、訪客解得開分享的那一頁
+    let meta = a.s.seal_meta("n1", br#"{"title":"T"}"#).unwrap();
+    assert_eq!(g.s.open_meta("n1", &meta).unwrap(), br#"{"title":"T"}"#);
+    assert!(g.s.open_meta("n2", &a.s.seal_meta("n2", b"{}").unwrap()).is_err());
+}

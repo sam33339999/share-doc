@@ -49,6 +49,7 @@ export function ShareDialog({ open, onClose, node }: { open: boolean; onClose: (
 }
 
 function ShareDialogBody({ open, onClose, node, config }: { open: boolean; onClose: () => void; node: TreeNode; config: SyncConfig }) {
+  const sync = useSyncStatus()
   const t = useT()
   const { host } = useHost()
   const [shares, setShares] = useState<RelayDocShares | null>(null)
@@ -88,6 +89,11 @@ function ShareDialogBody({ open, onClose, node, config }: { open: boolean; onClo
           <DialogTitle>{t('share.title', { title: node.title || t('note.titlePlaceholder') })}</DialogTitle>
           <DialogDescription>{t('share.description')}</DialogDescription>
         </DialogHeader>
+        {sync.e2ee ? (
+          <p className="text-xs text-muted-foreground" data-testid="share-e2ee-hint">
+            {t('share.e2eeHint')}
+          </p>
+        ) : null}
         <form
           className="flex gap-2"
           onSubmit={(e) => {

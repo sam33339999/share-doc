@@ -243,7 +243,6 @@ async fn convert_then_sync_only_ciphertext() {
     assert!(!dir.path().join("r1.db").exists(), "明文的正本要刪掉");
     assert!(dir.path().join("r1.e2ee.db").exists());
     assert_eq!(api(&url, "POST", "/api/rooms/r1/e2ee/begin", &ta, "").await.0, 400, "不能再轉一次");
-    assert_eq!(api(&url, "POST", "/api/rooms/r1/docs/n1/link", &ta, r#"{"role":"viewer"}"#).await.0, 400, "E2EE 的工作區還不能分享單頁");
 
     // ── 舊版（v2）客戶端被拒絕 ──
     let (mut old, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
@@ -327,4 +326,80 @@ async fn v2_client_still_works_on_plaintext_rooms() {
     assert!(matches!(msgs[1], Message::Access { .. }));
     assert_eq!(msgs.len(), 2, "v2 的客戶端不會收到 Mode");
     assert!(frames.iter().all(|b| b[2] == 2), "v2 的客戶端只看得懂版本 byte 是 2 的訊息");
+}
+
+#[tokio::test]
+async fn guest_sees_only_shared_docs_with_wrapped_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _stop) = start(dir.path()).await;
+    let (ta, ida) = signup(&url, "a@example.com").await;
+    let (tg, idg) = signup(&url, "g@example.com").await;
+    let png = b"\x89PNG".to_vec();
+    assert_eq!(raw(&url, "PUT", &format!("/blob/r1/{}", sd_core::blob::blob_id(&png)), &ta, &png).await.0, 204);
+    let ka = set_keys(&url, &ta).await;
+
+    // 轉換：兩篇筆記
+    let wk = crypto::generate_key();
+    assert_eq!(api(&url, "POST", "/api/rooms/r1/e2ee/begin", &ta, "").await.0, 200);
+    let mut tmp = Session::new("r1", &ida, AccountKeys::from_bytes(&ka.to_bytes()).unwrap(), b"");
+    tmp.add_workspace_key(1, wk);
+    for (doc, text) in [("n1", "分享的"), ("n2", "不分享的")] {
+        let mut w = mem();
+        type_into(&mut w, doc, text);
+        let snap = Message::Snapshot { doc: doc.into(), upto: 1, sealed: tmp.seal_snapshot(doc, &w.load_doc(doc).unwrap()).unwrap() };
+        assert_eq!(raw(&url, "PUT", &format!("/api/rooms/r1/e2ee/staging/docs/{doc}"), &ta, &snap.encode()).await.0, 200);
+    }
+    let wraps = serde_json::json!({ "keys": [{ "userId": ida, "public": b64(&ka.public().to_bytes()), "wrapped": b64(&crypto::seal(&ka.public(), &wk)) }] }).to_string();
+    assert_eq!(api(&url, "POST", "/api/rooms/r1/e2ee/commit", &ta, &wraps).await.0, 200);
+
+    // 權限索引（只有成員能傳）、分享 n1 給 G
+    let index = r#"[{"id":"n1","parent":"","kind":"note"},{"id":"n2","parent":"","kind":"note"}]"#;
+    assert_eq!(api(&url, "PUT", "/api/rooms/r1/e2ee/index", &tg, index).await.0, 403);
+    assert_eq!(api(&url, "PUT", "/api/rooms/r1/e2ee/index", &ta, index).await.0, 200);
+    let (st, out) = api(&url, "POST", "/api/rooms/r1/docs/n1/share", &ta, r#"{"email":"g@example.com","role":"viewer"}"#).await;
+    assert_eq!(st, 200, "{out}");
+
+    // G 還沒設定金鑰：訪客清單裡沒有公鑰
+    let (_, guests) = api(&url, "GET", "/api/rooms/r1/e2ee/guests", &ta, "").await;
+    assert_eq!(guests[0]["userId"], idg.as_str());
+    assert!(guests[0]["public"].is_null());
+    assert_eq!(guests[0]["grants"], serde_json::json!(["n1"]));
+    assert_eq!(api(&url, "GET", "/api/rooms/r1/e2ee/guests", &tg, "").await.0, 403, "訪客看不到訪客清單");
+    let kg = set_keys(&url, &tg).await;
+
+    // A 把 n1 的金鑰包給 G
+    let bundle = sd_core::e2ee::GuestBundle { keys: [(1, crypto::doc_key(&wk, 1, "n1"))].into(), relay: None };
+    let body = serde_json::json!({ "public": b64(&kg.public().to_bytes()), "items": [{ "item": "g1:doc:n1", "wrapped": b64(&crypto::seal(&kg.public(), &serde_json::to_vec(&bundle).unwrap())) }] }).to_string();
+    let (st, out) = api(&url, "POST", &format!("/api/rooms/r1/e2ee/guests/{idg}"), &ta, &body).await;
+    assert_eq!(st, 200, "{out}");
+    assert_eq!(api(&url, "POST", &format!("/api/rooms/r1/e2ee/guests/{ida}"), &ta, &body).await.0, 400, "只能包給訪客");
+
+    // G：只拿到 n1 的金鑰、看不到成員清單；連上後只收到 n1
+    let (_, info) = api(&url, "GET", "/api/rooms/r1/e2ee", &tg, "").await;
+    assert_eq!(info["mine"], serde_json::json!([]));
+    assert_eq!(info["holders"], serde_json::json!([]));
+    assert_eq!(info["guest"].as_array().unwrap().len(), 1);
+    let mut s = Session::new("r1", &idg, AccountKeys::from_bytes(&kg.to_bytes()).unwrap(), b"");
+    s.open_guest_item("g1:doc:n1", &unb64(info["guest"][0]["wrapped"].as_str().unwrap())).unwrap();
+    s.set_generation(1);
+    s.add_signer(&ida, ka.public());
+    let (mut socket, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    socket.send(Ws::binary(hello("r1", "test").encode())).await.unwrap();
+    socket.send(Ws::binary(auth(&tg).encode())).await.unwrap();
+    let mut g = Client { ws: mem(), s, socket };
+    assert!(matches!(g.recv().await, Message::Welcome { .. }));
+    assert_eq!(g.recv().await, Message::Access { role: "".into(), docs: vec![("n1".into(), "viewer".into())] });
+    assert_eq!(g.recv().await, Message::Mode { generation: 1 });
+    let pull = g.s.pull(&mut g.ws).unwrap();
+    g.send(pull).await;
+    g.pump().await;
+    assert_eq!(g.body("n1"), "分享的");
+    assert!(!g.ws.list_docs().unwrap().contains(&"n2".to_string()), "沒分享的不會送來");
+
+    // 收回分享：要換金鑰
+    let (_, shares) = api(&url, "GET", "/api/rooms/r1/docs/n1/share", &ta, "").await;
+    assert_eq!(shares["users"][0]["userId"], idg.as_str());
+    assert_eq!(api(&url, "DELETE", &format!("/api/rooms/r1/docs/n1/share/{idg}"), &ta, "").await.0, 200);
+    let (_, info) = api(&url, "GET", "/api/rooms/r1/e2ee", &ta, "").await;
+    assert_eq!(info["rotate"], true);
 }

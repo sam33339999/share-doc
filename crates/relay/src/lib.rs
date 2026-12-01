@@ -185,6 +185,23 @@ impl Relay {
         out
     }
 
+    /// 某個人能存取的文件（給 API 用：訪客的側欄）。明文用檔案樹算，E2EE 用權限索引算。
+    pub(crate) fn access_of(&self, room: &str, role: Option<Role>, grants: &[(String, Role)]) -> Result<Access, String> {
+        if self.accounts.generation(room).map_err(|e| e.message)? > 0 {
+            return Ok(Access::compute_index(&self.accounts.index(room).map_err(|e| e.message)?, role, grants));
+        }
+        self.with_tree(room, |ws| Access::compute(ws, role, grants))
+    }
+
+    /// 節點在不在（分享前檢查）。E2EE 的 Relay 看不到檔案樹，權限索引也可能還沒更新（剛建立的頁面），只檢查 ID 的格式：
+    /// 索引只決定送哪些密文，訪客拿不到金鑰的文件還是解不開。
+    pub(crate) fn has_node(&self, room: &str, id: &str) -> bool {
+        if self.accounts.generation(room).unwrap_or(0) > 0 {
+            return is_valid_doc_id(id);
+        }
+        self.node(room, id).is_some()
+    }
+
     /// 檔案樹裡的某個節點（kind, title）。
     pub(crate) fn node(&self, room: &str, id: &str) -> Option<(sd_core::schema::NodeKind, String)> {
         self.with_tree(room, |ws| {
@@ -674,13 +691,28 @@ type Sink = futures_util::stream::SplitSink<WebSocket, WsMessage>;
 
 /// 重新計算能存取的文件。變了就送新的 Access；新看得到的文件送完整內容（例如分享的資料夾底下多了一篇）。
 /// 回傳 false = 什麼都看不到了，連線要結束。
-async fn refresh(sink: &mut Sink, room: &Room, access: &mut Access, role: Option<Role>, grants: &[(String, Role)]) -> Result<bool, String> {
+async fn refresh(sink: &mut Sink, relay: &Relay, room_id: &str, room: &Room, access: &mut Access, role: Option<Role>, grants: &[(String, Role)]) -> Result<bool, String> {
+    let index = if matches!(*room.lock(), RoomData::Sealed(_)) { Some(relay.accounts.index(room_id).map_err(|e| e.message)?) } else { None };
     let (next, fresh) = 'compute: {
         let mut data = room.lock();
         let ws = match &mut *data {
             RoomData::Plain(ws) => ws,
-            // E2EE：沒有訪客，只看工作區角色
-            RoomData::Sealed(_) => break 'compute (role.map(Access::member).unwrap_or_default(), vec![]),
+            // E2EE：依客戶端上傳的權限索引算；新看得到的文件送密文，變成可以寫的送 PullDone（客戶端據此送出之前沒送的修改）
+            RoomData::Sealed(r) => {
+                let next = Access::compute_index(index.as_deref().unwrap_or_default(), role, grants);
+                let fresh_docs: HashSet<String> = r.store.docs().unwrap_or_default().into_iter().filter(|d| next.can_read(d) && !access.can_read(d)).collect();
+                let mut fresh: Vec<Message> = if fresh_docs.is_empty() {
+                    vec![]
+                } else {
+                    r.pull(&[], |d| fresh_docs.contains(d)).unwrap_or_default().into_iter().filter(|m| !matches!(m, Message::PullDone)).collect()
+                };
+                let upgraded = next.workspace.is_some_and(Role::can_write) && !access.workspace.is_some_and(Role::can_write)
+                    || next.docs.keys().any(|d| next.can_write(d) && !access.can_write(d));
+                if upgraded {
+                    fresh.push(Message::PullDone);
+                }
+                break 'compute (next, fresh);
+            }
         };
         let next = Access::compute(ws, role, grants);
         let mut fresh = vec![];
@@ -812,7 +844,7 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
     // 能存取哪些文件（單篇權限）：連上時算一次，檔案樹、資料庫、權限改變時重算。E2EE 的 room 沒有訪客
     let mut access = match &mut *room.lock() {
         RoomData::Plain(ws) => Access::compute(ws, role, &grants),
-        RoomData::Sealed(_) => role.map(Access::member).unwrap_or_default(),
+        RoomData::Sealed(_) => Access::compute_index(&relay.accounts.index(&room_id).unwrap_or_default(), role, &grants),
     };
     if access.is_empty() {
         let _ = sink.send(error("forbidden", "分享給你的頁面已經不在了")).await;
@@ -927,7 +959,7 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                             break Err(e);
                         }
                         if affected {
-                            match refresh(&mut sink, &room, &mut access, role, &grants).await {
+                            match refresh(&mut sink, &relay, &room_id, &room, &mut access, role, &grants).await {
                                 Ok(true) => {}
                                 Ok(false) => break Ok(()),
                                 Err(e) => break Err(e),
@@ -946,7 +978,7 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                         Ok((r, g)) => {
                             role = r;
                             grants = g;
-                            match refresh(&mut sink, &room, &mut access, role, &grants).await {
+                            match refresh(&mut sink, &relay, &room_id, &room, &mut access, role, &grants).await {
                                 Ok(true) => {}
                                 Ok(false) => break Ok(()),
                                 Err(e) => break Err(e),
@@ -978,7 +1010,7 @@ async fn connection(socket: WebSocket, relay: Arc<Relay>) -> Result<(), String> 
                     }
                     // 別人改了檔案樹或資料庫：能看的文件可能變了（分享的資料夾多了一篇、資料庫多了一列）
                     if doc.as_deref().is_some_and(|d| access.affected_by(d)) && is_update(&data) {
-                        match refresh(&mut sink, &room, &mut access, role, &grants).await {
+                        match refresh(&mut sink, &relay, &room_id, &room, &mut access, role, &grants).await {
                             Ok(true) => {}
                             Ok(false) => break Ok(()),
                             Err(e) => break Err(e),

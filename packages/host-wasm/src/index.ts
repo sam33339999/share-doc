@@ -6,7 +6,7 @@ import {
 } from '@share-doc/sync-client'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, blobStatusOf, clockNow, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
-  type Backlink, type RelayResult, type SearchHit, type ViewResult, type WorkspaceInfo,
+  type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
   cryptoFingerprint, cryptoNewAccount, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
@@ -93,6 +93,10 @@ class OpenWorkspace {
       blobRelayId: (id) => ws.e2eeBlobRelayId(id),
       sealBlob: (id, data) => ws.e2eeSealBlob(id, data),
       openBlob: (id, sealed) => ws.e2eeOpenBlob(id, sealed),
+      refreshKeys: (keys) => ws.e2eeRefreshKeys(keys),
+      index: () => ws.e2eeIndex(),
+      guestWraps: (guests) => ws.e2eeGuestWraps(guests),
+      openMeta: (doc, meta) => ws.e2eeOpenMeta(doc, meta),
     }
   }
 
@@ -486,6 +490,13 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       crypto: wasmCrypto,
       loadState: () => w.e2eeState,
       saveState: (state) => w.saveE2eeState(state),
+      // 訪客拿到新的文件金鑰：重新連線，Relay 會再送一次剛才解不開的內容
+      onNewKeys: () =>
+        setTimeout(() => {
+          if (e2ee !== session || current !== w) return
+          stopSync()
+          startSync(w, config)
+        }, 0),
     }))
     const cipher: BlobCipher = { relayId: (id) => engine.blobRelayId(id), seal: (id, d) => engine.sealBlob(id, d), open: (id, d) => engine.openBlob(id, d) }
     sync = new SyncClient({
@@ -590,6 +601,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     async pushUpdate(docId, update) {
       await (await ws()).pushUpdate(docId, update)
       sync?.pushLocal(docId, update)
+      if (syncState.e2ee) e2ee?.touched()
       github?.schedule()
     },
     onUpdate(docId, cb) {
@@ -647,6 +659,14 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     relayRegister: (url, input) => accounts.register(url, input),
     relayLogout: (url) => accounts.logout(url),
     relayCall: (url, method, path, body) => accounts.call(url, method, path, body),
+    async relaySharedNodes() {
+      const w = await ws()
+      const c = (await listWorkspaces()).find((x) => x.id === w.id)?.sync
+      if (!c) return { ok: false, code: 'not-synced', message: '這個工作區沒有同步' }
+      const session = e2ee
+      if (syncState.e2ee && session) return result(() => session.sharedNodes())
+      return accounts.call<RelaySharedNode[]>(c.url, 'GET', `/api/rooms/${encodeURIComponent(c.room)}/shared`)
+    },
     e2eeStatus: (url) => result(() => e2eeAccounts.status(url)),
     async e2eeSetup(url) {
       const r = await result(() => e2eeAccounts.setup(url))

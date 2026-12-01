@@ -34,6 +34,9 @@ pub struct SharedNode {
     pub parent: String,
     pub order: String,
     pub role: Role,
+    /// E2EE 的工作區：Relay 看不到標題和排序（title、order 是空的），這是用那一頁的金鑰加密的 `{title, order}`。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta: Option<String>,
 }
 
 fn kind_str(k: NodeKind) -> &'static str {
@@ -56,9 +59,38 @@ impl Access {
             return Self { workspace, ..Default::default() };
         }
         let nodes: Vec<NodeInfo> = ws.doc(WORKSPACE_DOC).map(read_nodes).unwrap_or_default();
+        Self::compute_nodes(&nodes, |id| ws.doc(id).map(row_ids).unwrap_or_default(), &HashMap::new(), workspace, grants)
+    }
+
+    /// E2EE 的工作區：依客戶端上傳的權限索引計算（Relay 看不到檔案樹）。`index` 是 (ID, 上層, 種類, 加密的標題)。
+    pub fn compute_index(index: &[(String, String, String, Option<String>)], workspace: Option<Role>, grants: &[(String, Role)]) -> Self {
+        if grants.is_empty() {
+            return Self { workspace, ..Default::default() };
+        }
+        let kind = |k: &str| match k {
+            "folder" => Some(NodeKind::Folder),
+            "note" => Some(NodeKind::Note),
+            "database" => Some(NodeKind::Database),
+            _ => None,
+        };
+        let nodes: Vec<NodeInfo> = index
+            .iter()
+            .filter_map(|(id, parent, k, _)| kind(k).map(|kind| NodeInfo { id: id.clone(), kind, title: String::new(), parent: parent.clone(), order: String::new(), trashed: false }))
+            .collect();
+        let mut rows: HashMap<&str, Vec<String>> = HashMap::new();
+        for (id, parent, k, _) in index {
+            if k == "row" {
+                rows.entry(parent.as_str()).or_default().push(id.clone());
+            }
+        }
+        let meta: HashMap<String, String> = index.iter().filter_map(|(id, _, _, m)| m.clone().map(|m| (id.clone(), m))).collect();
+        Self::compute_nodes(&nodes, |id| rows.get(id).cloned().unwrap_or_default(), &meta, workspace, grants)
+    }
+
+    fn compute_nodes(nodes: &[NodeInfo], mut rows_of: impl FnMut(&str) -> Vec<String>, meta: &HashMap<String, String>, workspace: Option<Role>, grants: &[(String, Role)]) -> Self {
         let by_id: HashMap<&str, &NodeInfo> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut kids: HashMap<&str, Vec<&NodeInfo>> = HashMap::new();
-        for n in &nodes {
+        for n in nodes {
             kids.entry(n.parent.as_str()).or_default().push(n);
         }
         // 每個節點的權限 = 它和祖先上的 grant 取最高
@@ -82,15 +114,13 @@ impl Access {
             let n = by_id[id];
             docs.insert((*id).to_owned(), *role);
             if n.kind == NodeKind::Database {
-                if let Ok(d) = ws.doc(id) {
-                    for row in row_ids(d) {
-                        docs.insert(row, *role);
-                    }
+                for row in rows_of(id) {
+                    docs.insert(row, *role);
                 }
             }
             if workspace.is_none() {
                 let parent = if node_role.contains_key(n.parent.as_str()) { n.parent.clone() } else { String::new() };
-                shared.push(SharedNode { id: n.id.clone(), kind: kind_str(n.kind), title: n.title.clone(), parent, order: n.order.clone(), role: *role });
+                shared.push(SharedNode { id: n.id.clone(), kind: kind_str(n.kind), title: n.title.clone(), parent, order: n.order.clone(), role: *role, meta: meta.get(&n.id).cloned() });
             }
         }
         shared.sort_by(|a, b| a.order.cmp(&b.order).then(a.id.cmp(&b.id)));

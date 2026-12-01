@@ -43,6 +43,8 @@ pub enum Purpose {
     Entry,
     Snapshot,
     Awareness,
+    /// 權限索引裡節點的標題和排序（給訪客的側欄）。
+    Meta,
 }
 
 impl Purpose {
@@ -51,6 +53,7 @@ impl Purpose {
             Purpose::Entry => b"entry",
             Purpose::Snapshot => b"snapshot",
             Purpose::Awareness => b"awareness",
+            Purpose::Meta => b"meta",
         }
     }
 }
@@ -298,12 +301,18 @@ pub struct Session {
     generation: u32,
     /// 成員的公鑰（使用者 ID → 用過的公鑰），驗證簽章用。
     signers: HashMap<String, Vec<PublicKeys>>,
+    /// 訪客：沒有工作區金鑰，只有分享給他的那幾份文件的金鑰（(文件 ID, 世代) → DK）。
+    guest_docs: HashMap<(String, u32), Key>,
+    /// 訪客：分享的頁面用到的圖片（明文 ID → (Relay 上的 ID, 世代 → 金鑰)）。
+    guest_blobs: HashMap<String, (String, BTreeMap<u32, Key>)>,
     docs: HashMap<String, DocCursor>,
     inflight: HashMap<u64, InFlight>,
     next_id: u64,
     /// Pull 的回應都收到了（之後的本地修改才即時送出）。
     pulled: bool,
     can_write: bool,
+    /// 單篇權限可以編輯的文件（訪客、被提高權限的 viewer）。
+    writable: std::collections::HashSet<String>,
     changed: bool,
 }
 
@@ -336,11 +345,14 @@ impl Session {
             workspace_keys: BTreeMap::new(),
             generation: 0,
             signers: HashMap::new(),
+            guest_docs: HashMap::new(),
+            guest_blobs: HashMap::new(),
             docs,
             inflight: HashMap::new(),
             next_id: 1,
             pulled: false,
             can_write: false,
+            writable: std::collections::HashSet::new(),
             changed: false,
         }
     }
@@ -390,6 +402,16 @@ impl Session {
         self.can_write = can_write;
     }
 
+    /// 單篇權限可以編輯的文件（Access 的 docs 裡 editor 以上的）。
+    pub fn set_writable(&mut self, docs: impl IntoIterator<Item = String>) {
+        self.writable = docs.into_iter().collect();
+    }
+
+    /// 可以送出這份文件的修改：有寫入權限，也有金鑰（訪客只有分享給他的文件的金鑰）。
+    fn may_write(&self, doc: &str) -> bool {
+        (self.can_write || self.writable.contains(doc)) && self.has_doc_key(doc)
+    }
+
     /// 斷線：之後的修改先記著，下次連上 Pull 完再送。送出但沒被確認的，下次會再送一次（CRDT 重複套用沒關係）。
     pub fn disconnected(&mut self) {
         self.pulled = false;
@@ -408,8 +430,69 @@ impl Session {
     }
 
     fn doc_key(&self, generation: u32, doc: &str) -> Result<Key> {
-        let wk = self.workspace_keys.get(&generation).ok_or_else(|| Error::Invalid(format!("沒有第 {generation} 代的工作區金鑰")))?;
-        Ok(crypto::doc_key(wk, generation, doc))
+        if let Some(wk) = self.workspace_keys.get(&generation) {
+            return Ok(crypto::doc_key(wk, generation, doc));
+        }
+        self.guest_docs.get(&(doc.to_owned(), generation)).copied().ok_or_else(|| Error::Invalid(format!("沒有 {doc} 第 {generation} 代的金鑰")))
+    }
+
+    /// 這份文件目前這一代的金鑰（成員從工作區金鑰算；訪客要有人包給他）。
+    pub fn has_doc_key(&self, doc: &str) -> bool {
+        self.doc_key(self.generation, doc).is_ok()
+    }
+
+    /// 訪客：目前的世代（訪客沒有工作區金鑰，世代由 Relay 告訴他）。
+    pub fn set_generation(&mut self, generation: u32) {
+        self.generation = self.generation.max(generation);
+    }
+
+    /// 有沒有工作區金鑰（成員）。訪客只有個別文件的金鑰。
+    pub fn is_member(&self) -> bool {
+        !self.workspace_keys.is_empty()
+    }
+
+    /// 訪客：加入一包別人包給自己的金鑰（見 [`GuestBundle`]）。回傳是不是新的東西。
+    pub fn add_guest_bundle(&mut self, item: &str, bundle: &GuestBundle) -> bool {
+        let mut new = false;
+        if let Some(doc) = item_target(item, "doc:") {
+            for (g, k) in &bundle.keys {
+                new |= self.guest_docs.insert((doc.to_owned(), *g), *k).is_none();
+            }
+        } else if let Some(plain) = item_target(item, "blob:") {
+            let e = self.guest_blobs.entry(plain.to_owned()).or_insert_with(|| (bundle.relay.clone().unwrap_or_default(), BTreeMap::new()));
+            for (g, k) in &bundle.keys {
+                new |= e.1.insert(*g, *k).is_none();
+            }
+        }
+        new
+    }
+
+    /// 訪客：打開別人包給自己的一包金鑰（`crypto::seal` 的 JSON [`GuestBundle`]）。回傳是不是有新的金鑰。
+    pub fn open_guest_item(&mut self, item: &str, wrapped: &[u8]) -> Result<bool> {
+        let raw = self.keys.open(wrapped)?;
+        let bundle: GuestBundle = serde_json::from_slice(&raw).map_err(|e| Error::Invalid(format!("金鑰包格式錯誤：{e}")))?;
+        Ok(self.add_guest_bundle(item, &bundle))
+    }
+
+    /// 訪客：圖片的 Relay ID 和金鑰。
+    pub fn guest_blob(&self, plain_id: &str) -> Option<&(String, BTreeMap<u32, Key>)> {
+        self.guest_blobs.get(plain_id)
+    }
+
+    /// 加密節點的標題、排序（JSON），格式 `varuint 世代 | 密文`。
+    pub fn seal_meta(&self, doc: &str, meta: &[u8]) -> Result<Vec<u8>> {
+        let g = self.generation;
+        let mut out = vec![];
+        yrs::encoding::write::Write::write_var(&mut out, g);
+        out.extend_from_slice(&crypto::encrypt(&self.doc_key(g, doc)?, &aad(Purpose::Meta, &self.room, doc, g), meta));
+        Ok(out)
+    }
+
+    pub fn open_meta(&self, doc: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+        use yrs::encoding::read::{Cursor, Read};
+        let mut c = Cursor::new(sealed);
+        let g: u32 = c.read_var().map_err(|_| Error::Invalid("標題格式錯誤".into()))?;
+        crypto::decrypt(&self.doc_key(g, doc)?, &aad(Purpose::Meta, &self.room, doc, g), &sealed[c.next..])
     }
 
     fn seal(&self, purpose: Purpose, doc: &str, plaintext: &[u8]) -> Result<Sealed> {
@@ -449,7 +532,7 @@ impl Session {
         c.rev += 1;
         let rev = c.rev;
         self.changed = true;
-        if !self.pulled || !self.can_write {
+        if !self.pulled || !self.may_write(doc) {
             return Ok(None);
         }
         let sv = update_sv(update)?;
@@ -507,9 +590,12 @@ impl Session {
             }
             Message::PullDone => {
                 self.pulled = true;
-                if self.can_write {
+                {
                     // 有本地修改（或 Relay 不一定有的部分）的文件：送出 Relay 缺的差異
                     for id in ws.list_docs()? {
+                        if !self.may_write(&id) {
+                            continue;
+                        }
                         let sv = StateVector::decode_v1(&ws.state_vector(&id)?).map_err(|e| Error::InvalidUpdate(e.to_string()))?;
                         let c = self.docs.entry(id.clone()).or_default();
                         if !c.dirty() && c.acked == sv {
@@ -524,7 +610,7 @@ impl Session {
                         out.replies.push(self.push(&id, &diff, sv, rev)?);
                     }
                     // 被冷落太久的文件（之前合併的人離線了）：順便合併
-                    let stale: Vec<String> = self.docs.iter().filter(|(_, c)| c.pending >= COMPACT_AFTER * 2).map(|(id, _)| id.clone()).collect();
+                    let stale: Vec<String> = self.docs.iter().filter(|(id, c)| c.pending >= COMPACT_AFTER * 2 && self.may_write(id)).map(|(id, _)| id.clone()).collect();
                     for id in stale {
                         out.replies.push(self.compact(ws, &id)?);
                     }
@@ -541,7 +627,8 @@ impl Session {
                     }
                     c.pending = pending;
                     self.changed = true;
-                    if pending >= COMPACT_AFTER && self.can_write && c.seq == seq {
+                    let merge = pending >= COMPACT_AFTER && c.seq == seq;
+                    if merge && self.may_write(&doc) {
                         out.replies.push(self.compact(ws, &doc)?);
                     }
                 }
@@ -605,6 +692,53 @@ fn awareness_header(payload: &[u8]) -> Result<(usize, String)> {
     Ok((c.next, doc))
 }
 
+// ───────────────────────────── 訪客的金鑰 ─────────────────────────────
+
+/// 包給訪客的一包金鑰（JSON，用訪客的公鑰 `crypto::seal`）。item 是 `g<世代>:doc:<文件 ID>` 或 `g<世代>:blob:<明文 ID>`：
+/// 世代放在名稱裡，換金鑰之後 item 不一樣，會再包一次（內容是到那一代為止的所有金鑰）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct GuestBundle {
+    #[serde(with = "key_map")]
+    pub keys: BTreeMap<u32, Key>,
+    /// blob：Relay 上的 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+}
+
+mod key_map {
+    use std::collections::BTreeMap;
+
+    use base64::Engine;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::crypto::Key;
+
+    pub fn serialize<S: Serializer>(m: &BTreeMap<u32, Key>, s: S) -> Result<S::Ok, S::Error> {
+        let out: BTreeMap<String, String> = m.iter().map(|(g, k)| (g.to_string(), base64::engine::general_purpose::STANDARD.encode(k))).collect();
+        out.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, Key>, D::Error> {
+        let raw = BTreeMap::<String, String>::deserialize(d)?;
+        let mut out = BTreeMap::new();
+        for (g, k) in raw {
+            let g: u32 = g.parse().map_err(serde::de::Error::custom)?;
+            let k = base64::engine::general_purpose::STANDARD.decode(k).map_err(serde::de::Error::custom)?;
+            out.insert(g, k.as_slice().try_into().map_err(|_| serde::de::Error::custom("金鑰長度不對"))?);
+        }
+        Ok(out)
+    }
+}
+
+/// `g3:doc:abc` → (3, "doc:abc")
+pub fn item_name(generation: u32, what: &str) -> String {
+    format!("g{generation}:{what}")
+}
+
+fn item_target<'a>(item: &'a str, kind: &str) -> Option<&'a str> {
+    item.split_once(':').and_then(|(_, rest)| rest.strip_prefix(kind))
+}
+
 // ───────────────────────────── blob ─────────────────────────────
 
 /// E2EE 工作區的 blob 在 Relay 上的 ID：PRF(工作區的 blob 命名金鑰, 明文的 ID)（HKDF-Expand 當 PRF 用）。
@@ -615,22 +749,30 @@ pub fn blob_relay_id(first_workspace_key: &Key, plain_id: &str) -> String {
 
 /// 加密 blob：金鑰 = HKDF(這一代的工作區金鑰, 明文的 ID)，格式 `varuint 世代 | crypto::encrypt(...)`。
 pub fn seal_blob(workspace_key: &Key, generation: u32, plain_id: &str, data: &[u8]) -> Vec<u8> {
-    let k = crypto::doc_key(workspace_key, generation, &format!("\0blob:{plain_id}"));
+    let k = blob_key(workspace_key, generation, plain_id);
     let mut out = vec![];
     yrs::encoding::write::Write::write_var(&mut out, generation);
     out.extend_from_slice(&crypto::encrypt(&k, plain_id.as_bytes(), data));
     out
 }
 
+/// 一個 blob 在某一代的金鑰（成員從工作區金鑰算；訪客拿到的是包給他的這把）。
+pub fn blob_key(workspace_key: &Key, generation: u32, plain_id: &str) -> Key {
+    crypto::doc_key(workspace_key, generation, &format!("\0blob:{plain_id}"))
+}
+
 /// [`seal_blob`] 的反向。`key_for` 依世代給工作區金鑰。解開後還要驗證 SHA-256 等於 `plain_id`（呼叫端負責）。
 pub fn open_blob(key_for: impl Fn(u32) -> Option<Key>, plain_id: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+    open_blob_keyed(|g| key_for(g).map(|wk| blob_key(&wk, g, plain_id)), plain_id, sealed)
+}
+
+/// 同 [`open_blob`]，`blob_key_for` 直接給那一代的 blob 金鑰（訪客用）。
+pub fn open_blob_keyed(blob_key_for: impl Fn(u32) -> Option<Key>, plain_id: &str, sealed: &[u8]) -> Result<Vec<u8>> {
     use yrs::encoding::read::{Cursor, Read};
     let mut c = Cursor::new(sealed);
     let generation: u32 = c.read_var().map_err(|_| Error::Invalid("blob 格式錯誤".into()))?;
-    let rest = &sealed[c.next..];
-    let wk = key_for(generation).ok_or_else(|| Error::Invalid(format!("沒有第 {generation} 代的工作區金鑰")))?;
-    let k = crypto::doc_key(&wk, generation, &format!("\0blob:{plain_id}"));
-    crypto::decrypt(&k, plain_id.as_bytes(), rest)
+    let k = blob_key_for(generation).ok_or_else(|| Error::Invalid(format!("沒有這張圖第 {generation} 代的金鑰")))?;
+    crypto::decrypt(&k, plain_id.as_bytes(), &sealed[c.next..])
 }
 
 #[cfg(test)]

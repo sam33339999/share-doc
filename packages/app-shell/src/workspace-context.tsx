@@ -34,9 +34,7 @@ function useSharedNodes(workspaceId: string): TreeNode[] {
       if (!s.guest || s.state !== 'online' || s.accessRev === last) return
       last = s.accessRev ?? 0
       void (async () => {
-        const c = await host.getSyncConfig()
-        if (!c) return
-        const r = await host.relayCall<RelaySharedNode[]>(c.url, 'GET', `/api/rooms/${encodeURIComponent(c.room)}/shared`)
+        const r = await host.relaySharedNodes()
         if (!r.ok) return
         localStorage.setItem(sharedKey(workspaceId), JSON.stringify(r.data))
         setNodes(r.data)

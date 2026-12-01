@@ -223,6 +223,26 @@ impl WasmWorkspace {
         self.engine.take_state()
     }
 
+    #[wasm_bindgen(js_name = e2eeRefreshKeys)]
+    pub fn e2ee_refresh_keys(&mut self, keys: &str) -> Result<u32, JsError> {
+        self.engine.refresh_keys(keys).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = e2eeIndex)]
+    pub fn e2ee_index(&mut self) -> Result<String, JsError> {
+        self.engine.index(&mut self.inner).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = e2eeGuestWraps)]
+    pub fn e2ee_guest_wraps(&mut self, guests: &str) -> Result<String, JsError> {
+        self.engine.guest_wraps(&mut self.inner, guests).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = e2eeOpenMeta)]
+    pub fn e2ee_open_meta(&self, doc: &str, meta: &str) -> Result<String, JsError> {
+        self.engine.open_meta(doc, meta).map_err(js_err)
+    }
+
     #[wasm_bindgen(js_name = e2eeGenerations)]
     pub fn e2ee_generations(&self) -> Vec<u32> {
         self.engine.generations()

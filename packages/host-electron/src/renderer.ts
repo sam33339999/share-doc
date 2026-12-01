@@ -1,7 +1,7 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
   Backlink, Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
-  RelayResult, RelayUser, SearchHit, SyncConfig, SyncStatus, ViewResult, WorkspaceInfo,
+  RelayResult, RelaySharedNode, RelayUser, SearchHit, SyncConfig, SyncStatus, ViewResult, WorkspaceInfo,
 } from '@share-doc/host-api'
 
 interface SdBridge {
@@ -70,6 +70,7 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     relayLogout: (url) => call<void>('relayLogout', url),
     relayCall: <T>(url: string, method: string, path: string, body?: unknown) => call<RelayResult<T>>('relayCall', url, method, path, body),
     e2eeStatus: (url) => call<RelayResult<E2eeAccountStatus>>('e2eeStatus', url),
+    relaySharedNodes: () => call<RelayResult<RelaySharedNode[]>>('relaySharedNodes'),
     e2eeSetup: (url) => call<RelayResult<{ recoveryCode: string; fingerprint: string }>>('e2eeSetup', url),
     e2eeRestore: (url, code) => call<RelayResult<null>>('e2eeRestore', url, code),
     e2eeEnable: () => call<RelayResult<null>>('e2eeEnable'),
