@@ -490,6 +490,20 @@ assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
 - 啟動速度：`ready-to-show` 或骨架畫面、需要時才載入頁面、V8 code cache、main process 保持精簡。
 - IPC：用 `MessagePort` 傳送 `Uint8Array`（直接轉移所有權）。
 
+### 網址路由和多視窗（v0.25）
+- 目前開的頁面寫在網址的 hash：`#/<工作區>/<頁面>/<資料列>`（`packages/host-api/src/route.ts`）。用 hash 是因為 Web 版是靜態檔案（不用設定伺服器），
+  桌面版是 `file://`。ID 只在這台裝置有意義：工作區 ID 是本地的，加入同一個 Relay 工作區的每台裝置各自不同。
+- `app-shell` 的 `Shell` 雙向同步：`useNav` 的 `current`、`row` 變了 → 寫網址（換頁、點開或關掉資料列用 `pushState`，
+  從「沒開任何頁面」到開了一頁用 `replaceState`）；`popstate` / `hashchange` → 開那一頁（工作區不同就先換工作區）。
+  開啟時網址指定的工作區優先於「上次開的」。資料列由 `DatabaseView` 的 `openRow` / `onOpenRowChange` 交給外面管理。
+- Web 版：多個分頁本來就各自有 wasm、透過 BroadcastChannel 同步（v0.21），所以「在新分頁開啟」就是 `window.open` 帶著 hash。
+- 桌面版：所有視窗共用 main process 裡的同一個 `DesktopBackend`（同一個工作區）。
+  - 一個視窗的 `pushUpdate` 由 main 轉給其他視窗（遠端的修改本來就廣播給所有視窗）。
+  - 一個視窗換了工作區，main 叫其他視窗跟著換（`sd:navigate`）；還沒跟上的視窗送來的 `pushUpdate`、`putBlob` 會被拒絕，
+    不會把舊工作區的修改寫進新的工作區。
+  - 外部連結 `share-doc://open/<工作區>/<頁面>/<資料列>`：打包好的 App 才向系統註冊（electron-builder 的 `protocols` + `setAsDefaultProtocolClient`）。
+    macOS 從 `open-url` 進來，Windows、Linux 從第二個執行個體的參數（`second-instance`）進來，都交給最後拿到焦點的視窗。
+
 ### Host API（草案）
 ```ts
 interface Host {

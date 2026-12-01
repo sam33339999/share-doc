@@ -35,7 +35,11 @@
     "rename": "Rename",
     "moveToTrash": "Move to trash",
     "moveToRoot": "Move to top level",
-    "label": "File tree"
+    "label": "File tree",
+    "openInNewWindow": "Open in new window",
+    "openInNewTab": "Open in new tab",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied"
   },
   "sidebar": {
     "collapse": "Collapse sidebar",

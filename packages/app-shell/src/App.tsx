@@ -1,8 +1,8 @@
-import { validateSyncConfig, type Host, type WorkspaceInfo } from '@share-doc/host-api'
+import { formatRoute, parseRoute, validateSyncConfig, type Host, type Route, type WorkspaceInfo } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { NotePage } from './components/NotePage'
 import { QuickSwitcher } from './components/QuickSwitcher'
@@ -52,6 +52,11 @@ function MainPane({ ext }: { ext: AppExtensions }) {
   }, [current, info.id, tree, open])
 
   const node = current ? tree.get(current) : undefined
+  // 視窗標題（桌面版開好幾個視窗時分得出來）
+  const title = node && node.kind !== 'folder' ? node.title || t('note.titlePlaceholder') : null
+  useEffect(() => {
+    document.title = title ? `${title} - share-doc` : 'share-doc'
+  }, [title])
   if (!node || node.kind === 'folder') {
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t('note.nothingOpen')}</div>
   }
@@ -74,16 +79,37 @@ function Shell({ ext }: { ext: AppExtensions }) {
   const [ws, setWs] = useState<WorkspaceInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  /** 網址記的是哪個工作區；換工作區的途中是 null（這段時間不寫網址）。 */
+  const routeWs = useRef<string | null>(null)
+
+  /** 把目前開著的頁面寫進網址。push：上一頁可以回到現在這頁；replace：取代現在這筆。 */
+  const writeUrl = useCallback((how: 'push' | 'replace' | 'auto') => {
+    const id = routeWs.current
+    if (!id) return
+    const { current, row } = useNav.getState()
+    const hash = formatRoute({ workspace: id, doc: current, row })
+    if (location.hash === hash) return
+    const old = parseRoute(location.hash)
+    // 自動：從一頁換到另一頁（或點開、關掉資料列）才留下上一頁；從「沒開任何頁面」到開了一頁（例如開啟時回到上次那頁）用取代
+    const push = how === 'push' || (how === 'auto' && old !== null && old.workspace === id && old.doc !== null)
+    if (push) history.pushState(null, '', hash)
+    else history.replaceState(null, '', hash)
+  }, [])
+
   const openWs = useCallback(
-    async (w: WorkspaceInfo) => {
+    async (w: WorkspaceInfo, route: Route | null = null, how: 'push' | 'replace' = 'push') => {
+      routeWs.current = null
       presence.clear()
       registry.clear()
-      useNav.setState({ current: null, renaming: null, expanded: new Set(), pendingRow: null })
+      useNav.setState({ current: null, renaming: null, expanded: new Set(), row: null })
       await host.openWorkspace(w.id)
       localStorage.setItem(LAST_WS_KEY, w.id)
+      if (route?.workspace === w.id && route.doc) useNav.setState({ current: route.doc, row: route.row })
+      routeWs.current = w.id
+      writeUrl(how)
       setWs(w)
     },
-    [host, registry, presence],
+    [host, registry, presence, writeUrl],
   )
 
   useEffect(() => {
@@ -92,13 +118,55 @@ function Shell({ ext }: { ext: AppExtensions }) {
         let all = await host.listWorkspaces()
         if (all.length === 0) all = [await host.createWorkspace(t('workspace.default'))]
         setList(all)
+        // 網址指定了工作區（重新整理、新分頁、新視窗、外部連結）就開那個，不然開上次的
+        const route = parseRoute(location.hash)
         const last = localStorage.getItem(LAST_WS_KEY)
-        await openWs(all.find((w) => w.id === last) ?? all[0]!)
+        const target = all.find((w) => w.id === route?.workspace) ?? all.find((w) => w.id === last) ?? all[0]!
+        await openWs(target, route, 'replace')
       } catch (e) {
         setError(String(e))
       }
     })()
   }, [host, t, openWs])
+
+  // 開的頁面變了 → 寫進網址
+  useEffect(
+    () =>
+      useNav.subscribe((s, p) => {
+        if (s.current !== p.current || s.row !== p.row) writeUrl('auto')
+      }),
+    [writeUrl],
+  )
+
+  // 網址變了（上一頁 / 下一頁、手動改網址、桌面版別的視窗換了工作區或外部連結）→ 開那一頁
+  useEffect(() => {
+    const follow = () => {
+      const r = parseRoute(location.hash)
+      if (!r || !routeWs.current) return
+      if (r.workspace !== routeWs.current) {
+        void host.listWorkspaces().then((all) => {
+          const w = all.find((x) => x.id === r.workspace)
+          if (w && routeWs.current && routeWs.current !== w.id) {
+            setList(all)
+            void openWs(w, r, 'replace')
+          }
+        })
+        return
+      }
+      const s = useNav.getState()
+      if (s.current !== r.doc || s.row !== r.row) useNav.setState({ current: r.doc, row: r.row })
+    }
+    addEventListener('popstate', follow)
+    addEventListener('hashchange', follow)
+    const off = host.onNavigate?.((hash) => {
+      if (location.hash !== hash) location.hash = hash
+    })
+    return () => {
+      removeEventListener('popstate', follow)
+      removeEventListener('hashchange', follow)
+      off?.()
+    }
+  }, [host, openWs])
 
   // 關掉分頁或視窗：告訴別人我離開了（不然要等 30 秒逾時，別人那邊的游標才會消失）
   useEffect(() => {

@@ -5,7 +5,10 @@ import {
 } from '@share-doc/ui-kit/components/context-menu'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import { ChevronRight, Database, FileText, Folder, FolderOpen } from 'lucide-react'
+import { externalLink, formatRoute } from '@share-doc/host-api'
 import { useState, type DragEvent } from 'react'
+import { toast } from 'sonner'
+import { useHost } from '../host-context'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { ShareDialog } from './ShareDialog'
@@ -58,8 +61,16 @@ function RenameInput({ node, onDone }: { node: TreeNode; onDone: () => void }) {
 
 function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
   const t = useT()
-  const { doc, tree } = useWorkspace()
+  const { host } = useHost()
+  const { doc, tree, info } = useWorkspace()
   const { current, open, expanded, toggle, renaming, setRenaming } = useNav()
+  const route = { workspace: info.id, doc: node.id, row: null }
+  const openInWindow = () => void host.openWindow(formatRoute(route)).catch((e) => toast.error(t('error.generic', { message: String(e) })))
+  const copyLink = () =>
+    void navigator.clipboard
+      .writeText(externalLink(host.platform, route))
+      .then(() => toast.success(t('tree.linkCopied')))
+      .catch((e) => toast.error(t('error.generic', { message: String(e) })))
   const create = useCreateNode()
   const readOnly = useReadOnly()
   const owner = useSyncStatus().role === 'owner'
@@ -107,7 +118,18 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
               setDrop(null)
               if (id && moveNode(doc, id, node.id, pos) && pos === 'inside') toggle(node.id, true)
             }}
-            onClick={() => (isFolder ? toggle(node.id) : open(node.id))}
+            onClick={(e) => {
+              if (isFolder) toggle(node.id)
+              else if (e.ctrlKey || e.metaKey) openInWindow() // Ctrl / ⌘ + 點一下：在新視窗（新分頁）開
+              else open(node.id)
+            }}
+            onAuxClick={(e) => {
+              // 滑鼠中鍵：在新視窗（新分頁）開
+              if (e.button === 1 && !isFolder) {
+                e.preventDefault()
+                openInWindow()
+              }
+            }}
             onDoubleClick={() => !readOnly && setRenaming(node.id)}
             onKeyDown={(e) => {
               if (e.key === 'F2' && !readOnly) setRenaming(node.id)
@@ -129,40 +151,51 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
   )
   return (
     <li role="treeitem" aria-expanded={isFolder ? isOpen : undefined} aria-selected={current === node.id}>
-      {readOnly ? (
-        row
-      ) : (
       <ContextMenu>
         <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
         <ContextMenuContent>
-          {isFolder && (
+          {!isFolder && (
             <>
-              <ContextMenuItem onSelect={() => create('note', node.id)}>{t('tree.newNote')}</ContextMenuItem>
-              <ContextMenuItem onSelect={() => create('database', node.id)}>{t('tree.newDatabase')}</ContextMenuItem>
-              <ContextMenuItem onSelect={() => create('folder', node.id)}>{t('tree.newFolder')}</ContextMenuItem>
-              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={openInWindow} data-testid="tree-open-window">
+                {host.platform === 'web' ? t('tree.openInNewTab') : t('tree.openInNewWindow')}
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={copyLink} data-testid="tree-copy-link">
+                {t('tree.copyLink')}
+              </ContextMenuItem>
+              {!readOnly && <ContextMenuSeparator />}
             </>
           )}
-          <ContextMenuItem onSelect={() => setRenaming(node.id)}>{t('tree.rename')}</ContextMenuItem>
-          {owner && (
-            <ContextMenuItem onSelect={() => setSharing(true)} data-testid="tree-share">
-              {t('share.button')}
-            </ContextMenuItem>
+          {!readOnly && (
+            <>
+              {isFolder && (
+                <>
+                  <ContextMenuItem onSelect={() => create('note', node.id)}>{t('tree.newNote')}</ContextMenuItem>
+                  <ContextMenuItem onSelect={() => create('database', node.id)}>{t('tree.newDatabase')}</ContextMenuItem>
+                  <ContextMenuItem onSelect={() => create('folder', node.id)}>{t('tree.newFolder')}</ContextMenuItem>
+                  <ContextMenuSeparator />
+                </>
+              )}
+              <ContextMenuItem onSelect={() => setRenaming(node.id)}>{t('tree.rename')}</ContextMenuItem>
+              {owner && (
+                <ContextMenuItem onSelect={() => setSharing(true)} data-testid="tree-share">
+                  {t('share.button')}
+                </ContextMenuItem>
+              )}
+              {node.parent && <ContextMenuItem onSelect={() => moveNode(doc, node.id, null)}>{t('tree.moveToRoot')}</ContextMenuItem>}
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  trashNode(doc, node.id)
+                  if (current === node.id) open(null)
+                }}
+              >
+                {t('tree.moveToTrash')}
+              </ContextMenuItem>
+            </>
           )}
-          {node.parent && <ContextMenuItem onSelect={() => moveNode(doc, node.id, null)}>{t('tree.moveToRoot')}</ContextMenuItem>}
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            variant="destructive"
-            onSelect={() => {
-              trashNode(doc, node.id)
-              if (current === node.id) open(null)
-            }}
-          >
-            {t('tree.moveToTrash')}
-          </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      )}
       {owner && <ShareDialog open={sharing} onClose={() => setSharing(false)} node={node} />}
       {kids.length > 0 && (
         <ul role="group">

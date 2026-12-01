@@ -5,7 +5,7 @@ import {
   type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
 } from '@share-doc/sync-client'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, parseRoute, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
@@ -837,6 +837,10 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
 
   const host: Host = {
     platform: 'web',
+    openWindow: async (hash) => {
+      if (!parseRoute(hash)) throw new Error(`不是路由：${hash}`)
+      window.open(`${location.origin}${location.pathname}${location.search}${hash}`, '_blank', 'noopener')
+    },
     async deleteWorkspace(id) {
       if (current?.id === id || opening) throw new Error('不能刪掉目前打開的工作區，請先切換到別的工作區')
       const tx = (await reg()).transaction('workspaces', 'readwrite')

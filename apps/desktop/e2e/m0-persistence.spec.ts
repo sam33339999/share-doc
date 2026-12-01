@@ -32,7 +32,7 @@ test('renderer 拿不到 Node 和 Electron 的 API，只有 sdBridge', async () 
       bridge: typeof (globalThis as Record<string, unknown>).sdBridge,
       bridgeKeys: Object.keys((globalThis as unknown as { sdBridge: object }).sdBridge).sort(),
     }))
-    expect(globals).toEqual({ require: 'undefined', process: 'undefined', bridge: 'object', bridgeKeys: ['call', 'onAwareness', 'onSyncStatus', 'onUpdate'] })
+    expect(globals).toEqual({ require: 'undefined', process: 'undefined', bridge: 'object', bridgeKeys: ['call', 'onAwareness', 'onNavigate', 'onSyncStatus', 'onUpdate'] })
 
     const err = await page.evaluate(async () => {
       try {

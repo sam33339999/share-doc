@@ -35,7 +35,11 @@
     "rename": "重新命名",
     "moveToTrash": "移到垃圾桶",
     "moveToRoot": "移到最上層",
-    "label": "檔案樹"
+    "label": "檔案樹",
+    "openInNewWindow": "在新視窗開啟",
+    "openInNewTab": "在新分頁開啟",
+    "copyLink": "複製連結",
+    "linkCopied": "已複製連結"
   },
   "sidebar": {
     "collapse": "收起側欄",

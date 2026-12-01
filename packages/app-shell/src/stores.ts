@@ -9,10 +9,12 @@ interface NavState {
   searchOpen: boolean
   /** 打開全文搜尋時預先填入的關鍵字（從快速切換跳過去）。 */
   searchSeed: string | null
-  /** 要打開的資料列（從搜尋結果跳過去）。 */
-  pendingRow: { db: string; row: string } | null
+  /** 目前的資料庫裡點開的資料列（網址的最後一段）。 */
+  row: string | null
   open: (id: string | null) => void
   openRow: (db: string, row: string) => void
+  /** 在目前的資料庫裡點開、關掉資料列。 */
+  setRow: (row: string | null) => void
   setSearchOpen: (open: boolean) => void
   openSearch: (query: string) => void
   setRenaming: (id: string | null) => void
@@ -27,9 +29,10 @@ export const useNav = create<NavState>((set) => ({
   switcherOpen: false,
   searchOpen: false,
   searchSeed: null,
-  pendingRow: null,
-  open: (current) => set({ current }),
-  openRow: (db, row) => set({ current: db, pendingRow: { db, row } }),
+  row: null,
+  open: (current) => set((s) => (s.current === current ? {} : { current, row: null })),
+  openRow: (db, row) => set({ current: db, row }),
+  setRow: (row) => set({ row }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
   openSearch: (query) => set({ searchOpen: true, searchSeed: query, switcherOpen: false }),
   setRenaming: (renaming) => set({ renaming }),

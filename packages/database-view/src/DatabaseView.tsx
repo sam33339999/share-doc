@@ -25,9 +25,11 @@ export interface DatabaseViewProps {
   footer?: ReactNode
   /** 一列點開後的正文編輯器。 */
   renderRowBody: (rowId: string) => ReactNode
-  /** 打開時要直接點開的資料列（例如從搜尋結果跳過來）。 */
-  initialRow?: string | null
-  onInitialRowOpened?: () => void
+  /**
+   * 點開的資料列由外面管理（app-shell 把它放進網址）。沒給 `onOpenRowChange` 的話由這個元件自己記。
+   */
+  openRow?: string | null
+  onOpenRowChange?: (rowId: string | null) => void
   /** Workspace Doc（人員清單）。 */
   workspace: Y.Doc
   /** 目前在線的共編者名稱。 */
@@ -52,20 +54,15 @@ function usePeople(workspace: Y.Doc): Person[] {
 const viewKey = (db: string) => `sd:db-view:${db}`
 
 export function DatabaseView({
-  host, registry, dbId, databases, header, footer, renderRowBody, initialRow, onInitialRowOpened, workspace, onlineNames, readOnly = false,
+  host, registry, dbId, databases, header, footer, renderRowBody, openRow, onOpenRowChange, workspace, onlineNames, readOnly = false,
 }: DatabaseViewProps) {
   const t = useT()
   const { doc, version } = useLiveDoc(registry, dbId)
   const people = usePeople(workspace)
   const [viewId, setViewId] = useState<string | null>(() => localStorage.getItem(viewKey(dbId)))
-  const [openRowId, setOpenRowId] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (initialRow && doc) {
-      setOpenRowId(initialRow)
-      onInitialRowOpened?.()
-    }
-  }, [initialRow, doc, onInitialRowOpened])
+  const [ownRowId, setOwnRowId] = useState<string | null>(null)
+  const openRowId = onOpenRowChange ? (openRow ?? null) : ownRowId
+  const setOpenRowId = onOpenRowChange ?? setOwnRowId
 
   useEffect(() => {
     // 只能檢視時不初始化（會寫入資料，而且會被 Relay 拒絕）

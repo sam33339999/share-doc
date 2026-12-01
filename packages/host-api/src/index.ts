@@ -3,3 +3,4 @@ export * from './host'
 export * from './doc-registry'
 
 export * from './presence'
+export * from './route'

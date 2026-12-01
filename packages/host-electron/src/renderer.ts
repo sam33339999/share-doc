@@ -9,6 +9,7 @@ interface SdBridge {
   onUpdate(cb: (docId: string, update: Uint8Array) => void): () => void
   onSyncStatus?(cb: (status: SyncStatus) => void): () => void
   onAwareness?(cb: (payload: Uint8Array) => void): () => void
+  onNavigate?(cb: (hash: string) => void): () => void
 }
 
 export function createElectronHost(bridge: SdBridge = (globalThis as unknown as { sdBridge: SdBridge }).sdBridge): Host {
@@ -19,6 +20,8 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
 
   return {
     platform: 'desktop',
+    openWindow: (hash) => call<void>('openWindow', hash),
+    onNavigate: bridge.onNavigate ? (cb) => bridge.onNavigate!(cb) : undefined,
     listWorkspaces: () => call<WorkspaceInfo[]>('listWorkspaces'),
     createWorkspace: (name) => call<WorkspaceInfo>('createWorkspace', name),
     renameWorkspace: (id, name) => call<void>('renameWorkspace', id, name),

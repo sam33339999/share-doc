@@ -32,3 +32,7 @@ mac:
   category: public.app-category.productivity
 win:
   target: [nsis]
+# 外部連結 share-doc://open/<工作區>/<頁面>（主程式裡 setAsDefaultProtocolClient 也會註冊）
+protocols:
+  - name: share-doc
+    schemes: [share-doc]

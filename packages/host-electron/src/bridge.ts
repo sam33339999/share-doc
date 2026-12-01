@@ -1,5 +1,5 @@
 // main process 端的 IPC 分派：只允許白名單裡的方法，參數型別在這裡檢查。
-import type { ExportedFile } from '@share-doc/host-api'
+import { parseRoute, type ExportedFile } from '@share-doc/host-api'
 import { DesktopBackend } from './backend'
 
 /** 需要使用者互動的部分（選資料夾）。Electron 用 dialog，測試時直接給路徑。 */
@@ -7,12 +7,16 @@ export interface Dialogs {
   pickExportDir(): Promise<string | null>
   pickImportDir(): Promise<string | null>
   pickMirrorDir(): Promise<string | null>
+  /** 開新視窗，打開這個路由（`#/<工作區>/<頁面>`）。 */
+  openWindow?(hash: string): void
 }
 
 export const CALL_CHANNEL = 'sd:call'
 export const UPDATE_CHANNEL = 'sd:update'
 export const SYNC_STATUS_CHANNEL = 'sd:sync-status'
 export const AWARENESS_CHANNEL = 'sd:awareness'
+/** main → renderer：要這個視窗換到某個路由（hash）。 */
+export const NAVIGATE_CHANNEL = 'sd:navigate'
 
 function str(v: unknown, name: string): string {
   if (typeof v !== 'string') throw new TypeError(`${name} 必須是字串`)
@@ -36,6 +40,12 @@ function files(v: unknown): ExportedFile[] {
 
 export async function dispatch(backend: DesktopBackend, method: string, args: unknown[], dialogs?: Dialogs): Promise<unknown> {
   switch (method) {
+    case 'openWindow': {
+      const hash = str(args[0], 'hash')
+      if (!parseRoute(hash)) throw new TypeError(`不是路由：${hash}`)
+      if (!dialogs?.openWindow) throw new Error('不支援開新視窗')
+      return dialogs.openWindow(hash)
+    }
     case 'search':
       return backend.search(str(args[0], 'query'), args[1] === undefined ? 50 : num(args[1], 'limit'))
     case 'getSyncConfig':

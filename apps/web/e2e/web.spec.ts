@@ -73,3 +73,35 @@ test('沒有 CSP 違規（正式建置）', async ({ page }) => {
   await expect(page.getByTestId('mermaid-preview').locator('svg')).toBeVisible()
   expect(violations).toEqual([])
 })
+
+test('網址記著開的頁面：上一頁、重新整理、貼上網址、在新分頁開啟', async ({ page, context }) => {
+  await page.goto('/')
+  await createNote(page, '甲', '甲的內容')
+  await createNote(page, '乙')
+  await treeItem(page, '甲').click()
+  await expect(page).toHaveURL(/#\/[^/]+\/[^/]+$/)
+  const urlA = page.url()
+  await treeItem(page, '乙').click()
+  await expect(page).not.toHaveURL(urlA)
+  await page.goBack()
+  await expect(page.getByTestId('note-title')).toHaveValue('甲')
+  await expect(page).toHaveTitle('甲 - share-doc')
+
+  await treeItem(page, '乙').click()
+  await page.waitForTimeout(300)
+  await page.reload()
+  await expect(page.getByTestId('note-title')).toHaveValue('乙')
+
+  // 把網址貼到新分頁
+  const other = await context.newPage()
+  await other.goto(urlA)
+  await expect(other.getByTestId('note-title')).toHaveValue('甲')
+  await expect(editor(other)).toContainText('甲的內容')
+  await other.close()
+
+  // 右鍵 → 在新分頁開啟
+  await treeItem(page, '甲').click({ button: 'right' })
+  const [tab] = await Promise.all([context.waitForEvent('page'), page.getByTestId('tree-open-window').click()])
+  await expect(tab.getByTestId('note-title')).toHaveValue('甲')
+  await expect(page.getByTestId('note-title')).toHaveValue('乙')
+})

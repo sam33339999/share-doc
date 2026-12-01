@@ -8,6 +8,7 @@ function fakeHost() {
   const listeners = new Map<string, (u: Uint8Array) => void>()
   const host: Host = {
     platform: 'web',
+    openWindow: async () => {},
     listWorkspaces: async () => [],
     createWorkspace: async (name) => ({ id: 'w', name, createdAt: 0 }),
     renameWorkspace: async () => {},

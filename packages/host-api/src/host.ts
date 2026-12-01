@@ -17,6 +17,15 @@ import type {
 export interface Host {
   readonly platform: Platform
 
+  // ── 視窗和網址（見 route.ts） ──
+  /** 在新視窗（Web 版是新分頁）打開某個路由，例如 `#/<工作區>/<頁面>`。 */
+  openWindow(hash: string): Promise<void>
+  /**
+   * 平台要求這個視窗換到某個路由（桌面版：外部的 `share-doc://` 連結、別的視窗換了工作區）。
+   * Web 版的網址就在瀏覽器上，不需要。回傳取消訂閱。
+   */
+  onNavigate?(cb: (hash: string) => void): () => void
+
   // ── Workspace ──
   listWorkspaces(): Promise<WorkspaceInfo[]>
   createWorkspace(name: string): Promise<WorkspaceInfo>

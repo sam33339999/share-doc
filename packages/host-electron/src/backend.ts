@@ -166,6 +166,11 @@ export class DesktopBackend {
     this.writeRegistry(r)
   }
 
+  /** 目前打開的工作區。 */
+  get currentWorkspaceId(): string | null {
+    return this.current?.id ?? null
+  }
+
   openWorkspace(id: string) {
     if (!this.listWorkspaces().some((w) => w.id === id)) throw new Error(`找不到 workspace：${id}`)
     if (this.current?.id === id) return

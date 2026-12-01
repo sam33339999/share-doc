@@ -1,17 +1,30 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
+import { appLinkToHash, APP_SCHEME, formatRoute } from '@share-doc/host-api'
 import { DesktopBackend, MemorySecrets, type SecretStore } from '@share-doc/host-electron/backend'
-import { AWARENESS_CHANNEL, CALL_CHANNEL, dispatch, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
+import { AWARENESS_CHANNEL, CALL_CHANNEL, dispatch, NAVIGATE_CHANNEL, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
 
 // 測試時用環境變數指定獨立的資料目錄。
 if (process.env.SD_USER_DATA) app.setPath('userData', process.env.SD_USER_DATA)
 
 if (!app.requestSingleInstanceLock() && !process.env.SD_USER_DATA) app.quit()
 
+// 外部的 share-doc://open/… 連結（只有打包好的 App 才向系統註冊，開發和測試時不要動到系統設定）
+if (app.isPackaged && !process.env.SD_USER_DATA) app.setAsDefaultProtocolClient(APP_SCHEME)
+
+/** 所有視窗共用同一個 backend（同一個工作區）；每個視窗的網址各自記著開的頁面。 */
+const windows = new Set<BrowserWindow>()
+/** 每個視窗以為自己開著的工作區（webContents.id → 工作區 ID）。 */
+const windowWorkspace = new Map<number, string>()
+/** 最後一個拿到焦點的視窗（選資料夾的對話框、外部連結用它）。 */
 let mainWindow: BrowserWindow | null = null
 
-function createWindow() {
+function rendererUrl(hash: string) {
+  return { url: process.env.ELECTRON_RENDERER_URL, file: join(__dirname, '../renderer/index.html'), hash: hash.replace(/^#/, '') }
+}
+
+function createWindow(hash = '') {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -26,6 +39,14 @@ function createWindow() {
     },
   })
   win.once('ready-to-show', () => win.show())
+  windows.add(win)
+  const contentsId = win.webContents.id
+  win.on('focus', () => (mainWindow = win))
+  win.on('closed', () => {
+    windows.delete(win)
+    windowWorkspace.delete(contentsId)
+    if (mainWindow === win) mainWindow = [...windows].at(-1) ?? null
+  })
 
   // 不允許開新視窗或導覽到其他頁面；http(s) 連結交給系統瀏覽器。
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -41,10 +62,35 @@ function createWindow() {
     if (dir) item.setSavePath(join(dir, item.getFilename()))
   })
 
-  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+  const target = rendererUrl(hash)
+  if (target.url) void win.loadURL(target.hash ? `${target.url}#${target.hash}` : target.url)
+  else void win.loadFile(target.file, target.hash ? { hash: target.hash } : undefined)
   mainWindow = win
+  return win
 }
+
+/** 外部連結：交給目前的視窗（換到那一頁），沒有視窗就開一個。 */
+function openAppLink(url: string) {
+  const hash = appLinkToHash(url)
+  if (!hash) return
+  const win = mainWindow ?? [...windows].at(-1)
+  if (!win) {
+    createWindow(hash)
+    return
+  }
+  if (win.isMinimized()) win.restore()
+  win.focus()
+  win.webContents.send(NAVIGATE_CHANNEL, hash)
+}
+
+const linkIn = (argv: string[]) => argv.find((a) => a.startsWith(`${APP_SCHEME}://`))
+// macOS 用 open-url 送連結，可能在 ready 之前就送來
+let pendingLink: string | null = linkIn(process.argv) ?? null
+app.on('open-url', (e, url) => {
+  e.preventDefault()
+  if (app.isReady()) openAppLink(url)
+  else pendingLink = url
+})
 
 // 選資料夾的對話框。E2E 測試時用環境變數直接指定路徑（Playwright 無法操作原生對話框）。
 const dialogs: Dialogs = {
@@ -62,6 +108,9 @@ const dialogs: Dialogs = {
     if (process.env.SD_TEST_IMPORT_DIR) return process.env.SD_TEST_IMPORT_DIR
     const r = await dialog.showOpenDialog(mainWindow!, { title: '選擇要匯入的資料夾', properties: ['openDirectory'] })
     return r.canceled ? null : (r.filePaths[0] ?? null)
+  },
+  openWindow(hash) {
+    createWindow(hash)
   },
 }
 
@@ -100,24 +149,46 @@ void app.whenReady().then(() => {
     // E2E 測試用假的 GitHub
     githubApi: process.env.SD_GITHUB_API,
   })
-  ipcMain.handle(CALL_CHANNEL, (event, method: unknown, ...args: unknown[]) => {
-    // 只接受來自主視窗的呼叫
-    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('未授權的呼叫來源')
+  const others = (sender: Electron.WebContents) => [...windows].filter((w) => w.webContents !== sender && !w.isDestroyed())
+  ipcMain.handle(CALL_CHANNEL, async (event, method: unknown, ...args: unknown[]) => {
+    // 只接受來自自己的視窗的呼叫
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || !windows.has(win)) throw new Error('未授權的呼叫來源')
     if (typeof method !== 'string') throw new TypeError('method 必須是字串')
-    return dispatch(backend, method, args, dialogs)
+    // 別的視窗剛換了工作區、這個視窗還沒跟上：不能把舊工作區的修改寫進新的工作區
+    if ((method === 'pushUpdate' || method === 'putBlob') && windowWorkspace.get(event.sender.id) !== backend.currentWorkspaceId) {
+      throw new Error('這個視窗的工作區已經換掉了')
+    }
+    const result = await dispatch(backend, method, args, dialogs)
+    if (method === 'openWorkspace') {
+      const id = args[0] as string
+      windowWorkspace.set(event.sender.id, id)
+      // 所有視窗共用同一個工作區：其他視窗跟著換
+      for (const w of others(event.sender)) {
+        if (windowWorkspace.get(w.webContents.id) !== id) w.webContents.send(NAVIGATE_CHANNEL, formatRoute({ workspace: id, doc: null, row: null }))
+      }
+    } else if (method === 'pushUpdate') {
+      // 這個視窗的修改 → 其他視窗（遠端的修改由 backend.onUpdate 送）
+      for (const w of others(event.sender)) w.webContents.send(UPDATE_CHANNEL, args[0], args[1])
+    }
+    return result
   })
-  // 同步收到的遠端修改、同步狀態 → renderer
-  backend.onUpdate((docId, update) => mainWindow?.webContents.send(UPDATE_CHANNEL, docId, update))
-  backend.onSyncStatus((status) => mainWindow?.webContents.send(SYNC_STATUS_CHANNEL, status))
-  backend.onAwareness((payload) => mainWindow?.webContents.send(AWARENESS_CHANNEL, payload))
+  const broadcast = (channel: string, ...a: unknown[]) => windows.forEach((w) => !w.isDestroyed() && w.webContents.send(channel, ...a))
+  // 同步收到的遠端修改、同步狀態 → 每個視窗
+  backend.onUpdate((docId, update) => broadcast(UPDATE_CHANNEL, docId, update))
+  backend.onSyncStatus((status) => broadcast(SYNC_STATUS_CHANNEL, status))
+  backend.onAwareness((payload) => broadcast(AWARENESS_CHANNEL, payload))
   app.on('before-quit', () => backend.dispose())
-  createWindow()
+  createWindow(pendingLink ? (appLinkToHash(pendingLink) ?? '') : '')
+  pendingLink = null
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (windows.size === 0) createWindow()
   })
 })
 
-app.on('second-instance', () => {
+app.on('second-instance', (_e, argv) => {
+  const link = linkIn(argv)
+  if (link) return openAppLink(link)
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.focus()

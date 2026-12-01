@@ -38,7 +38,8 @@ export function DatabasePage({ node }: { node: TreeNode }) {
   const readOnly = useReadOnly(node.id)
   const { host, registry, presence } = useHost()
   const { tree, doc: workspace } = useWorkspace()
-  const pending = useNav((s) => s.pendingRow)
+  const row = useNav((s) => (s.current === node.id ? s.row : null))
+  const setRow = useNav((s) => s.setRow)
   useRowRenameTracking(node.id, useYDoc(node.id))
   const databases = useMemo(
     () =>
@@ -57,8 +58,8 @@ export function DatabasePage({ node }: { node: TreeNode }) {
       onlineNames={() => presence.onlineUsers().map((u) => u.name)}
       readOnly={readOnly}
       renderRowBody={(rowId) => <RowBody dbId={node.id} rowId={rowId} />}
-      initialRow={pending?.db === node.id ? pending.row : null}
-      onInitialRowOpened={() => useNav.setState({ pendingRow: null })}
+      openRow={row}
+      onOpenRowChange={setRow}
       footer={<Backlinks node={node} className="mx-0 mt-0 mb-4 max-w-none px-6" />}
       header={
         <>
