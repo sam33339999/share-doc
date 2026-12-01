@@ -1,3 +1,4 @@
+import type { ImageSize } from '@share-doc/editor'
 import type { Host } from '@share-doc/host-api'
 import { initI18n } from '@share-doc/i18n'
 import type { GifSource } from '@share-doc/media'
@@ -12,7 +13,15 @@ type Resolve = (url: string) => Promise<{ url: string; mime: string } | null>
 
 export type CopyGifLink = (el: HTMLElement, alt: string, pos: { timeMs: number; frame: number }) => void
 
-function MediaEmbed({ host, url, alt, resolve, el, copyLink }: { host: Host; url: string; alt: string; resolve: Resolve; el: HTMLElement; copyLink?: CopyGifLink }) {
+function MediaEmbed({ host, url, alt, size, resolve, el, copyLink }: {
+  host: Host
+  url: string
+  alt: string
+  size: ImageSize | null
+  resolve: Resolve
+  el: HTMLElement
+  copyLink?: CopyGifLink
+}) {
   const [state, setState] = useState<{ url: string; mime: string } | null | 'missing'>(null)
   useEffect(() => {
     let alive = true
@@ -46,23 +55,25 @@ function MediaEmbed({ host, url, alt, resolve, el, copyLink }: { host: Host; url
         : null,
     [host, id],
   )
+  // `![說明|300](…)`：寬度固定（最多跟版面一樣寬），只給寬度時高度照比例
+  const style = size ? { width: size.width, height: size.height ?? undefined, objectFit: size.height ? ('contain' as const) : undefined } : undefined
   if (state === null) return null
   if (state === 'missing') return <span className="cm-sd-image-missing">🖼 {alt || url}</span>
   if (state.mime === 'image/gif' && source)
     return (
-      <Suspense fallback={<img src={state.url} alt={alt} />}>
-        <GifPlayer source={source} alt={alt} onCopyLink={copyLink && ((pos) => copyLink(el, alt, pos))} />
+      <Suspense fallback={<img src={state.url} alt={alt} style={style} />}>
+        <GifPlayer source={source} alt={alt} width={size?.width} onCopyLink={copyLink && ((pos) => copyLink(el, alt, pos))} />
       </Suspense>
     )
-  return <img src={state.url} alt={alt} />
+  return <img src={state.url} alt={alt} style={style} />
 }
 
 /** 給 live preview 的 mountMedia：在 CodeMirror widget 裡掛一個 React root。 */
 export function createMediaMounter(host: Host, resolve: Resolve, copyLink?: CopyGifLink) {
-  return (el: HTMLElement, url: string, alt: string) => {
+  return (el: HTMLElement, url: string, alt: string, size: ImageSize | null = null) => {
     initI18n()
     const root = createRoot(el)
-    root.render(<MediaEmbed host={host} url={url} alt={alt} resolve={resolve} el={el} copyLink={copyLink} />)
+    root.render(<MediaEmbed host={host} url={url} alt={alt} size={size} resolve={resolve} el={el} copyLink={copyLink} />)
     // 在 CodeMirror 更新 DOM 的過程中同步 unmount 會有警告，延後一個 tick。
     return () => setTimeout(() => root.unmount(), 0)
   }

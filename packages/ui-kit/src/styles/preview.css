@@ -43,6 +43,22 @@
 .sd-preview th { background: var(--muted); font-weight: 600; }
 .sd-preview .sd-media { display: inline-block; max-width: 100%; }
 .sd-preview .sd-media img { max-width: 100%; border-radius: 6px; display: block; }
+.sd-media-content { display: block; max-width: 100%; }
+
+/* 調整圖片、GIF 大小：右下角的把手（滑鼠移上去才出現） */
+.sd-image-resizable { position: relative; display: inline-block; max-width: 100%; vertical-align: top; }
+.sd-resize-handle {
+  position: absolute; right: 3px; bottom: 3px; z-index: 1; width: 14px; height: 14px;
+  border-right: 3px solid var(--primary); border-bottom: 3px solid var(--primary); border-bottom-right-radius: 4px;
+  cursor: nwse-resize; touch-action: none; opacity: 0; transition: opacity 0.15s;
+}
+.sd-image-resizable .sd-gif-player { margin-block: 0; }
+.sd-image-resizable:hover > .sd-resize-handle, .sd-image-resizable.sd-resizing > .sd-resize-handle { opacity: 1; }
+.sd-image-resizable.sd-resizing { user-select: none; cursor: nwse-resize; }
+.sd-image-resizable.sd-resizing::after {
+  content: attr(data-resize-width) 'px'; position: absolute; top: 6px; right: 6px; padding: 1px 6px; border-radius: 4px;
+  font-size: 11px; font-variant-numeric: tabular-nums; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border);
+}
 .sd-preview .sd-mermaid {
   overflow-x: auto;
   margin: 0.5em 0;
@@ -85,6 +101,13 @@
   .sd-row { flex-direction: column; }
   .sd-col { width: 100%; }
   .sd-col-resizer { display: none; }
+}
+/* 觸控裝置沒有滑鼠移上去：把手一直顯示 */
+@media (hover: none) {
+  .sd-resize-handle { opacity: 0.7; }
+}
+@media print {
+  .sd-resize-handle { display: none; }
 }
 
 /* 混合模式裡的版面容器 */

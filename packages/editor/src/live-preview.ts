@@ -5,9 +5,10 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import type { SyntaxNode } from '@lezer/common'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
+import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageSize } from './image-size'
 import { scanLayout } from './layout'
 import { setRatios } from './layout-commands'
-import { mountRendered, renderMarkdown } from './render'
+import { mountRendered, normalizeImageUrl, renderMarkdown } from './render'
 
 /** 混合模式「怎麼顯示」的選項。編輯功能（`[[` 自動完成、貼上檔案、`/` 選單）不在這裡，每種編輯模式另外掛。 */
 export interface LivePreviewOptions {
@@ -16,9 +17,9 @@ export interface LivePreviewOptions {
   resolveImage?: (url: string) => Promise<string | null>
   /**
    * 自訂媒體元件（例如 GIF 播放器）：把內容掛到 `el` 上，回傳清除函式。
-   * 有提供時取代預設的 `<img>`。
+   * 有提供時取代預設的 `<img>`。`size` 是 `![說明|300](…)` 指定的大小（沒有指定是 null）。
    */
-  mountMedia?: (el: HTMLElement, url: string, alt: string) => () => void
+  mountMedia?: (el: HTMLElement, url: string, alt: string, size: ImageSize | null) => () => void
   /** 點擊連結；`wikilink` 是 `[[標題]]`。`from` 是被點的元素（`[[#t=2]]` 這種同一篇的連結要靠它找到是哪一篇）。 */
   onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
 }
@@ -94,49 +95,77 @@ class BulletWidget extends WidgetType {
 
 const mediaCleanups = new WeakMap<HTMLElement, () => void>()
 
+/** 把 `from` 那張圖片的寬度改成 `width`（拖曳把手放開時）。 */
+function resizeImageAt(view: EditorView, from: number, width: number) {
+  if (view.state.readOnly) return
+  const line = view.state.doc.lineAt(from)
+  // 只需要那一行（加上後面幾行，說明文字很少跨行）
+  const end = view.state.doc.line(Math.min(view.state.doc.lines, line.number + 3)).to
+  const text = view.state.doc.sliceString(line.from, end)
+  const e = resizeImageEdit(text, from - line.from, width)
+  if (e) view.dispatch({ changes: { from: line.from + e.from, to: line.from + e.to, insert: e.insert } })
+}
+
 class ImageWidget extends WidgetType {
+  readonly alt: string
+  readonly size: ImageSize | null
   constructor(
     readonly url: string,
-    readonly alt: string,
+    /** 原文的說明文字（可能帶著 `|300`）。 */
+    readonly rawAlt: string,
     readonly resolve?: LivePreviewOptions['resolveImage'],
     readonly mount?: LivePreviewOptions['mountMedia'],
   ) {
     super()
+    const p = parseImageAlt(rawAlt)
+    this.alt = p.alt
+    this.size = p.size
   }
   eq(o: ImageWidget) {
-    return o.url === this.url && o.alt === this.alt
+    return o.url === this.url && o.rawAlt === this.rawAlt
   }
   destroy(dom: HTMLElement) {
     mediaCleanups.get(dom)?.()
     mediaCleanups.delete(dom)
   }
-  /** 播放器裡的點擊、拖曳交給播放器自己處理，不要讓 CodeMirror 移動游標。 */
-  ignoreEvent() {
-    return !!this.mount
+  /** 播放器裡的點擊、拖曳交給播放器自己處理，不要讓 CodeMirror 移動游標；調整大小的把手也是。 */
+  ignoreEvent(e: Event) {
+    return !!this.mount || !!(e.target as HTMLElement | null)?.closest?.('.sd-resize-handle')
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement('span')
     wrap.className = 'cm-sd-image'
+    const box = document.createElement('span')
+    box.className = 'sd-media-content'
+    wrap.appendChild(box)
+    const cleanups: (() => void)[] = []
     if (this.mount) {
       wrap.classList.add('cm-sd-media')
-      mediaCleanups.set(wrap, this.mount(wrap, this.url, this.alt))
-      return wrap
-    }
-    const img = document.createElement('img')
-    img.alt = this.alt
-    img.dataset.src = this.url
-    wrap.appendChild(img)
-    const fail = () => {
-      wrap.classList.add('cm-sd-image-missing')
-      wrap.textContent = `🖼 ${this.alt || this.url}`
-    }
-    if (this.resolve) {
-      this.resolve(this.url).then((u) => (u ? (img.src = u) : fail()), fail)
-    } else if (/^(https?:|data:image\/)/.test(this.url)) {
-      img.src = this.url
+      cleanups.push(this.mount(box, this.url, this.alt, this.size))
     } else {
-      fail()
+      const img = document.createElement('img')
+      img.alt = this.alt
+      img.dataset.src = this.url
+      applyImageSize(img, this.size)
+      box.appendChild(img)
+      const fail = () => {
+        wrap.classList.add('cm-sd-image-missing')
+        box.textContent = `🖼 ${this.alt || this.url}`
+      }
+      if (this.resolve) {
+        this.resolve(this.url).then((u) => (u ? (img.src = u) : fail()), fail)
+      } else if (/^(https?:|data:image\/)/.test(this.url)) {
+        img.src = this.url
+      } else {
+        fail()
+      }
     }
+    if (!view.state.readOnly) {
+      cleanups.push(
+        attachImageResizer(wrap, () => box.querySelector<HTMLElement>('img, canvas'), (w) => resizeImageAt(view, view.posAtDOM(wrap), w)),
+      )
+    }
+    mediaCleanups.set(wrap, () => cleanups.forEach((c) => c()))
     return wrap
   }
 }
@@ -219,6 +248,15 @@ class RenderedBlockWidget extends WidgetType {
               const first = view.state.doc.lineAt(view.posAtDOM(box)).number
               const n = first + line
               if (n <= view.state.doc.lines) setRatios(view, view.state.doc.line(n).from, ratios)
+            },
+        // 版面容器、表格裡的圖片：從這個區塊的第一行開始找原文
+        onResizeImage: view.state.readOnly
+          ? undefined
+          : (line, src, nth, width) => {
+              const first = view.state.doc.lineAt(view.posAtDOM(box))
+              const text = view.state.doc.sliceString(first.from)
+              const at = findImageInSource(text, line, src, nth, normalizeImageUrl)
+              if (at !== null) resizeImageAt(view, first.from + at, width)
             },
       }),
     )

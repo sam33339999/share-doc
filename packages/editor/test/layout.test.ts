@@ -71,7 +71,7 @@ describe('Markdown 渲染（預覽模式）', () => {
     const mountMedia = vi.fn(() => () => {})
     const onOpenLink = vi.fn()
     const cleanup = mountRendered(el, renderMarkdown('![圖](blob:abc) [[目標]] [外部](https://example.com)'), { mountMedia, onOpenLink })
-    expect(mountMedia).toHaveBeenCalledWith(expect.any(HTMLElement), 'blob:abc', '圖')
+    expect(mountMedia).toHaveBeenCalledWith(expect.any(HTMLElement), 'blob:abc', '圖', null)
     el.querySelector<HTMLElement>('a.sd-wikilink')!.click()
     expect(onOpenLink).toHaveBeenCalledWith('目標', 'wikilink', expect.any(HTMLElement))
     el.querySelector<HTMLElement>('a.sd-link')!.click()

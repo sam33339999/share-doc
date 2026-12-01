@@ -55,6 +55,13 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   }, PNG)
   await expect(ed, `${where}：貼上圖片`).toContainText(/!\[pixel\.png\]\(blob:[0-9a-f]{64}\)/)
 
+  // / 選單插入可以設定大小的圖片
+  await page.keyboard.type('\n\n/image')
+  await choose(page, '圖片（可以設定大小）')
+  await page.keyboard.type('說明')
+  await expect(ed, `${where}：/ 選單的圖片`).toContainText('![說明|300]()')
+  await page.keyboard.press('ControlOrMeta+End') // 不按 Esc：資料列的正文在對話框裡，Esc 會關掉對話框
+
   // 選取好幾個區塊：版面工具列
   await page.keyboard.press('ControlOrMeta+a')
   await expect(page.getByTestId('layout-toolbar'), `${where}：版面工具列`).toContainText(/已選 \d+ 個區塊/)
@@ -90,6 +97,22 @@ async function checkResize(page: Page, scope: Locator, where: string) {
   await expect.poll(() => colRatio(scope.locator('.sd-row').first()), { message: `${where}：拖曳欄寬` }).toBeGreaterThan(before * 1.5)
 }
 
+/** 拖曳圖片右下角的把手調整寬度：放開後寫回正文（`![說明|寬](…)`），重新渲染後是新的寬度。 */
+async function checkImageResize(page: Page, scope: Locator, where: string) {
+  const img = () => scope.locator('.sd-image-resizable img').first()
+  await expect(img(), `${where}：圖片`).toBeVisible()
+  const before = await img().evaluate((el) => el.getBoundingClientRect().width)
+  const handle = scope.locator('.sd-image-resizable').first().getByTestId('image-resize')
+  await expect(handle, `${where}：調整大小的把手`).toHaveCount(1)
+  const h = (await handle.boundingBox())!
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2 + 80, h.y + h.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(() => img().evaluate((el) => el.getBoundingClientRect().width), { message: `${where}：拖曳調整圖片大小` }).toBeGreaterThan(before + 40)
+  await expect(img(), `${where}：寫回正文後重新渲染`).toHaveAttribute('style', /width: \d+px/)
+}
+
 /** 點 [[目標]] 會打開「目標」，再用 back() 回到原本的地方。 */
 async function checkLinkOpens(page: Page, link: Locator, where: string, back: () => Promise<void>) {
   await link.click()
@@ -108,7 +131,7 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
 
   for (const mode of modes) {
     const title = `模式-${mode}`
-    await createNote(page, title, '開頭 [[目標]]\n\n:::row\n左\n|||\n右\n:::\n')
+    await createNote(page, title, `開頭 [[目標]]\n\n![圖](data:image/png;base64,${PNG})\n\n:::row\n左\n|||\n右\n:::\n`)
     await page.keyboard.press('Escape')
     await page.getByTestId(`mode-${mode}`).click()
     const back = async () => {
@@ -129,11 +152,13 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
       if (display === 'hybrid') {
         await page.getByTestId('note-title').click() // 游標離開，連結才渲染成可以點的樣子
         await checkResize(page, ed, `${mode} 模式的編輯器`)
+        await checkImageResize(page, ed, `${mode} 模式的編輯器`)
         await checkLinkOpens(page, ed.locator('.cm-sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的編輯器`, back)
       }
     }
     for (let i = 0; i < nPreviews; i++) {
       await checkResize(page, previews.nth(i), `${mode} 模式的預覽`)
+      await checkImageResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkLinkOpens(page, previews.nth(i).locator('.sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的預覽`, back)
     }
   }

@@ -123,6 +123,7 @@ describe('slash 選單：選了之後', () => {
     rowlink: '[[‸]]',
     giftime: '[[‸#t=]]',
     link: '[‸]()',
+    image: '![‸|300]()',
     bold: '**‸**',
     italic: '*‸*',
     strike: '~~‸~~',

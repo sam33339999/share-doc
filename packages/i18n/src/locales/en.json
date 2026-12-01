@@ -514,6 +514,7 @@
       "rowlink": "Link to row",
       "giftime": "Link to GIF moment",
       "link": "Web link",
+      "image": "Image (with size)",
       "bold": "Bold",
       "italic": "Italic",
       "strike": "Strikethrough",

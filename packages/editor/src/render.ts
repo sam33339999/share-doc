@@ -3,6 +3,7 @@
 import MarkdownIt from 'markdown-it'
 import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
+import { applyImageSize, attachImageResizer, parseImageAlt, type ImageSize } from './image-size'
 import { parseLayoutTree, type LayoutNode } from './layout'
 
 const escapeHtml = (s: string) =>
@@ -27,13 +28,32 @@ function createMd(diagrams: DiagramRenderer) {
     return fence(tokens, idx, opts, env, self)
   }
 
-  // 圖片：先放一個佔位元素，由呼叫端掛上真正的媒體元件（blob 圖片、GIF 播放器）
+  // 圖片：先放一個佔位元素，由呼叫端掛上真正的媒體元件（blob 圖片、GIF 播放器）。
+  // 說明文字後面的 `|300` 是大小；data-line、data-nth 讓拖曳調整大小時找得到原文裡是哪一張
   md.renderer.rules.image = (tokens, idx) => {
     const t = tokens[idx]!
     const src = String(t.attrGet('src') ?? '')
-    const alt = String(t.children?.map((c) => c.content).join('') ?? t.content)
-    return `<span class="sd-media" data-src="${escapeHtml(src)}" data-alt="${escapeHtml(alt)}"></span>`
+    const { alt, size } = parseImageAlt(String(t.children?.map((c) => c.content).join('') ?? t.content))
+    const pos = t.attrGet('data-line') !== null ? ` data-line="${t.attrGet('data-line')}" data-nth="${t.attrGet('data-nth')}"` : ''
+    const dims = size ? ` data-width="${size.width}"${size.height ? ` data-height="${size.height}"` : ''}` : ''
+    return `<span class="sd-media" data-src="${escapeHtml(src)}" data-alt="${escapeHtml(alt)}"${dims}${pos}></span>`
   }
+  md.core.ruler.after('inline', 'image_lines', (state) => {
+    const offset = (state.env as { lineOffset?: number }).lineOffset ?? 0
+    const seen = new Map<string, number>()
+    for (const t of state.tokens) {
+      if (t.type !== 'inline' || !t.map) continue
+      const line = t.map[0] + offset
+      for (const c of t.children ?? []) {
+        if (c.type !== 'image') continue
+        const key = `${line} ${c.attrGet('src') ?? ''}`
+        const nth = seen.get(key) ?? 0
+        seen.set(key, nth + 1)
+        c.attrSet('data-line', String(line))
+        c.attrSet('data-nth', String(nth))
+      }
+    }
+  })
 
   // 外部連結：交給呼叫端（點擊時打開系統瀏覽器）
   md.renderer.rules.link_open = (tokens, idx, opts, _env, self) => {
@@ -110,14 +130,28 @@ export function renderMarkdown(text: string, diagrams: DiagramRenderer = default
   return renderNodes(parseLayoutTree(text), md)
 }
 
+/** 原文裡的圖片網址 → 跟渲染結果的 data-src 一樣的寫法（markdown-it 會把網址正規化）。 */
+let plainMd: ReturnType<typeof createPlainMd> | null = null
+const createPlainMd = () => new MarkdownIt()
+export function normalizeImageUrl(url: string): string {
+  plainMd ??= createPlainMd()
+  return plainMd.normalizeLink(url)
+}
+
 export interface MountOptions {
-  mountMedia?: (el: HTMLElement, url: string, alt: string) => () => void
+  /** 掛上媒體元件；`size` 是 `![說明|300](…)` 指定的大小（沒有指定是 null）。 */
+  mountMedia?: (el: HTMLElement, url: string, alt: string, size: ImageSize | null) => () => void
   onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
   /**
    * 拖曳並排區塊之間的分隔線調整欄寬：放開時回報那個 `:::row` 在渲染的文字裡是第幾行（從 0 開始）和新的比例。
    * 沒有提供（唯讀）就不顯示分隔線。
    */
   onResizeRow?: (line: number, ratios: number[]) => void
+  /**
+   * 拖曳圖片右下角調整寬度：放開時回報圖片所在的段落在渲染的文字裡是第幾行（從 0 開始）、網址、
+   * 是那一行裡第幾張同網址的圖片，和新的寬度。原文用 `findImageInSource` 找。沒有提供（唯讀）就沒有把手。
+   */
+  onResizeImage?: (line: number, src: string, nth: number, width: number) => void
 }
 
 /** 每一欄最少佔多少（拖曳時）。 */
@@ -180,12 +214,24 @@ export function mountRendered(el: HTMLElement, html: string, opts: MountOptions)
   for (const m of el.querySelectorAll<HTMLElement>('.sd-media')) {
     const src = m.dataset.src ?? ''
     const alt = m.dataset.alt ?? ''
-    if (opts.mountMedia) cleanups.push(opts.mountMedia(m, src, alt))
+    const size: ImageSize | null = m.dataset.width ? { width: Number(m.dataset.width), height: m.dataset.height ? Number(m.dataset.height) : null } : null
+    // 媒體元件掛在裡面一層，拖曳把手放在外面（React root 會管理自己裡面的子元素）
+    const box = document.createElement('span')
+    box.className = 'sd-media-content'
+    m.appendChild(box)
+    if (opts.mountMedia) cleanups.push(opts.mountMedia(box, src, alt, size))
     else if (/^(https?:|data:image\/)/.test(src)) {
       const img = document.createElement('img')
       img.src = src
       img.alt = alt
-      m.appendChild(img)
+      applyImageSize(img, size)
+      box.appendChild(img)
+    }
+    const { onResizeImage } = opts
+    if (onResizeImage && m.dataset.line !== undefined) {
+      const line = Number(m.dataset.line)
+      const nth = Number(m.dataset.nth ?? 0)
+      cleanups.push(attachImageResizer(m, () => box.querySelector<HTMLElement>('img, canvas'), (w) => onResizeImage(line, src, nth, w)))
     }
   }
   const onClick = (e: MouseEvent) => {

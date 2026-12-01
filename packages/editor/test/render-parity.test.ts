@@ -44,6 +44,11 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | A
   wikilink: { md: '[[首頁]]', hybrid: '[data-wikilink="首頁"]', preview: '[data-wikilink="首頁"]' },
   rowlink: { md: '[[任務/寫報告]]', hybrid: '[data-wikilink="任務/寫報告"]', preview: '[data-wikilink="任務/寫報告"]' },
   giftime: { md: '[[示範#t=2.5]]', hybrid: '[data-wikilink="示範#t=2.5"]', preview: '[data-wikilink="示範#t=2.5"]' },
+  image: {
+    md: '![圖|120](data:image/png;base64,iVBORw0KGgo=)',
+    hybrid: '.cm-sd-image img[alt="圖"][style*="width: 120px"]',
+    preview: '.sd-media[data-alt="圖"][data-width="120"]',
+  },
   link: { md: '[官網](https://example.com)', hybrid: '[data-href="https://example.com"]', preview: 'a[href="https://example.com"]' },
   bold: { md: '**粗**', hybrid: '.cm-sd-strong', preview: 'strong' },
   italic: { md: '*斜*', hybrid: '.cm-sd-em', preview: 'em' },

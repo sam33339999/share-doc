@@ -71,6 +71,9 @@ export const editorTheme = EditorView.theme({
   '.cm-sd-checkbox': { margin: '0 0.4em 0 0', verticalAlign: 'middle', cursor: 'pointer', accentColor: 'var(--primary)' },
   '.cm-sd-image img': { maxWidth: '100%', borderRadius: '6px', display: 'block', margin: '8px 0' },
   '.cm-sd-media': { display: 'block' },
+  // 可以調整大小時外框縮到跟內容一樣大，把手才會在圖片的右下角
+  '.cm-sd-image.sd-image-resizable': { display: 'inline-block', position: 'relative', maxWidth: '100%', verticalAlign: 'top', margin: '8px 0' },
+  '.cm-sd-image.sd-image-resizable img': { margin: 0 },
   '.cm-sd-image-missing': { color: 'var(--muted-foreground)', fontSize: '0.9em' },
   '.cm-sd-mermaid': {
     padding: '12px 32px',

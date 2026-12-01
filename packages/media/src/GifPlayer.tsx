@@ -21,13 +21,15 @@ export interface GifPlayerProps {
   autoPlay?: boolean
   /** 「複製這個時間點的連結」；沒有提供就不顯示按鈕。 */
   onCopyLink?: (pos: { timeMs: number; frame: number }) => void
+  /** 顯示的寬度（`![說明|300](…)`）；沒給就是 GIF 原本的大小。高度照比例。 */
+  width?: number
 }
 
 /**
  * GIF 播放器：時間軸、縮圖預覽、逐格、速度、自動切出來的段落。
  * 外面可以在根元素（`[data-gif-player]`）上 dispatch {@link GIF_SEEK_EVENT} 跳到某個時間點（會暫停）。
  */
-export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlayerProps) {
+export function GifPlayer({ source, alt, autoPlay = true, onCopyLink, width }: GifPlayerProps) {
   const t = useT()
   const [info, setInfo] = useState<GifInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -219,6 +221,11 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
     }
   }
 
+  // 顯示的寬度：拖曳調整大小時外面會設定 --sd-drag-width，即時跟著變
+  const displayWidth = width ?? info.width
+  const canvasWidth = `var(--sd-drag-width, ${displayWidth}px)`
+  const frameWidth = `max(var(--sd-drag-width, ${displayWidth}px), ${width ? 240 : 320}px)`
+
   return shell(
     <div
       className="sd-gif-player my-2 inline-flex max-w-full flex-col overflow-hidden rounded-lg border bg-card select-none"
@@ -238,20 +245,20 @@ export function GifPlayer({ source, alt, autoPlay = true, onCopyLink }: GifPlaye
         }
       }}
     >
-      <div className="flex justify-center bg-muted/40" style={{ width: Math.max(info.width, 320), maxWidth: '100%' }}>
+      <div className="flex justify-center bg-muted/40" style={{ width: frameWidth, maxWidth: '100%' }}>
         <canvas
           ref={canvas}
           width={info.width}
           height={info.height}
           className="block max-w-full cursor-pointer bg-[conic-gradient(var(--muted)_25%,transparent_0_50%,var(--muted)_0_75%,transparent_0)] bg-[length:16px_16px]"
-          style={{ aspectRatio: `${info.width} / ${info.height}`, width: info.width }}
+          style={{ aspectRatio: `${info.width} / ${info.height}`, width: canvasWidth }}
           aria-label={alt}
           role="img"
           data-testid="gif-canvas"
           onClick={() => setPlaying((p) => !p)}
         />
       </div>
-      <div className="flex flex-col gap-1 px-2 pt-2 pb-1.5" style={{ width: Math.max(info.width, 320), maxWidth: '100%' }}>
+      <div className="flex flex-col gap-1 px-2 pt-2 pb-1.5" style={{ width: frameWidth, maxWidth: '100%' }}>
         <div
           ref={track}
           className="relative h-4 cursor-pointer"
