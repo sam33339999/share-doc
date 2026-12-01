@@ -69,14 +69,22 @@
 /* 並排：視窗太窄時自動改成上下排列 */
 .sd-row { display: flex; gap: 16px; align-items: flex-start; margin: 0.5em 0; }
 .sd-col { min-width: 0; }
+.sd-row.sd-resizable { gap: 4px; }
+.sd-col-resizer { flex: 0 0 8px; align-self: stretch; cursor: col-resize; border-radius: 4px; touch-action: none; }
+.sd-col-resizer::after { content: ''; display: block; width: 2px; height: 100%; margin: 0 auto; border-radius: 1px; background: transparent; transition: background 0.15s; }
+.sd-row:hover > .sd-col-resizer::after, .sd-row.sd-resizing > .sd-col-resizer::after { background: color-mix(in oklch, var(--primary) 35%, transparent); }
+.sd-col-resizer:hover::after { background: var(--primary); }
+.sd-row.sd-resizing { cursor: col-resize; user-select: none; }
 .sd-col > :first-child { margin-top: 0; }
 @container (max-width: 520px) {
   .sd-row { flex-direction: column; }
   .sd-col { width: 100%; }
+  .sd-col-resizer { display: none; }
 }
 @media (max-width: 640px) {
   .sd-row { flex-direction: column; }
   .sd-col { width: 100%; }
+  .sd-col-resizer { display: none; }
 }
 
 /* 混合模式裡的版面容器 */

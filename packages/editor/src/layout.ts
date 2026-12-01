@@ -27,6 +27,37 @@ const CLOSE = /^:::[ \t]*$/
 const SEP = /^\|\|\|[ \t]*$/
 const FENCE = /^(`{3,}|~{3,})/
 
+/**
+ * 並排的欄寬寫成文字：比例約成最簡單的整數（[50, 50] → `:::row`、[30, 60] → `:::row 1 2`）。
+ * 每一欄至少 1。
+ */
+export function rowOpener(ratios: number[]): string {
+  const sum = ratios.reduce((a, b) => a + b, 0) || 1
+  const frac = ratios.map((r) => r / sum)
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+  // 先找誤差在 1% 以內、最小的整數比（拖到 33% / 67% 寫成 1 2）；找不到就用百分比
+  let ints: number[] | null = null
+  for (let scale = 1; scale <= 20 && !ints; scale++) {
+    const cand = frac.map((f) => Math.max(1, Math.round(f * scale)))
+    const total = cand.reduce((a, b) => a + b, 0)
+    if (cand.every((n, i) => Math.abs(n / total - frac[i]!) <= 0.01)) ints = cand
+  }
+  ints ??= frac.map((f) => Math.max(1, Math.round(f * 100)))
+  const g = ints.reduce(gcd)
+  const simple = ints.map((n) => n / g)
+  return simple.every((n) => n === simple[0]) ? ':::row' : `:::row ${simple.join(' ')}`
+}
+
+/** 純文字版的「設定欄寬」（預覽模式用，沒有 EditorView）：第 `line` 行（從 0 開始）是 `:::row` 時回傳要做的取代。 */
+export function rowRatiosEdit(text: string, line: number, ratios: number[]): { from: number; to: number; insert: string } | null {
+  const lines = text.split('\n')
+  const opener = lines[line]
+  if (opener === undefined || parseOpener(opener)?.kind !== 'row') return null
+  let from = 0
+  for (let i = 0; i < line; i++) from += lines[i]!.length + 1
+  return { from, to: from + opener.length, insert: rowOpener(ratios) }
+}
+
 export function parseOpener(line: string): { kind: ContainerKind; ratios: number[] } | null {
   const m = OPEN.exec(line)
   if (!m) return null

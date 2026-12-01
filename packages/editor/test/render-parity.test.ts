@@ -39,7 +39,7 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | A
   left: { md: ':::left\n靠左\n:::', hybrid: '.sd-align-left', preview: '.sd-align-left' },
   center: { md: ':::center\n置中\n:::', hybrid: '.sd-align-center', preview: '.sd-align-center' },
   right: { md: ':::right\n靠右\n:::', hybrid: '.sd-align-right', preview: '.sd-align-right' },
-  row: { md: ':::row\n左\n|||\n右\n:::', hybrid: '.sd-row .sd-col + .sd-col', preview: '.sd-row .sd-col + .sd-col' },
+  row: { md: ':::row\n左\n|||\n右\n:::', hybrid: '.sd-row .sd-col ~ .sd-col', preview: '.sd-row .sd-col ~ .sd-col' },
   group: { md: ':::block\n區塊\n:::', hybrid: '.sd-block', preview: '.sd-block' },
   wikilink: { md: '[[首頁]]', hybrid: '[data-wikilink="首頁"]', preview: '[data-wikilink="首頁"]' },
   rowlink: { md: '[[任務/寫報告]]', hybrid: '[data-wikilink="任務/寫報告"]', preview: '[data-wikilink="任務/寫報告"]' },

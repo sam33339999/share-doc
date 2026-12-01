@@ -2,7 +2,7 @@
 import { syntaxTree, ensureSyntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
-import { parseOpener, scanLayout, type Align, type ContainerKind } from './layout'
+import { parseOpener, rowOpener, scanLayout, type Align, type ContainerKind } from './layout'
 
 export interface Block {
   from: number
@@ -96,8 +96,7 @@ export function setRatios(view: EditorView, pos: number, ratios: number[]): bool
   const b = blockAt(state, pos)
   if (!b || b.kind !== 'row') return false
   const open = state.doc.lineAt(b.from)
-  const same = ratios.every((r) => r === ratios[0])
-  view.dispatch({ changes: { from: open.from, to: open.to, insert: same ? ':::row' : `:::row ${ratios.join(' ')}` } })
+  view.dispatch({ changes: { from: open.from, to: open.to, insert: rowOpener(ratios) } })
   return true
 }
 

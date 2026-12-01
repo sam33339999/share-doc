@@ -6,6 +6,7 @@ import type { SyntaxNode } from '@lezer/common'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { scanLayout } from './layout'
+import { setRatios } from './layout-commands'
 import { mountRendered, renderMarkdown } from './render'
 
 /** 混合模式「怎麼顯示」的選項。編輯功能（`[[` 自動完成、貼上檔案、`/` 選單）不在這裡，每種編輯模式另外掛。 */
@@ -207,7 +208,20 @@ class RenderedBlockWidget extends WidgetType {
     const inner = document.createElement('div')
     inner.className = 'sd-preview'
     box.appendChild(inner)
-    renderedCleanups.set(box, mountRendered(inner, renderMarkdown(this.source, this.renderer), this.opts))
+    renderedCleanups.set(
+      box,
+      mountRendered(inner, renderMarkdown(this.source, this.renderer), {
+        ...this.opts,
+        // 拖曳欄寬：渲染的文字從這個區塊的第一行開始；唯讀的編輯器不能改
+        onResizeRow: view.state.readOnly
+          ? undefined
+          : (line, ratios) => {
+              const first = view.state.doc.lineAt(view.posAtDOM(box)).number
+              const n = first + line
+              if (n <= view.state.doc.lines) setRatios(view, view.state.doc.line(n).from, ratios)
+            },
+      }),
+    )
     // 點一下進入編輯：游標移到第一行（表格是點到的那一列）
     box.addEventListener('mousedown', (e) => {
       const target = e.target as HTMLElement

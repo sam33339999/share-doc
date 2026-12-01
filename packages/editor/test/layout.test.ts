@@ -4,7 +4,7 @@ import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadDiagramEngine } from '../src/diagram'
-import { parseLayoutTree, scanLayout, serialize } from '../src/layout'
+import { parseLayoutTree, rowOpener, rowRatiosEdit, scanLayout, serialize } from '../src/layout'
 import { blockAt, joinWithNext, rowInfo, setAlign, setRatios, splitRow } from '../src/layout-commands'
 import { livePreview, setPreviewFocus } from '../src/live-preview'
 import { mountRendered, renderMarkdown } from '../src/render'
@@ -149,5 +149,53 @@ describe('混合模式的版面容器', () => {
   it('編輯器沒有焦點時也渲染', () => {
     const v = make(':::center\n置中\n:::', 3, false)
     expect(v.dom.querySelector('[data-testid="layout-block"] .sd-align-center')?.textContent).toContain('置中')
+  })
+})
+
+describe('拖曳欄寬寫回 :::row', () => {
+  it('rowOpener：約成最簡單的整數，全部一樣時不寫比例', () => {
+    expect(rowOpener([50, 50])).toBe(':::row')
+    expect(rowOpener([33.3, 66.7])).toBe(':::row 1 2')
+    expect(rowOpener([30, 70])).toBe(':::row 3 7')
+    expect(rowOpener([25, 25, 50])).toBe(':::row 1 1 2')
+    expect(rowOpener([0.2, 99.8])).toBe(':::row 1 100')
+  })
+
+  it('rowRatiosEdit：只改那一行的 :::row', () => {
+    const text = '前言\n:::row\n左\n|||\n右\n:::\n:::center\n置中\n:::'
+    const e = rowRatiosEdit(text, 1, [25, 75])!
+    expect(text.slice(0, e.from) + e.insert + text.slice(e.to)).toBe('前言\n:::row 1 3\n左\n|||\n右\n:::\n:::center\n置中\n:::')
+    expect(rowRatiosEdit(text, 0, [1, 2])).toBeNull()
+    expect(rowRatiosEdit(text, 6, [1, 2])).toBeNull()
+    expect(rowRatiosEdit(text, 99, [1, 2])).toBeNull()
+  })
+})
+
+describe('預覽裡的欄寬分隔線', () => {
+  it('有 onResizeRow 才放分隔線；拖曳後回報那一行和比例', () => {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    const html = renderMarkdown('前言\n\n:::row\n左\n|||\n右\n:::')
+    const off = mountRendered(el, html, {})
+    expect(el.querySelectorAll('[data-testid="row-resizer"]')).toHaveLength(0)
+    off()
+    const calls: [number, number[]][] = []
+    const off2 = mountRendered(el, html, { onResizeRow: (line, ratios) => calls.push([line, ratios]) })
+    const handle = el.querySelector<HTMLElement>('[data-testid="row-resizer"]')!
+    expect(handle).toBeTruthy()
+    const cols = el.querySelectorAll<HTMLElement>('.sd-col')
+    cols[0]!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect
+    cols[1]!.getBoundingClientRect = () => ({ width: 200 }) as DOMRect
+    handle.setPointerCapture = () => {}
+    handle.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: 100, pointerId: 1 }))
+    handle.dispatchEvent(new PointerEvent('pointermove', { clientX: 900, pointerId: 1 }))
+    expect(cols[0]!.style.flexGrow).toBe('360') // 拖曳中直接改寬度，每欄至少 10%
+    handle.dispatchEvent(new PointerEvent('pointermove', { clientX: 200, pointerId: 1 }))
+    handle.dispatchEvent(new PointerEvent('pointerup', { clientX: 200, pointerId: 1 }))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]![0]).toBe(2)
+    expect(calls[0]![1].map(Math.round)).toEqual([75, 25])
+    off2()
+    el.remove()
   })
 })

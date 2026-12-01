@@ -9,11 +9,12 @@ export interface MarkdownPreviewProps extends MountOptions {
   className?: string
 }
 
-/** 預覽模式：整篇渲染成 HTML（唯讀），含版面容器、Mermaid、圖片和 GIF。 */
-export function MarkdownPreview({ text, diagrams, className, mountMedia, onOpenLink }: MarkdownPreviewProps) {
+/** 預覽模式：整篇渲染成 HTML，含版面容器、Mermaid、圖片和 GIF。給了 onResizeRow 才能拖曳調整並排的欄寬，其他都是唯讀。 */
+export function MarkdownPreview({ text, diagrams, className, mountMedia, onOpenLink, onResizeRow }: MarkdownPreviewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const opts = useRef<MountOptions>({})
-  opts.current = { mountMedia, onOpenLink }
+  opts.current = { mountMedia, onOpenLink, onResizeRow }
+  const resizable = !!onResizeRow
   // 程式碼的語言、圖表引擎載完後要重畫一次
   const lazy = useSyncExternalStore(onLazyLoaded, lazyVersion)
   useEffect(() => {
@@ -21,7 +22,8 @@ export function MarkdownPreview({ text, diagrams, className, mountMedia, onOpenL
     return mountRendered(ref.current, renderMarkdown(text, diagrams), {
       mountMedia: opts.current.mountMedia,
       onOpenLink: (t, k, from) => opts.current.onOpenLink?.(t, k, from),
+      onResizeRow: resizable ? (line, ratios) => opts.current.onResizeRow?.(line, ratios) : undefined,
     })
-  }, [text, diagrams, lazy])
+  }, [text, diagrams, lazy, resizable])
   return <div ref={ref} className={`sd-preview sd-reading ${className ?? ''}`} data-region="preview" data-testid="markdown-preview" />
 }

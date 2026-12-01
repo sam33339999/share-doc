@@ -113,6 +113,64 @@ export function renderMarkdown(text: string, diagrams: DiagramRenderer = default
 export interface MountOptions {
   mountMedia?: (el: HTMLElement, url: string, alt: string) => () => void
   onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
+  /**
+   * 拖曳並排區塊之間的分隔線調整欄寬：放開時回報那個 `:::row` 在渲染的文字裡是第幾行（從 0 開始）和新的比例。
+   * 沒有提供（唯讀）就不顯示分隔線。
+   */
+  onResizeRow?: (line: number, ratios: number[]) => void
+}
+
+/** 每一欄最少佔多少（拖曳時）。 */
+const MIN_COLUMN = 0.1
+
+/** 在並排的欄之間放可以拖曳的分隔線。 */
+function addRowResizers(el: HTMLElement, onResize: (line: number, ratios: number[]) => void): () => void {
+  const cleanups: (() => void)[] = []
+  for (const row of el.querySelectorAll<HTMLElement>('.sd-row[data-line]')) {
+    const cols = [...row.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('sd-col'))
+    if (cols.length < 2) continue
+    row.classList.add('sd-resizable')
+    cols.slice(0, -1).forEach((col, i) => {
+      const handle = document.createElement('div')
+      handle.className = 'sd-col-resizer'
+      handle.setAttribute('role', 'separator')
+      handle.setAttribute('aria-orientation', 'vertical')
+      handle.dataset.testid = 'row-resizer'
+      col.after(handle)
+      const down = (e: PointerEvent) => {
+        if (e.button !== 0) return
+        e.preventDefault() // 不要觸發 mousedown（混合模式點區塊會進入編輯）
+        e.stopPropagation()
+        handle.setPointerCapture(e.pointerId)
+        const start = cols.map((c) => c.getBoundingClientRect().width)
+        const widths = [...start]
+        const pair = start[i]! + start[i + 1]!
+        const total = widths.reduce((a, b) => a + b, 0)
+        const startX = e.clientX
+        row.classList.add('sd-resizing')
+        const move = (ev: PointerEvent) => {
+          const min = total * MIN_COLUMN
+          const left = Math.min(pair - min, Math.max(min, start[i]! + ev.clientX - startX))
+          widths[i] = left
+          widths[i + 1] = pair - left
+          cols.forEach((c, k) => (c.style.flex = `${widths[k]} 1 0`))
+        }
+        const up = () => {
+          handle.removeEventListener('pointermove', move)
+          handle.removeEventListener('pointerup', up)
+          handle.removeEventListener('pointercancel', up)
+          row.classList.remove('sd-resizing')
+          onResize(Number(row.dataset.line), widths.map((w) => (w / total) * 100))
+        }
+        handle.addEventListener('pointermove', move)
+        handle.addEventListener('pointerup', up)
+        handle.addEventListener('pointercancel', up)
+      }
+      handle.addEventListener('pointerdown', down)
+      cleanups.push(() => handle.removeEventListener('pointerdown', down))
+    })
+  }
+  return () => cleanups.forEach((c) => c())
 }
 
 /** 把渲染好的 HTML 放進元素，掛上媒體元件並處理連結點擊。回傳清除函式。 */
@@ -138,6 +196,7 @@ export function mountRendered(el: HTMLElement, html: string, opts: MountOptions)
     else if (a.getAttribute('href')) opts.onOpenLink?.(a.getAttribute('href')!, 'url', a)
   }
   el.addEventListener('click', onClick)
+  if (opts.onResizeRow) cleanups.push(addRowResizers(el, opts.onResizeRow))
   return () => {
     el.removeEventListener('click', onClick)
     cleanups.forEach((c) => c())
