@@ -198,8 +198,8 @@ describe('slash 選單：選了之後', () => {
   })
 })
 
-describe('嵌入 HTML 頁面（/ 選單）', () => {
-  it('插入 ![[]]，接著只列出 HTML 頁面；選了補上 ]]', async () => {
+describe('嵌入頁面（/ 選單）', () => {
+  it('插入 ![[]]，接著列出筆記和 HTML 頁面（沒有資料庫和資料列）；選了補上 ]]', async () => {
     const v = make('/embed', 6, wikilinkAutocomplete({
       linkCandidates: () => [{ title: '首頁', kind: 'note' }, { title: '任務', kind: 'database' }, { title: '儀表板', kind: 'html' }],
       rowCandidates: () => ['寫報告'],
@@ -207,8 +207,10 @@ describe('嵌入 HTML 頁面（/ 選單）', () => {
     pick(v, 'embed')
     expect(v.state.doc.toString()).toBe('![[]]')
     expect(cursor(v)).toBe(3)
-    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label)).toEqual(['儀表板']))
-    const { acceptCompletion } = await import('@codemirror/autocomplete')
+    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['儀表板', '首頁'].sort()))
+    const { acceptCompletion, setSelectedCompletion } = await import('@codemirror/autocomplete')
+    const i = currentCompletions(v.state).findIndex((c) => c.label === '儀表板')
+    v.dispatch({ effects: setSelectedCompletion(i) })
     await vi.waitFor(() => {
       acceptCompletion(v)
       expect(v.state.doc.toString()).toBe('![[儀表板]]')

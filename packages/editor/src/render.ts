@@ -452,9 +452,11 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
     }
   }
 
+  // 預覽裡可能有另一個預覽（嵌入的筆記）：連結歸最近的那一個處理，外層不要再打開一次
+  el.setAttribute('data-sd-preview-mount', '')
   const onClick = (e: MouseEvent) => {
     const a = (e.target as HTMLElement).closest('a')
-    if (!a) return
+    if (!a || a.closest('[data-sd-preview-mount]') !== el) return
     e.preventDefault()
     if (a.dataset.wikilink) opts.onOpenLink?.(a.dataset.wikilink, 'wikilink', a)
     else if (a.getAttribute('href')) opts.onOpenLink?.(a.getAttribute('href')!, 'url', a)

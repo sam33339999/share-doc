@@ -75,8 +75,10 @@
   },
   "embed": {
     "missing": "Page “{{title}}” not found",
-    "notHtml": "“{{title}}” is not an HTML page. Only HTML pages can be embedded for now",
-    "empty": "This HTML page is empty",
+    "notEmbeddable": "“{{title}}” is a database. Only notes and HTML pages can be embedded for now",
+    "loop": "“{{title}}” is already embedded further out, so it isn’t embedded again here (that would never end)",
+    "tooDeep": "Embeds are nested more than {{count}} levels deep, so this one isn’t shown",
+    "empty": "This page is empty",
     "resizeHint": "Drag to resize, double-click for automatic height",
     "height": "Height",
     "auto": "Auto height"
@@ -557,7 +559,7 @@
       "mermaid": "Mermaid diagram",
       "table": "Table",
       "divider": "Divider",
-      "embed": "Embed HTML page",
+      "embed": "Embed page",
       "left": "Align left",
       "center": "Center",
       "right": "Align right",

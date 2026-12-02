@@ -75,8 +75,10 @@
   },
   "embed": {
     "missing": "找不到頁面「{{title}}」",
-    "notHtml": "「{{title}}」不是 HTML 頁面，目前只能嵌入 HTML 頁面",
-    "empty": "這個 HTML 頁面還是空的",
+    "notEmbeddable": "「{{title}}」是資料庫，目前只能嵌入筆記和 HTML 頁面",
+    "loop": "「{{title}}」已經在外層嵌入過了，這裡不再嵌入（避免無限循環）",
+    "tooDeep": "嵌入超過 {{count}} 層了，這裡不再嵌入",
+    "empty": "這一頁還是空的",
     "resizeHint": "拖曳調整高度，雙擊恢復自動高度",
     "height": "高度",
     "auto": "自動高度"
@@ -557,7 +559,7 @@
       "mermaid": "Mermaid 圖表",
       "table": "表格",
       "divider": "分隔線",
-      "embed": "嵌入 HTML 頁面",
+      "embed": "嵌入頁面",
       "left": "靠左",
       "center": "置中",
       "right": "靠右",

@@ -92,11 +92,11 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('layout-menu')).toBeHidden()
 
-  // / 選單嵌入 HTML 頁面（接著的清單只有 HTML 頁面，這裡沒有，直接打標題）。
+  // / 選單嵌入頁面（接著列出筆記和 HTML 頁面；這裡直接打一個不存在的標題）。
   // 放在最後：嵌入的頁面有固定高度，放前面會把後面的格式工具列擠到視窗底部
   await page.keyboard.press('ControlOrMeta+End')
   await page.keyboard.type('\n\n/embed')
-  await choose(page, '嵌入 HTML 頁面')
+  await choose(page, '嵌入頁面')
   await page.keyboard.type('某頁')
   await expect(ed, `${where}：/ 選單的嵌入`).toContainText('![[某頁]]')
   await page.keyboard.press('ControlOrMeta+End')

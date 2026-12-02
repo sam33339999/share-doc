@@ -12,7 +12,7 @@ import { findByTitle, formatGifFragment, isInTrash } from '@share-doc/model'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { createBlobResolver } from './blob-urls'
-import { createEmbedMounter, createTreeStore } from './components/HtmlEmbed'
+import { createEmbedMounter, createTreeStore } from './components/PageEmbed'
 import { createMediaMounter, type CopyGifLink } from './components/MediaEmbed'
 import { useHost } from './host-context'
 import { loadRows, openWikiLink } from './links'
@@ -104,7 +104,7 @@ export function useEditorSetup(): EditorSetup {
       )
     }
     const mountMedia = createMediaMounter(host, resolveBlob, copyGifLink)
-    const mountEmbed = createEmbedMounter(hostValue, treeStore)
+    const mountEmbed = createEmbedMounter(hostValue, treeStore, { mountMedia, onOpenLink: (...a) => onOpenLink(...a) })
     const embedResizeLabels: EmbedResizeLabels = {
       hint: tr('embed.resizeHint'),
       height: tr('embed.height'),

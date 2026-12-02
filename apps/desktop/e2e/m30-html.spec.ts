@@ -121,10 +121,12 @@ test('HTML 頁面嵌入筆記：/ 選單插入 ![[頁面]]，混合、分割、�
   await editor(page).click()
   await page.keyboard.type('本週數字：\n\n/embed')
   const selected = page.locator('.cm-tooltip-autocomplete [aria-selected="true"]')
-  await expect(selected).toContainText('嵌入 HTML 頁面')
+  await expect(selected).toContainText('嵌入頁面')
   await page.waitForTimeout(150) // CodeMirror 會忽略選單剛更新 75ms 內的 Enter
   await page.keyboard.press('Enter')
-  // 接著的清單只有 HTML 頁面
+  // 接著列出能嵌入的頁面（筆記和 HTML 頁面），打字篩選
+  await expect(page.locator('.cm-tooltip-autocomplete li')).toHaveCount(2)
+  await page.keyboard.type('儀表')
   await expect(page.locator('.cm-tooltip-autocomplete li')).toHaveCount(1)
   await expect(selected).toContainText('儀表板')
   await page.waitForTimeout(150)
@@ -153,13 +155,13 @@ test('HTML 頁面嵌入筆記：/ 選單插入 ![[頁面]]，混合、分割、�
   await treeItem(page, '週報').click()
   await expect(content(page.getByTestId('markdown-preview'))).toHaveText('第二版')
 
-  // 不是 HTML 頁面的不嵌入，顯示說明
+  // 嵌入自己：不會無限循環，顯示說明
   await page.getByTestId('mode-hybrid').click()
   await editor(page).locator('.cm-line').first().click() // 編輯器中間是嵌入的 iframe，點第一行才會在編輯器裡
   await page.keyboard.press('ControlOrMeta+End')
   await page.keyboard.insertText('\n\n![[週報]]\n')
   await page.getByTestId('note-title').click()
-  await expect(page.locator('[data-embed="週報"] [data-testid="embed-notice"]')).toContainText('不是 HTML 頁面')
+  await expect(page.locator('[data-embed="週報"] [data-testid="embed-notice"]')).toContainText('避免無限循環')
 })
 
 test('嵌入的 HTML 頁面：預設高度跟著內容，拖曳把手改成固定高度，雙擊回到自動', async () => {

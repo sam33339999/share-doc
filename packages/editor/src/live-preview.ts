@@ -259,12 +259,14 @@ class EmbedWidget extends WidgetType {
     const cleanups = [mountEmbedIn(el, this.opts.mountEmbed)]
     if (!view.state.readOnly) cleanups.push(attachEmbedResizer(el, (h) => resizeEmbedAt(view, view.posAtDOM(el), h), this.opts.embedResizeLabels))
     embedCleanups.set(el, () => cleanups.forEach((c) => c()))
-    // iframe 裡的點擊不會傳到這裡；把手自己處理。框上其他地方（標題列、「找不到頁面」這類說明）點了都進入編輯
+    // iframe 裡的點擊不會傳到這裡；把手、高度選單自己處理。內容裡能操作的東西（嵌入的筆記裡的連結、圖片、
+    // 更裡面一層的嵌入）交給它們自己；框上其他地方（標題列、說明、筆記的文字）點了都進入編輯
     el.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return
       const target = e.target as HTMLElement
+      if (target.closest('.sd-embed-content :is(a, button, input, select, .sd-media, .sd-embed)')) return
       e.preventDefault()
-      const link = target.closest<HTMLElement>('a[data-wikilink]')
+      const link = target.closest<HTMLElement>('.sd-embed-head a[data-wikilink]')
       if (link) return this.opts.onOpenLink?.(this.target, 'wikilink', link)
       view.dispatch({ selection: { anchor: Math.min(view.posAtDOM(el) + this.length, view.state.doc.length) } })
       view.focus()

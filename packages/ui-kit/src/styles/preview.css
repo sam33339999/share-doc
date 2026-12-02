@@ -46,7 +46,8 @@
 .sd-media-content { display: block; max-width: 100%; }
 
 /* 嵌入的頁面（`![[HTML 頁面]]`）：預覽和混合模式的編輯器共用。外框是 span（在段落裡），顯示成區塊 */
-.sd-embed { position: relative; display: block; margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--background); }
+/* white-space：在混合模式裡外框是 CodeMirror 的一行（pre-wrap），嵌入的筆記的 HTML 換行不能當成文字顯示 */
+.sd-embed { position: relative; display: block; margin: 8px 0; white-space: normal; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--background); }
 .sd-embed-head {
   display: flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12px; line-height: 1.6;
   border-bottom: 1px solid var(--border); background: var(--muted); color: var(--muted-foreground); cursor: text;
@@ -54,7 +55,12 @@
 .sd-embed-head::before { content: '</>'; font-family: var(--font-mono); font-size: 11px; opacity: 0.7; }
 .sd-embed-head a { color: inherit; font-weight: 500; text-decoration: none; cursor: pointer; }
 .sd-embed-head a:hover { color: var(--foreground); text-decoration: underline; }
-.sd-embed-content { display: block; width: 100%; }
+.sd-embed-content { display: block; width: 100%; overflow: auto; }
+/* 自動高度（沒有設定高度）的內容最高 800px（跟 MAX_AUTO_EMBED_HEIGHT 一樣），更長在框裡捲動 */
+.sd-embed-content:not([style*="height"]) { max-height: 800px; }
+/* 嵌入的筆記：預覽不要閱讀模式的寬度和底部留白 */
+.sd-embed-note > .sd-reading { max-width: none; margin: 0; padding: 12px 16px; }
+.sd-embed[data-kind="note"] > .sd-embed-head::before { content: '¶'; font-family: inherit; font-size: 12px; }
 /* 標題列右邊的高度選單：顯示現在的高度（自動高度、240px…），點了換 */
 .sd-embed-size {
   margin-left: auto; max-width: 50%; padding: 0 2px; border: none; border-radius: 4px; background: transparent;

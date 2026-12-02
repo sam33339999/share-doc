@@ -309,3 +309,61 @@ describe('混合模式的圖片大小選單', () => {
     parent.remove()
   })
 })
+
+describe('嵌入的筆記（預覽裡的預覽）', () => {
+  it('裡面的連結只由最近的那個預覽處理，外層不會再打開一次', () => {
+    const outer = document.createElement('div')
+    document.body.appendChild(outer)
+    const opened: string[] = []
+    const m = createPreviewMount(outer, {
+      onOpenLink: (t) => opened.push(`外層:${t}`),
+      // 嵌入的內容：在盒子裡再掛一個預覽（app-shell 嵌入筆記時就是這樣）
+      mountEmbed: (box) => {
+        const inner = document.createElement('div')
+        box.appendChild(inner)
+        const im = createPreviewMount(inner, { onOpenLink: (t) => opened.push(`內層:${t}`) })
+        im.update(renderMarkdown('看 [[裡面的連結]]'))
+        return im.destroy
+      },
+    })
+    m.update(renderMarkdown('![[筆記]]'))
+    outer.querySelector<HTMLElement>('[data-wikilink="裡面的連結"]')!.click()
+    outer.querySelector<HTMLElement>('.sd-embed-head a')!.click()
+    expect(opened).toEqual(['內層:裡面的連結', '外層:筆記'])
+    m.destroy()
+    outer.remove()
+  })
+
+  it('混合模式：點嵌入的筆記裡的連結交給它自己，點文字進入編輯', () => {
+    const parent = document.createElement('div')
+    document.body.appendChild(parent)
+    const onOpenLink = vi.fn()
+    const v = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: '第一行\n![[筆記]]',
+        extensions: [
+          markdown({ base: markdownLanguage }),
+          livePreview({
+            onOpenLink,
+            mountEmbed: (box) => {
+              box.innerHTML = '<p>筆記的文字 <a class="sd-wikilink" href="#" data-wikilink="裡面">裡面</a></p>'
+              return () => {}
+            },
+          }),
+        ],
+      }),
+    })
+    ensureSyntaxTree(v.state, v.state.doc.length, 1000)
+    v.dispatch({ selection: { anchor: 0 }, effects: setPreviewFocus.of(true) })
+    const embed = v.contentDOM.querySelector<HTMLElement>('.cm-sd-embed')!
+    const down = (el: Element) => el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    down(embed.querySelector('.sd-embed-content a')!)
+    expect(onOpenLink).not.toHaveBeenCalled() // 不是外框的標題，不會打開「筆記」
+    expect(v.state.selection.main.head).toBe(0)
+    down(embed.querySelector('.sd-embed-content p')!)
+    expect(v.state.selection.main.head).toBe(v.state.doc.length)
+    v.destroy()
+    parent.remove()
+  })
+})

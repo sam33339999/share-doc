@@ -8,7 +8,9 @@ export interface Anchor {
 /** 預覽裡的錨點（依行號排序，位置必須遞增；並排的欄位等不遞增的錨點會被略過）。 */
 export function previewAnchors(container: HTMLElement): Anchor[] {
   const base = container.getBoundingClientRect().top - container.scrollTop
+  // 嵌入的筆記裡的 data-line 是另一篇的行號，不算
   const all = [...container.querySelectorAll<HTMLElement>('[data-line]')]
+    .filter((el) => !el.parentElement?.closest('.sd-embed-content'))
     .map((el) => ({ line: Number(el.dataset.line), top: el.getBoundingClientRect().top - base }))
     .filter((a) => Number.isFinite(a.line))
     .sort((a, b) => a.line - b.line || a.top - b.top)
