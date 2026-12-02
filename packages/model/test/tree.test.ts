@@ -17,6 +17,19 @@ describe('檔案樹', () => {
     expect(titles(doc)).toEqual(['A', 'B2', 'C'])
   })
 
+  it('HTML 頁面是一種節點；認不得的種類（更新的版本加的）略過', () => {
+    const doc = new Y.Doc()
+    const h = createNode(doc, { kind: 'html', title: '儀表板' })
+    const m = new Y.Map<unknown>()
+    m.set('kind', 'whiteboard')
+    m.set('title', '未來的種類')
+    doc.getMap('nodes').set('future', m)
+    const tree = readTree(doc)
+    expect(tree.get(h)?.kind).toBe('html')
+    expect(tree.has('future')).toBe(false)
+    expect(findByTitle(tree, '儀表板')?.id).toBe(h)
+  })
+
   it('移動：前、後、資料夾內', () => {
     const doc = new Y.Doc()
     const a = createNode(doc, { kind: 'note', title: 'A' })

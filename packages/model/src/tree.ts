@@ -4,7 +4,9 @@ import * as Y from 'yjs'
 import { newId } from './ids'
 
 export const WORKSPACE_DOC_ID = 'workspace'
-export type NodeKind = 'folder' | 'note' | 'database'
+/** html：正文（`body`）是 HTML 原始碼，在沙盒裡顯示；文件結構跟 note 一樣。 */
+export type NodeKind = 'folder' | 'note' | 'database' | 'html'
+const KINDS: readonly string[] = ['folder', 'note', 'database', 'html'] satisfies NodeKind[]
 
 export interface TreeNode {
   id: string
@@ -23,10 +25,10 @@ export function nodesMap(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
 
 function read(id: string, m: Y.Map<unknown>): TreeNode | null {
   const kind = m.get('kind')
-  if (kind !== 'folder' && kind !== 'note' && kind !== 'database') return null
+  if (typeof kind !== 'string' || !KINDS.includes(kind)) return null
   return {
     id,
-    kind,
+    kind: kind as NodeKind,
     title: String(m.get('title') ?? ''),
     parent: String(m.get('parent') ?? ''),
     order: String(m.get('order') ?? ''),

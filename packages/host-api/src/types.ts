@@ -1,6 +1,6 @@
 // Host API 的資料型別。Rust 端對應的 struct 在 crates/core（serde camelCase）。
 
-export type NodeKind = 'folder' | 'note' | 'database'
+export type NodeKind = 'folder' | 'note' | 'database' | 'html'
 
 export interface WorkspaceInfo {
   id: string
@@ -137,7 +137,7 @@ export interface E2eeAccountStatus {
 /** 訪客側欄的一個頁面（`GET /api/rooms/{room}/shared`）。parent 不在清單裡時是空字串。 */
 export interface RelaySharedNode {
   id: string
-  kind: 'folder' | 'note' | 'database'
+  kind: NodeKind
   title: string
   parent: string
   order: string

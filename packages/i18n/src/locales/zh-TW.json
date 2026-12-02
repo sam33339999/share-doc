@@ -28,9 +28,11 @@
     "newNote": "新增筆記",
     "newFolder": "新增資料夾",
     "newDatabase": "新增資料庫",
+    "newHtml": "新增 HTML 頁面",
     "untitledNote": "未命名筆記",
     "untitledFolder": "新資料夾",
     "untitledDatabase": "未命名資料庫",
+    "untitledHtml": "未命名 HTML 頁面",
     "empty": "還沒有任何筆記，從上面的按鈕開始建立吧。",
     "rename": "重新命名",
     "moveToTrash": "移到垃圾桶",
@@ -63,6 +65,17 @@
     "linkMissing": "找不到「{{title}}」",
     "nothingOpen": "從左邊選一篇筆記，或按 Ctrl+P 快速切換。",
     "uploadFailed": "上傳檔案失敗：{{message}}"
+  },
+  "html": {
+    "modeLabel": "顯示方式",
+    "source": "原始碼",
+    "split": "分割",
+    "preview": "預覽",
+    "placeholder": "<!-- 在這裡寫 HTML，CSS 和 JavaScript 可以寫在 <style>、<script> 裡。預覽在沙盒裡執行，碰不到 App 的資料。 -->",
+    "empty": "這個 HTML 頁面還是空的。切到「原始碼」或「分割」開始寫。",
+    "network": "允許連網",
+    "networkHint": "讓這個頁面載入網路上的資源（CDN 的 script、圖片、字型）和連線。只影響這台裝置；預設關閉，頁面只能用自己內嵌的內容。",
+    "frameTitle": "HTML 頁面預覽（沙盒）"
   },
   "database": {
     "comingSoon": "資料庫檢視",
@@ -296,7 +309,8 @@
     "hint": "輸入關鍵字開始搜尋（中英文都可以，用空白分隔多個詞）",
     "row": "資料列",
     "database": "資料庫",
-    "note": "筆記"
+    "note": "筆記",
+    "html": "HTML 頁面"
   },
   "backlinks": {
     "title": "連結到這篇",

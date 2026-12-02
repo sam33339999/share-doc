@@ -4,7 +4,7 @@ import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@share-doc/ui-kit/components/context-menu'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ChevronRight, Database, FileText, Folder, FolderOpen } from 'lucide-react'
+import { ChevronRight, Database, FileCode, FileText, Folder, FolderOpen } from 'lucide-react'
 import { externalLink, formatRoute } from '@share-doc/host-api'
 import { useState, type DragEvent } from 'react'
 import { toast } from 'sonner'
@@ -17,7 +17,7 @@ import { useReadOnly, useSyncStatus } from './SyncPanel'
 const DND_TYPE = 'application/x-share-doc-node'
 
 export const kindIcon = (kind: NodeKind, open = false) =>
-  kind === 'folder' ? (open ? FolderOpen : Folder) : kind === 'database' ? Database : FileText
+  kind === 'folder' ? (open ? FolderOpen : Folder) : kind === 'database' ? Database : kind === 'html' ? FileCode : FileText
 
 export function useCreateNode() {
   const { doc } = useWorkspace()
@@ -25,7 +25,7 @@ export function useCreateNode() {
   const { open, toggle, setRenaming } = useNav()
   return (kind: NodeKind, parent = '') => {
     const title =
-      kind === 'folder' ? t('tree.untitledFolder') : kind === 'database' ? t('tree.untitledDatabase') : ''
+      kind === 'folder' ? t('tree.untitledFolder') : kind === 'database' ? t('tree.untitledDatabase') : kind === 'html' ? t('tree.untitledHtml') : ''
     const id = createNode(doc, { kind, title, parent })
     if (parent) toggle(parent, true)
     if (kind === 'folder') setRenaming(id)
@@ -171,6 +171,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
                 <>
                   <ContextMenuItem onSelect={() => create('note', node.id)}>{t('tree.newNote')}</ContextMenuItem>
                   <ContextMenuItem onSelect={() => create('database', node.id)}>{t('tree.newDatabase')}</ContextMenuItem>
+                  <ContextMenuItem onSelect={() => create('html', node.id)} data-testid="tree-new-html">{t('tree.newHtml')}</ContextMenuItem>
                   <ContextMenuItem onSelect={() => create('folder', node.id)}>{t('tree.newFolder')}</ContextMenuItem>
                   <ContextMenuSeparator />
                 </>

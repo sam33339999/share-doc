@@ -28,9 +28,11 @@
     "newNote": "New note",
     "newFolder": "New folder",
     "newDatabase": "New database",
+    "newHtml": "New HTML page",
     "untitledNote": "Untitled note",
     "untitledFolder": "New folder",
     "untitledDatabase": "Untitled database",
+    "untitledHtml": "Untitled HTML page",
     "empty": "Nothing here yet. Create something with the buttons above.",
     "rename": "Rename",
     "moveToTrash": "Move to trash",
@@ -63,6 +65,17 @@
     "linkMissing": "Couldn't find “{{title}}”",
     "nothingOpen": "Pick a note on the left, or press Ctrl+P to switch quickly.",
     "uploadFailed": "Upload failed: {{message}}"
+  },
+  "html": {
+    "modeLabel": "Display",
+    "source": "Source",
+    "split": "Split",
+    "preview": "Preview",
+    "placeholder": "<!-- Write HTML here. Put CSS and JavaScript in <style> and <script>. The preview runs in a sandbox and cannot reach the app's data. -->",
+    "empty": "This HTML page is empty. Switch to Source or Split to start writing.",
+    "network": "Allow network",
+    "networkHint": "Let this page load resources from the internet (CDN scripts, images, fonts) and make connections. Only affects this device; off by default, so the page can only use what it embeds.",
+    "frameTitle": "HTML page preview (sandboxed)"
   },
   "database": {
     "comingSoon": "Database view",
@@ -296,7 +309,8 @@
     "hint": "Type to search (separate words with spaces)",
     "row": "Row",
     "database": "Database",
-    "note": "Note"
+    "note": "Note",
+    "html": "HTML page"
   },
   "backlinks": {
     "title": "Linked from",

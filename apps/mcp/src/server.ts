@@ -9,7 +9,10 @@ const INSTRUCTIONS = `share-doc 是一個即時共編的筆記和資料庫 App�
 
 - 頁面可以用 ID、標題，或「資料庫標題/列標題」指定。不確定時先用 list_pages 或 search。
 - 正文是 Markdown，支援 [[頁面標題]] 和 [[資料庫/列]] 連結、Mermaid、表格、:::center / :::row 版面。
-- 修改前先用 read_page 看目前的內容；edit_page 的 anchor 要逐字複製正文裡只出現一次的一段。`
+- 修改前先用 read_page 看目前的內容；edit_page 的 anchor 要逐字複製正文裡只出現一次的一段。
+- 需要互動、圖表、自訂版面時，可以用 create_html_page 做 HTML 頁面（例如儀表板、小工具、簡報）。App 把它放在沙盒裡執行：
+  CSS 和 JS 寫在頁面裡（<style>、<script>），預設不能連網（不能用 CDN），不能用 localStorage、cookie，也碰不到工作區的其他資料。
+  HTML 頁面的原始碼一樣可以用 read_page 讀、用 edit_page 改。`
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
@@ -34,7 +37,7 @@ export function createServer(session: Session, version: string): McpServer {
 
   server.registerTool(
     'list_pages',
-    { title: '列出頁面', description: '列出工作區的檔案樹（資料夾、筆記、資料庫）和它們的 ID。', annotations: { readOnlyHint: true } },
+    { title: '列出頁面', description: '列出工作區的檔案樹（資料夾、筆記、資料庫、HTML 頁面）和它們的 ID。', annotations: { readOnlyHint: true } },
     () => run(() => tools.listPages()),
   )
 
@@ -42,7 +45,7 @@ export function createServer(session: Session, version: string): McpServer {
     'read_page',
     {
       title: '讀取頁面',
-      description: '讀取筆記或資料列的 Markdown 正文（資料列也會列出欄位值）；資料庫會列出欄位和資料列；資料夾會列出裡面的頁面。',
+      description: '讀取筆記或資料列的 Markdown 正文（資料列也會列出欄位值）；HTML 頁面會列出原始碼；資料庫會列出欄位和資料列；資料夾會列出裡面的頁面。',
       inputSchema: { page },
       annotations: { readOnlyHint: true },
     },
@@ -90,7 +93,7 @@ export function createServer(session: Session, version: string): McpServer {
     {
       title: '修改正文',
       description:
-        '修改筆記或資料列的 Markdown 正文。append / prepend：加在結尾 / 開頭（自動空一行）；' +
+        '修改筆記或資料列的 Markdown 正文，或 HTML 頁面的原始碼。append / prepend：加在結尾 / 開頭（自動空一行）；' +
         'insert_after / insert_before：插在 anchor 的後面 / 前面（不會自動加換行）；replace：把 anchor 換成 text；set：整篇換成 text。' +
         'anchor 必須是正文裡剛好出現一次的一段文字。',
       inputSchema: {
@@ -102,6 +105,24 @@ export function createServer(session: Session, version: string): McpServer {
       annotations: { destructiveHint: true },
     },
     (input) => run(() => tools.editPage(input)),
+  )
+
+  server.registerTool(
+    'create_html_page',
+    {
+      title: '建立 HTML 頁面',
+      description:
+        '建立 HTML 頁面（互動的小工具、圖表、儀表板、簡報…）。App 把它放在沙盒（iframe）裡執行，script 會跑，但碰不到 App 和工作區的資料。' +
+        '請給一份完整、自己帶齊所有東西的 HTML：CSS 寫在 <style>、JS 寫在 <script>、圖片用 data: URL 或 inline SVG。' +
+        '預設不能連網（CDN 的 script、外部圖片、fetch 都會被擋；使用者可以在那台裝置上手動打開），也不能用 localStorage、sessionStorage、IndexedDB、cookie。' +
+        '頁面會填滿 App 的內容區，寬度不固定，請做成響應式。',
+      inputSchema: {
+        title: z.string().min(1),
+        html: z.string().min(1).describe('完整的 HTML 文件，例如 <!doctype html><html><head><style>…</style></head><body>…<script>…</script></body></html>'),
+        parent: z.string().optional().describe('放在哪個資料夾（ID 或標題）；不給就放在最上層'),
+      },
+    },
+    (input) => run(() => tools.createHtmlPage(input)),
   )
 
   server.registerTool(

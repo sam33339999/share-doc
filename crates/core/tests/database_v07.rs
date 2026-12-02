@@ -179,7 +179,7 @@ fn export_import_keeps_people_and_files() {
     // 認不得的 MIME：用原本檔名的副檔名
     assert!(row.contains(&format!(r#""path":"../assets/{docx}.docx""#)), "{row}");
     let manifest: J = serde_json::from_str(&file(".share-doc/manifest.json")).unwrap();
-    assert_eq!(manifest["version"], 2);
+    assert_eq!(manifest["version"], sd_core::transfer::MANIFEST_VERSION);
     assert_eq!(manifest["people"].as_array().unwrap().len(), 3);
 
     // 匯入：人員保留 ID，檔案（包含 .docx）都變回 blob

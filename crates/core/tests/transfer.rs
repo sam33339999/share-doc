@@ -27,6 +27,7 @@ fn build() -> Workspace {
             mk("db1", NodeKind::Database, "任務", "f1", "a2", false),
             mk("db2", NodeKind::Database, "人員", "", "a2", false),
             mk("gone", NodeKind::Note, "垃圾", "", "a3", true),
+            mk("h1", NodeKind::Html, "儀表板", "f1", "a3", false),
         ] {
             insert_node(&mut txn, &nodes, &n);
         }
@@ -50,6 +51,7 @@ fn build() -> Workspace {
     note(&mut ws, "n2", "第二篇", &[]);
     note(&mut ws, "n3", "特殊字元", &[]);
     note(&mut ws, "gone", "不應該被匯出", &[]);
+    note(&mut ws, "h1", "<!doctype html>\n<h1>儀表板</h1>\n<script>document.title = 'x'</script>", &[]);
 
     let db = |ws: &mut Workspace, id: &str, props: serde_json::Value, rows: serde_json::Value| {
         let d = new_doc();
@@ -133,6 +135,7 @@ fn export_layout_and_content() {
     assert!(keys.contains(&format!("assets/{img}.png").as_str()));
     assert!(keys.contains(&MANIFEST_PATH));
     assert!(!keys.iter().any(|k| k.contains("垃圾")), "垃圾桶不匯出");
+    assert_eq!(s(&files, "專案/儀表板.html"), "<!doctype html>\n<h1>儀表板</h1>\n<script>document.title = 'x'</script>", "HTML 頁面照原樣匯出");
 
     let n1 = s(&files, "專案/會議記錄.md");
     assert!(n1.starts_with("---\n\"tag\": \"週會\"\n---\n\n# 標題"), "{n1}");
@@ -157,7 +160,7 @@ fn roundtrip_is_lossless() {
     let first = export(&mut ws);
     let input: Vec<(String, Vec<u8>)> = first.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let plan = plan_import(&input).unwrap();
-    assert_eq!((plan.notes, plan.databases, plan.rows), (3, 2, 4));
+    assert_eq!((plan.notes, plan.databases, plan.rows), (4, 2, 4));
     let mut fresh = Workspace::open(Box::new(MemoryStore::new()));
     apply_import(&mut fresh, &plan).unwrap();
     let second = export(&mut fresh);
@@ -168,6 +171,8 @@ fn roundtrip_is_lossless() {
     // ID 也保留（manifest）
     let ids: Vec<String> = read_nodes(fresh.doc(WORKSPACE_DOC).unwrap()).into_iter().map(|n| n.id).collect();
     assert!(ids.contains(&"db1".to_string()) && ids.contains(&"n1".to_string()));
+    let h1 = read_nodes(fresh.doc(WORKSPACE_DOC).unwrap()).into_iter().find(|n| n.id == "h1").expect("HTML 頁面要匯回來");
+    assert_eq!((h1.kind, h1.title.as_str()), (NodeKind::Html, "儀表板"));
 }
 
 #[test]
@@ -230,12 +235,13 @@ fn import_plain_markdown_folder() {
         ("筆記/日記.md".to_string(), "---\ntags: daily\n---\n\n今天 ![圖](../img/a.png) 與 [連結](https://x.y)".as_bytes().to_vec()),
         ("筆記/子資料夾/想法.md".to_string(), "沒有 frontmatter".as_bytes().to_vec()),
         ("讀我.md".to_string(), "根目錄".as_bytes().to_vec()),
+        ("筆記/圖表.html".to_string(), "<p>圖表</p>".as_bytes().to_vec()),
         ("img/a.png".to_string(), PNG.to_vec()),
         (".obsidian/config".to_string(), b"{}".to_vec()),
         ("../evil.md".to_string(), b"x".to_vec()),
     ];
     let plan = plan_import(&files).unwrap();
-    assert_eq!(plan.notes, 3);
+    assert_eq!(plan.notes, 4);
     assert_eq!(plan.blobs.len(), 1);
     let mut ws = Workspace::open(Box::new(MemoryStore::new()));
     apply_import(&mut ws, &plan).unwrap();
@@ -246,6 +252,7 @@ fn import_plain_markdown_folder() {
         v
     };
     assert_eq!(titles, vec![
+        ("圖表".into(), NodeKind::Html),
         ("子資料夾".into(), NodeKind::Folder),
         ("想法".into(), NodeKind::Note),
         ("日記".into(), NodeKind::Note),

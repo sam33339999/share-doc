@@ -19,6 +19,8 @@ pub enum NodeKind {
     Folder,
     Note,
     Database,
+    /// HTML 頁面：正文（`body`）是 HTML 原始碼，在沙盒裡顯示。文件結構跟 Note 一樣。
+    Html,
 }
 
 impl NodeKind {
@@ -27,6 +29,7 @@ impl NodeKind {
             NodeKind::Folder => "folder",
             NodeKind::Note => "note",
             NodeKind::Database => "database",
+            NodeKind::Html => "html",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -34,6 +37,7 @@ impl NodeKind {
             "folder" => Some(NodeKind::Folder),
             "note" => Some(NodeKind::Note),
             "database" => Some(NodeKind::Database),
+            "html" => Some(NodeKind::Html),
             _ => None,
         }
     }

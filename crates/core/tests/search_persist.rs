@@ -297,3 +297,26 @@ fn web_restore_uses_content_fingerprints() {
     assert_eq!(ids(&mut web, "雞蛋"), vec!["b"]);
     assert!(web.search_index_snapshot().unwrap().is_none());
 }
+
+/// HTML 頁面：搜尋看得到的文字，不搜標籤和 script 的內容；改名、改內容都會更新。
+#[test]
+fn html_pages_index_visible_text() {
+    let mut ws = Workspace::open(Box::new(MemoryStore::new()));
+    let tree = new_doc();
+    {
+        let nodes = tree.get_or_insert_map(NODES);
+        let mut txn = tree.transact_mut();
+        insert_node(&mut txn, &nodes, &node("h", NodeKind::Html, "儀表板"));
+    }
+    ws.apply_update(WORKSPACE_DOC, &encode_state(&tree)).unwrap();
+    set_body(&mut ws, "h", "<style>.營收{color:red}</style><h1 class=\"營收\">季度報告</h1><script>const 秘密 = 1</script>");
+    let hits = ws.search("季度", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].id.as_str(), hits[0].kind), ("h", sd_core::search::HitKind::Html));
+    assert!(ids(&mut ws, "秘密").is_empty(), "script 的內容不算");
+    assert!(ids(&mut ws, "營收").is_empty(), "class 和 style 不算");
+    set_body(&mut ws, "h", "<p>改過的內容</p>");
+    assert_eq!(ids(&mut ws, "改過"), vec!["h"]);
+    set_title(&mut ws, "h", "新名字");
+    assert_eq!(titles(&mut ws, "改過"), vec!["新名字"]);
+}

@@ -15,3 +15,5 @@ export { SLASH_COMMANDS, slashCommands, slashCompletion, type SlashCommand, type
 export { codeLanguage, highlightHtml, highlightTokens, whenHighlighterIdle } from './code-highlight'
 export { lazyVersion, onLazyLoaded } from './lazy'
 export { codeBlockHighlighting } from './code-blocks'
+export { htmlLanguage } from './html-mode'
+export { SANDBOX_FILES, SANDBOX_FLAGS, SANDBOX_READY, SANDBOX_RENDER, sandboxCsp, sandboxShell, sandboxUrl, type SandboxNetwork } from './html-sandbox'

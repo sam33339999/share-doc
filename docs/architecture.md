@@ -125,6 +125,25 @@
   - 混合模式的圖片 widget 知道自己在原文的位置；預覽模式的圖片標上段落行號（`data-line`）和「這一行第幾張同網址的圖片」（`data-nth`），
     放開時用 `findImageInSource` 找回原文（`packages/editor/src/image-size.ts`）。
 
+### 3.6 HTML 頁面（v0.28）
+- 檔案樹的第四種節點 `kind: "html"`。文件結構跟 Note 一樣（`body: Y.Text` 是 HTML 原始碼），所以同步、共編游標、版本歷史、
+  清 blob、分享權限都不用另外處理。搜尋索引的是去掉標籤、`<script>`、`<style>` 後的文字（`HitKind::Html`）。
+  匯出成 `<標題>.html`（照原樣，manifest 第 3 版）；匯入沒有 manifest 的資料夾時，`.html` 也變成 HTML 頁面。
+- 舊版的 App 讀檔案樹時會略過認不得的種類，看不到 HTML 頁面，但不會壞掉。訪客分享（Relay 算權限）要 Relay 也是 v0.28 以上。
+- 顯示：原始碼（CodeMirror + HTML 語法）／分割／預覽，每頁各自記住（沒選過時空的頁面用分割、有內容的用預覽）。
+- 沙盒（`packages/editor/src/html-sandbox.ts`）：
+  - `<iframe sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox">`，**沒有 allow-same-origin**：
+    內容是不透明來源，碰不到 App 的 DOM、localStorage、IndexedDB、Host API。
+  - 不能用 `srcdoc`（會繼承 App 的 CSP，script 跑不了），改成載入 index.html 旁邊的外殼頁 `sandbox.html`，外殼送出 ready 後，
+    App 用 postMessage 把 HTML 傳過去，外殼 `document.write` 換掉自己。外殼的 CSP 跟著文件留下來，管得到寫進去的內容。
+    內容改了就換一個新的 iframe（打字時延遲 300ms）。
+  - 預設不能連網（`sandbox.html`：只有內嵌的 script、樣式和 data: / blob: 資源，`connect-src 'none'`）；
+    「允許連網」改用 `sandbox-net.html`（https 的 script、樣式、圖片、字型、連線）。這個設定**只存在這台裝置**（localStorage），
+    別人不能替你打開。
+  - App 的 CSP 改成 `frame-src 'self'`：只能嵌入外殼頁，沙盒裡的頁面也不能把自己導覽到外面的網站；桌面版另外在 `will-frame-navigate` 擋一次。
+  - 外殼由兩個 App 的 Vite 設定產生（`sandboxShellPlugin`），開發時由 dev server 提供。
+- MCP：`create_html_page` 建立，`read_page` 讀原始碼，`edit_page` 改（跟筆記一樣用 anchor）；用到外部資源或 localStorage 時回覆裡會提醒模型。
+
 ## 4. 本地儲存
 
 | 平台 | 儲存 |

@@ -21,6 +21,8 @@ pub enum HitKind {
     Note,
     Database,
     Row,
+    /// HTML 頁面（索引的是去掉標籤後的文字）。
+    Html,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -276,6 +278,45 @@ pub struct IndexState {
 }
 
 /// 存下來的索引的格式版本。分詞規則（[`tokens`]、[`normalize`]）或索引內容改了要加一，舊的會被丟掉重建。
+/// 頁面正文要索引的文字：筆記是 Markdown 原文，HTML 頁面去掉標籤、`<script>`、`<style>`。
+fn page_text(kind: crate::schema::NodeKind, body: String) -> (HitKind, String) {
+    match kind {
+        crate::schema::NodeKind::Html => (HitKind::Html, html_text(&body)),
+        _ => (HitKind::Note, body),
+    }
+}
+
+/// HTML 裡看得到的文字（粗略）：去掉註解、`<script>`、`<style>` 和標籤，解開常見的字元參照。
+pub fn html_text(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+    let bytes = html.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let rest = &lower[i..];
+            let skip_to = |end: &str| rest.find(end).map(|p| i + p + end.len()).unwrap_or(bytes.len());
+            i = if rest.starts_with("<!--") {
+                skip_to("-->")
+            } else if rest.starts_with("<script") {
+                skip_to("</script>")
+            } else if rest.starts_with("<style") {
+                skip_to("</style>")
+            } else {
+                // 標籤換成空白，免得前後兩個字黏在一起
+                out.push(' ');
+                skip_to(">")
+            };
+            continue;
+        }
+        let next = html[i..].find('<').map(|p| i + p).unwrap_or(bytes.len());
+        out.push_str(&html[i..next]);
+        i = next;
+    }
+    let out = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 const SAVED_VERSION: u32 = 1;
 
 /// 怎麼判斷一份文件在存了索引之後改過。
@@ -424,18 +465,19 @@ impl crate::Workspace {
 
         for n in &nodes {
             match n.kind {
-                NodeKind::Note if dirty.contains(&n.id) => {
-                    let body = note_body(self.doc(&n.id)?);
-                    self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Note, title: n.title.clone(), body, db_id: None });
+                NodeKind::Note | NodeKind::Html if dirty.contains(&n.id) => {
+                    let (kind, body) = page_text(n.kind, note_body(self.doc(&n.id)?));
+                    self.search.index.upsert(Entry { id: n.id.clone(), kind, title: n.title.clone(), body, db_id: None });
                 }
-                NodeKind::Note if tree_dirty => {
+                NodeKind::Note | NodeKind::Html if tree_dirty => {
                     // 檔案樹改了（例如改名）但正文沒改：沿用索引裡的正文，不用把文件讀出來
+                    let (kind, _) = page_text(n.kind, String::new());
                     let body = match self.search.index.get(&n.id) {
-                        Some(e) if e.title == n.title && e.kind == HitKind::Note => continue,
-                        Some(e) if e.kind == HitKind::Note => e.body.clone(),
-                        _ => note_body(self.doc(&n.id)?),
+                        Some(e) if e.title == n.title && e.kind == kind => continue,
+                        Some(e) if e.kind == kind => e.body.clone(),
+                        _ => page_text(n.kind, note_body(self.doc(&n.id)?)).1,
                     };
-                    self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Note, title: n.title.clone(), body, db_id: None });
+                    self.search.index.upsert(Entry { id: n.id.clone(), kind, title: n.title.clone(), body, db_id: None });
                 }
                 NodeKind::Database => {
                     let unchanged = self.search.index.get(&n.id).is_some_and(|e| e.title == n.title && e.kind == HitKind::Database);
@@ -560,6 +602,13 @@ impl crate::Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn html_text_drops_tags_scripts_and_styles() {
+        let html = "<!doctype html><html><head><style>h1{color:red}</style><script>let a = '<b>不要</b>'</script></head>\
+                    <body><h1>季度&amp;報告</h1><p>營收<b>成長</b>&lt;20%</p><!-- 註解 --></body></html>";
+        assert_eq!(html_text(html), "季度&報告 營收 成長 <20%");
+    }
 
     fn idx() -> SearchIndex {
         let mut i = SearchIndex::default();

@@ -5,6 +5,7 @@ import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { NotePage } from './components/NotePage'
+import { HtmlPage } from './components/HtmlPage'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SearchDialog } from './components/SearchDialog'
 import { Sidebar } from './components/Sidebar'
@@ -68,6 +69,7 @@ function MainPane({ ext }: { ext: AppExtensions }) {
       </Suspense>
     )
   }
+  if (node.kind === 'html') return <HtmlPage key={node.id} node={node} />
   return <NotePage key={node.id} node={node} />
 }
 

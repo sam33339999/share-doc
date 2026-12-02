@@ -17,13 +17,15 @@ export interface MarkdownEditorProps {
   placeholder?: string
   /** 額外的 CodeMirror extension（live preview 等）。 */
   extensions?: Extension[]
+  /** 換掉預設的 Markdown 語言（例如 HTML 頁面的原始碼用 `htmlLanguage()`）；給了就不做 Markdown 的程式碼區塊上色。 */
+  language?: Extension
   autoFocus?: boolean
   className?: string
   /** 取得 EditorView（右鍵選單等需要直接操作編輯器時使用）。 */
   onView?: (view: EditorView | null) => void
 }
 
-export function MarkdownEditor({ text, awareness = null, placeholder: ph, extensions = [], autoFocus, className, onView }: MarkdownEditorProps) {
+export function MarkdownEditor({ text, awareness = null, placeholder: ph, extensions = [], language, autoFocus, className, onView }: MarkdownEditorProps) {
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -39,9 +41,9 @@ export function MarkdownEditor({ text, awareness = null, placeholder: ph, extens
           drawSelection(),
           EditorView.lineWrapping,
           // 不要內建的 HTML 標籤補完：自動完成只留我們自己的來源（[[、/）。
-          markdown({ base: markdownLanguage, completeHTMLTags: false }),
+          language ?? markdown({ base: markdownLanguage, completeHTMLTags: false }),
           yCollab(text, awareness, { undoManager }),
-          codeBlockHighlighting(),
+          language ? [] : codeBlockHighlighting(),
           editorTheme,
           ph ? placeholder(ph) : [],
           ...extensions,

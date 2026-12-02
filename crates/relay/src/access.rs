@@ -40,11 +40,7 @@ pub struct SharedNode {
 }
 
 fn kind_str(k: NodeKind) -> &'static str {
-    match k {
-        NodeKind::Folder => "folder",
-        NodeKind::Note => "note",
-        NodeKind::Database => "database",
-    }
+    k.as_str()
 }
 
 impl Access {
@@ -67,12 +63,7 @@ impl Access {
         if grants.is_empty() {
             return Self { workspace, ..Default::default() };
         }
-        let kind = |k: &str| match k {
-            "folder" => Some(NodeKind::Folder),
-            "note" => Some(NodeKind::Note),
-            "database" => Some(NodeKind::Database),
-            _ => None,
-        };
+        let kind = NodeKind::parse;
         let nodes: Vec<NodeInfo> = index
             .iter()
             .filter_map(|(id, parent, k, _)| kind(k).map(|kind| NodeInfo { id: id.clone(), kind, title: String::new(), parent: parent.clone(), order: String::new(), trashed: false }))

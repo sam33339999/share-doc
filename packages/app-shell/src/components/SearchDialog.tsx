@@ -1,7 +1,7 @@
 import type { SearchHit } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Dialog, DialogContent, DialogTitle } from '@share-doc/ui-kit/components/dialog'
-import { Database, FileText, Rows3, Search } from 'lucide-react'
+import { Database, FileCode, FileText, Rows3, Search } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useHost } from '../host-context'
 import { useNav } from '../stores'
@@ -79,7 +79,7 @@ export function SearchDialog() {
     setSearchOpen(false)
   }
   const terms = query.trim().split(/\s+/)
-  const Icon = (k: SearchHit['kind']) => (k === 'database' ? Database : k === 'row' ? Rows3 : FileText)
+  const Icon = (k: SearchHit['kind']) => (k === 'database' ? Database : k === 'row' ? Rows3 : k === 'html' ? FileCode : FileText)
 
   return (
     <Dialog open={searchOpen} onOpenChange={setSearchOpen}>

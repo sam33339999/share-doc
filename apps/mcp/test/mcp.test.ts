@@ -76,7 +76,7 @@ describe('MCP server（經過 Relay）', () => {
     await client.connect(ct)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['add_row', 'backlinks', 'create_database', 'create_page', 'edit_page', 'list_pages', 'read_database', 'read_page', 'search', 'update_row'].sort(),
+      ['add_row', 'backlinks', 'create_database', 'create_html_page', 'create_page', 'edit_page', 'list_pages', 'read_database', 'read_page', 'search', 'update_row'].sort(),
     )
   })
 
@@ -211,6 +211,38 @@ describe('MCP server（經過 Relay）', () => {
     await vi.waitFor(() => expect(doc.getText('body').toString()).toBe('# 計畫\n\n目標：A、C\n\n步驟：先做 B\n\n備註：B'))
     expect((await call('read_page', { page: id })).text).toContain('步驟：先做 B')
     viewer.registry.release(id)
+  })
+
+  it('HTML 頁面：建立、讀出原始碼、用 edit_page 改；App 收到 html 種類的節點；提醒外部資源和 localStorage', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const call = await mcp(await open(room))
+
+    const html = '<!doctype html>\n<h1>計數器</h1>\n<button id="b">0</button>\n<script>let n = 0; b.onclick = () => (b.textContent = ++n)</script>'
+    const r = await call('create_html_page', { title: '計數器', html })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain('已建立 HTML 頁面「計數器」')
+    expect(r.text).not.toContain('注意')
+    const node = await waitTitle(viewer, '計數器')
+    expect(node.kind).toBe('html')
+    const doc = await viewer.registry.acquire(node.id)
+    await vi.waitFor(() => expect(doc.getText('body').toString()).toBe(html))
+
+    expect((await call('list_pages')).text).toContain('[HTML 頁面] 計數器')
+    const read = (await call('read_page', { page: '計數器' })).text
+    expect(read).toContain('HTML 頁面 · id:')
+    expect(read).toContain('```html\n<!doctype html>')
+    expect((await call('edit_page', { page: '計數器', action: 'replace', anchor: '<h1>計數器</h1>', text: '<h1>點擊計數</h1>' })).isError).toBe(false)
+    await vi.waitFor(() => expect(doc.getText('body').toString()).toContain('<h1>點擊計數</h1>'))
+    expect((await call('search', { query: '點擊計數' })).text).toContain('計數器')
+
+    // 用了 CDN、localStorage：建立成功，但提醒模型
+    const warn = await call('create_html_page', { title: '圖表', html: '<script src="https://cdn.example.com/chart.js"></script><script>localStorage.x = 1</script>' })
+    expect(warn.isError).toBe(false)
+    expect(warn.text).toContain('引用了網路上的資源')
+    expect(warn.text).toContain('不能用 localStorage')
+    expect((await call('create_html_page', { title: '空的', html: '   ' })).isError).toBe(true)
+    viewer.registry.release(node.id)
   })
 
   it('晚加入：MCP 啟動時先等第一次同步，看得到 App 已經寫好的內容；搜尋和反向連結', async () => {

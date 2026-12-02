@@ -290,11 +290,7 @@ impl SyncEngine {
         let nodes = read_nodes(ws.doc(WORKSPACE_DOC)?);
         let existing: std::collections::HashSet<String> = ws.list_docs()?.into_iter().collect();
         for n in &nodes {
-            let kind = match n.kind {
-                NodeKind::Folder => "folder",
-                NodeKind::Note => "note",
-                NodeKind::Database => "database",
-            };
+            let kind = n.kind.as_str();
             let meta = serde_json::json!({ "title": n.title, "order": n.order }).to_string();
             out.push(IndexEntry { id: n.id.clone(), parent: n.parent.clone(), kind: kind.into(), meta: Some(b64(&s.seal_meta(&n.id, meta.as_bytes())?)) });
             if n.kind == NodeKind::Database && existing.contains(&n.id) {

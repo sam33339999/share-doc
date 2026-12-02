@@ -2,7 +2,7 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { Database, FilePlus, FolderPlus, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { Database, FileCode, FilePlus, FolderPlus, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
@@ -136,6 +136,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
             </IconButton>
             <IconButton label={t('tree.newDatabase')} onClick={() => create('database')} testId="new-database">
               <Database />
+            </IconButton>
+            <IconButton label={t('tree.newHtml')} onClick={() => create('html')} testId="new-html">
+              <FileCode />
             </IconButton>
           </>
         )}

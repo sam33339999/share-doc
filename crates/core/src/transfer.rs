@@ -4,6 +4,7 @@
 //! <資料夾>/<筆記標題>.md                 正文；筆記的 props 放在 frontmatter
 //! <資料夾>/<資料庫標題>/_database.yaml   欄位和檢視（JSON，JSON 本身就是合法的 YAML）
 //! <資料夾>/<資料庫標題>/<資料列標題>.md  欄位值放在 frontmatter（以欄位名稱為 key），下面是正文
+//! <資料夾>/<頁面標題>.html               HTML 頁面的原始碼（照原樣，不改寫 blob 連結）
 //! assets/<blobId>.<副檔名>
 //! .share-doc/manifest.json              ID 和順序（以及人員清單），讓重新匯入時可以完整還原
 //! ```
@@ -11,9 +12,10 @@
 //! 資料列的 frontmatter：select / multi_select 寫選項名稱，relation 寫 `[[列標題]]`，
 //! person 寫人員名稱，file 寫 `{ "name", "path", "mime" }`（path 是相對於那個 .md 的 assets 路徑）。
 //!
-//! manifest 的版本：1 = 最初的格式；2 = 加上 `people`、person 和 file 欄位（v0.7.0）。兩種都能匯入。
+//! manifest 的版本：1 = 最初的格式；2 = 加上 `people`、person 和 file 欄位（v0.7.0）；
+//! 3 = 加上 HTML 頁面（`kind: "html"`，v0.28.0）。都能匯入；舊版匯入 3 時會略過 HTML 頁面。
 //!
-//! 沒有 manifest 的資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾，.md 變成筆記，圖片變成 blob。
+//! 沒有 manifest 的資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾，.md 變成筆記，.html 變成 HTML 頁面，圖片變成 blob。
 //! 垃圾桶裡的項目不會匯出。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -29,7 +31,7 @@ use crate::{Error, Result, Workspace};
 
 pub const MANIFEST_PATH: &str = ".share-doc/manifest.json";
 /// 匯出格式的版本（見檔案開頭的說明）。
-pub const MANIFEST_VERSION: u32 = 2;
+pub const MANIFEST_VERSION: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub struct ExportFile {
@@ -279,6 +281,7 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
             let base = sanitize(&n.title);
             let path = match n.kind {
                 NodeKind::Note => unique(&mut used, &dir, &base, ".md"),
+                NodeKind::Html => unique(&mut used, &dir, &base, ".html"),
                 _ => unique(&mut used, &dir, &base, ""),
             };
             paths.insert(n.id.clone(), path.clone());
@@ -312,6 +315,9 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                 };
                 let body = rewrite_blob_links(&note_body(doc), depth, &ext_of, &mut assets);
                 bundle.files.push(ExportFile { path, data: format!("{}{}", frontmatter(&props), body).into_bytes() });
+            }
+            NodeKind::Html => {
+                bundle.files.push(ExportFile { path, data: note_body(ws.doc(&n.id)?).into_bytes() });
             }
             NodeKind::Database => {
                 let snap = crate::db::snapshot(ws, &n.id)?;
@@ -581,7 +587,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                 continue;
             }
             let file = n.path.rsplit('/').next().unwrap_or(&n.path);
-            let title = file.strip_suffix(".md").unwrap_or(file).to_string();
+            let title = file.strip_suffix(".md").or_else(|| file.strip_suffix(".html")).unwrap_or(file).to_string();
             nodes.push(PlanNode {
                 id: n.id.clone(),
                 kind,
@@ -616,7 +622,8 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
             }
             parent
         };
-        let mut sorted: Vec<&(String, &[u8])> = files.iter().filter(|(p, _)| p.ends_with(".md") && !p.starts_with('.') && !p.contains("/.")).collect();
+        let mut sorted: Vec<&(String, &[u8])> =
+            files.iter().filter(|(p, _)| (p.ends_with(".md") || p.ends_with(".html")) && !p.starts_with('.') && !p.contains("/.")).collect();
         sorted.sort_by(|a, b| a.0.cmp(&b.0));
         for d in &db_dirs {
             ensure_dir(d, &mut nodes, &mut dirs);
@@ -624,7 +631,11 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
         for (p, _) in sorted {
             let dir = dir_of(p);
             let file = p.rsplit('/').next().unwrap();
+            let html = p.ends_with(".html");
             if db_dirs.contains(dir) {
+                if html {
+                    continue;
+                }
                 let db = dirs[dir].clone();
                 if let Some(n) = nodes.iter_mut().find(|n| n.id == db) {
                     n.rows.push((new_id(), file.to_string(), String::new()));
@@ -634,8 +645,8 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
             let parent = ensure_dir(dir, &mut nodes, &mut dirs);
             nodes.push(PlanNode {
                 id: new_id(),
-                kind: NodeKind::Note,
-                title: file.strip_suffix(".md").unwrap_or(file).to_string(),
+                kind: if html { NodeKind::Html } else { NodeKind::Note },
+                title: file.strip_suffix(".md").or_else(|| file.strip_suffix(".html")).unwrap_or(file).to_string(),
                 parent,
                 order: String::new(),
                 path: p.clone(),
@@ -715,6 +726,10 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                     t.insert(&mut txn, 0, &link_blobs(&body, dir_of(&n.path), &blob_of_path));
                 }
                 plan.docs.push((n.id.clone(), encode_state(&d)));
+                plan.notes += 1;
+            }
+            NodeKind::Html => {
+                plan.docs.push((n.id.clone(), body_doc(&text(&n.path).unwrap_or_default())));
                 plan.notes += 1;
             }
             NodeKind::Database => {

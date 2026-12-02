@@ -56,6 +56,13 @@ function createWindow(hash = '') {
   win.webContents.on('will-navigate', (e, url) => {
     if (url !== win.webContents.getURL()) e.preventDefault()
   })
+  // HTML 頁面的沙盒（iframe）只能載入 App 自己的外殼頁（index.html 旁邊的 sandbox*.html），
+  // 不能自己導覽到外面的網站（CSP 的 frame-src 也會擋，這裡再擋一次）
+  win.webContents.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame) return
+    const base = win.webContents.getURL().replace(/[?#].*$/, '').replace(/[^/]*$/, '')
+    if (!/^sandbox(-net)?\.html$/.test(e.url.startsWith(base) ? e.url.slice(base.length) : '')) e.preventDefault()
+  })
   // 下載（例如 Relay 上的備份）：平常跳出存檔對話框；E2E 測試時直接存到指定的資料夾
   win.webContents.session.on('will-download', (_e, item) => {
     const dir = process.env.SD_TEST_DOWNLOAD_DIR

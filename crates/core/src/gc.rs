@@ -120,7 +120,7 @@ impl Workspace {
         for n in &nodes {
             match n.kind {
                 NodeKind::Folder => {}
-                NodeKind::Note => docs.push(n.id.clone()),
+                NodeKind::Note | NodeKind::Html => docs.push(n.id.clone()),
                 NodeKind::Database => {
                     docs.push(n.id.clone());
                     if existing.contains(&n.id) {

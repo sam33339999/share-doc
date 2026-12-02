@@ -20,7 +20,13 @@ const CURRENT = 'current'
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** 頁面標題列的「版本歷史」按鈕。 */
-export function HistoryButton({ docId, text, className }: { docId: string; text: Y.Text | null; className?: string }) {
+export function HistoryButton({ docId, text, className, renderContent }: {
+  docId: string
+  text: Y.Text | null
+  className?: string
+  /** 怎麼顯示某個版本的內容；預設當成 Markdown 顯示（HTML 頁面改成放進沙盒）。 */
+  renderContent?: (text: string) => React.ReactNode
+}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   return (
@@ -36,7 +42,7 @@ export function HistoryButton({ docId, text, className }: { docId: string; text:
         <History className="size-3.5" />
         {t('history.button')}
       </Button>
-      {text && open && <VersionHistoryDialog open={open} onClose={() => setOpen(false)} docId={docId} text={text} />}
+      {text && open && <VersionHistoryDialog open={open} onClose={() => setOpen(false)} docId={docId} text={text} renderContent={renderContent} />}
     </>
   )
 }
@@ -70,7 +76,13 @@ function DiffView({ lines }: { lines: DiffLine[] }) {
   )
 }
 
-export function VersionHistoryDialog({ open, onClose, docId, text }: { open: boolean; onClose: () => void; docId: string; text: Y.Text }) {
+export function VersionHistoryDialog({ open, onClose, docId, text, renderContent }: {
+  open: boolean
+  onClose: () => void
+  docId: string
+  text: Y.Text
+  renderContent?: (text: string) => React.ReactNode
+}) {
   const t = useT()
   const { host, registry } = useHost()
   const { preview } = useEditorSetup()
@@ -262,9 +274,13 @@ export function VersionHistoryDialog({ open, onClose, docId, text }: { open: boo
               ) : view === 'diff' && diff ? (
                 <DiffView lines={diff} />
               ) : (
-                <div className="px-6 py-4">
-                  <MarkdownPreview text={shown} {...preview} />
-                </div>
+                renderContent ? (
+                  renderContent(shown)
+                ) : (
+                  <div className="px-6 py-4">
+                    <MarkdownPreview text={shown} {...preview} />
+                  </div>
+                )
               )}
             </div>
           </div>

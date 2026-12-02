@@ -15,7 +15,10 @@ export type Target = { kind: 'node'; node: TreeNode } | { kind: 'row'; db: TreeN
 
 export class ToolError extends Error {}
 
-const KIND_LABEL: Record<TreeNode['kind'], string> = { folder: '資料夾', note: '筆記', database: '資料庫' }
+const KIND_LABEL: Record<TreeNode['kind'], string> = { folder: '資料夾', note: '筆記', database: '資料庫', html: 'HTML 頁面' }
+
+/** 有正文（`body`）、可以用 edit_page 改的頁面。 */
+const HAS_BODY: ReadonlySet<TreeNode['kind']> = new Set(['note', 'html'])
 
 /** 可以用 MCP 新增的欄位類型（rollup、file 要在 App 裡設定）。 */
 export const CREATABLE_TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'relation', 'formula'] as const
@@ -103,6 +106,11 @@ export class Tools {
     if (n.kind === 'folder') return `# ${n.title}\n資料夾 · id: ${n.id}\n\n${children(await this.tree(), n.id).map((c) => `- [${KIND_LABEL[c.kind]}] ${c.title} (id: ${c.id})`).join('\n') || '（空的）'}`
     if (n.kind === 'database') return this.readDatabase(n.id)
     const body = await this.s.withDoc(n.id, (d) => d.getText('body').toString())
+    if (n.kind === 'html') {
+      // 原始碼放在 code fence 裡；fence 比內容裡最長的連續反引號再多一個，內容裡有 ``` 也不會被截斷
+      const fence = '`'.repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)))
+      return [`# ${n.title || '未命名'}`, `HTML 頁面 · id: ${n.id}`, '', body ? `${fence}html\n${body}\n${fence}` : '（還沒有內容）'].join('\n')
+    }
     return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}`, '', body || '（正文是空的）'].join('\n')
   }
 
@@ -142,13 +150,26 @@ export class Tools {
     return `已建立筆記「${input.title.trim()}」（id: ${id}）。`
   }
 
+  /** 建立 HTML 頁面：內容是完整的 HTML（App 放在沙盒裡顯示）。 */
+  async createHtmlPage(input: { title: string; html: string; parent?: string }): Promise<string> {
+    this.writable()
+    if (!input.html.trim()) throw new ToolError('html 是空的。請給完整的 HTML（可以包含 <style> 和 <script>）。')
+    const parent = input.parent ? (await this.resolveKind(input.parent, 'folder')).id : ''
+    const id = createNode(this.s.workspace, { kind: 'html', title: input.title.trim(), parent })
+    const { doc, awareness } = await this.s.editing(id)
+    await typeText(doc.getText('body'), 0, input.html, awareness, this.typing)
+    await this.s.flush()
+    const notes = htmlWarnings(input.html)
+    return [`已建立 HTML 頁面「${input.title.trim()}」（id: ${id}，${Array.from(input.html).length} 字）。之後可以用 edit_page 修改原始碼。`, ...notes].join('\n')
+  }
+
   /**
    * 改正文：append / prepend 加在頭尾（自動空一行）；insert_after / insert_before / replace 以 anchor 定位，
    * anchor 必須在正文裡剛好出現一次；set 整篇換掉。
    */
   async editPage(input: { page: string; action: 'append' | 'prepend' | 'insert_after' | 'insert_before' | 'replace' | 'set'; text: string; anchor?: string }): Promise<string> {
     const t = await this.resolve(input.page)
-    if (t.kind === 'node' && t.node.kind !== 'note') throw new ToolError(`${this.label(t)}是${KIND_LABEL[t.node.kind]}，沒有正文可以改。資料庫請用 add_row / update_row。`)
+    if (t.kind === 'node' && !HAS_BODY.has(t.node.kind)) throw new ToolError(`${this.label(t)}是${KIND_LABEL[t.node.kind]}，沒有正文可以改。資料庫請用 add_row / update_row。`)
     const docId = t.kind === 'row' ? t.rowId : t.node.id
     this.writable(docId)
     const { doc, awareness } = await this.s.editing(docId)
@@ -374,6 +395,19 @@ export class Tools {
       }
     }
   }
+}
+
+/**
+ * HTML 頁面在沙盒裡看不到的東西：預設不能連網、沒有 localStorage 之類的儲存空間。
+ * 不擋下來（使用者可以在 App 裡打開連網），只提醒模型。
+ */
+export function htmlWarnings(html: string): string[] {
+  const out: string[] = []
+  if (/<(script|link|img|iframe|video|audio|source)\b[^>]*\b(src|href)\s*=\s*["']?(https?:)?\/\//i.test(html) || /@import\s+(url\()?["']?(https?:)?\/\//i.test(html))
+    out.push('注意：這個頁面引用了網路上的資源。App 預設不讓 HTML 頁面連網（使用者要在那台裝置上打開「允許連網」），最好把 CSS、JS 寫在頁面裡。')
+  if (/\b(localStorage|sessionStorage|indexedDB|document\.cookie)\b/.test(html))
+    out.push('注意：沙盒裡不能用 localStorage、sessionStorage、IndexedDB 和 cookie（會丟出例外），狀態請放在記憶體裡。')
+  return out
 }
 
 /** 儲存的值 → 給模型看的文字。計算型欄位用查詢結果的 display。 */
