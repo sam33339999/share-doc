@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { findImageInSource, formatImageAlt, imageResizeEdit, parseImageAlt, resizeImageEdit } from '../src/image-size'
 import { mountRendered, normalizeImageUrl, renderMarkdown } from '../src/render'
+// 測試在瀏覽器裡跑，讀不了檔案：用 Vite 的 ?raw 拿 CSS 的原文（哪一邊的把手要藏起來寫在 CSS 裡）
+import previewCss from '../../ui-kit/src/styles/preview.css?raw'
 
 const apply = (text: string, e: { from: number; to: number; insert: string } | null) => (e ? text.slice(0, e.from) + e.insert + text.slice(e.to) : text)
 
@@ -114,5 +116,60 @@ describe('大小選單（小、中、大、原尺寸）', () => {
     expect(btn('original').getAttribute('aria-pressed')).toBe('true')
     cleanup()
     el.remove()
+  })
+})
+
+describe('把手跟著對齊方式', () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgo='
+  let style: HTMLStyleElement
+  beforeAll(() => {
+    style = document.createElement('style')
+    style.textContent = previewCss
+    document.head.appendChild(style)
+  })
+  afterAll(() => style.remove())
+  const setup = (md: string) => {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    const onResizeImage = vi.fn()
+    const cleanup = mountRendered(el, renderMarkdown(md), { onResizeImage })
+    const wrap = el.querySelector<HTMLElement>('.sd-image-resizable')!
+    const img = el.querySelector<HTMLImageElement>('img')!
+    img.getBoundingClientRect = () => ({ width: 100 }) as DOMRect
+    const drag = (testid: string, dx: number) => {
+      const h = wrap.querySelector<HTMLElement>(`[data-testid="${testid}"]`)!
+      h.dispatchEvent(new PointerEvent('pointerdown', { clientX: 500, button: 0, bubbles: true }))
+      h.dispatchEvent(new PointerEvent('pointermove', { clientX: 500 + dx, bubbles: true }))
+      h.dispatchEvent(new PointerEvent('pointerup', { clientX: 500 + dx, bubbles: true }))
+    }
+    const shown = () => [...wrap.querySelectorAll<HTMLElement>('.sd-resize-handle')].filter((h) => getComputedStyle(h).display !== 'none').map((h) => h.dataset.testid)
+    return { el, wrap, onResizeImage, drag, shown, done: () => (cleanup(), el.remove()) }
+  }
+
+  it('靠左（沒有容器）：只有右邊的把手', () => {
+    const t = setup(`![圖|100](${PNG})`)
+    expect(t.wrap.dataset.resizeAlign).toBe('left')
+    expect(t.shown()).toEqual(['image-resize'])
+    t.done()
+  })
+
+  it('置中：兩邊都有，拖一邊寬度變兩倍（兩邊一起變，把手跟著滑鼠）', () => {
+    const t = setup(`:::center\n![圖|100](${PNG})\n:::`)
+    expect(t.wrap.dataset.resizeAlign).toBe('center')
+    expect(t.shown()).toEqual(['image-resize', 'image-resize-left'])
+    t.drag('image-resize-left', -30)
+    expect(t.onResizeImage).toHaveBeenLastCalledWith(1, PNG, 0, 160)
+    t.drag('image-resize', 20)
+    expect(t.onResizeImage).toHaveBeenLastCalledWith(1, PNG, 0, 140)
+    t.done()
+  })
+
+  it('靠右：只有左邊的把手，往左拉變寬', () => {
+    const t = setup(`:::right\n![圖|100](${PNG})\n:::`)
+    expect(t.wrap.dataset.resizeAlign).toBe('right')
+    expect(t.shown()).toEqual(['image-resize-left'])
+    t.drag('image-resize-left', -30)
+    expect(t.onResizeImage).toHaveBeenLastCalledWith(1, PNG, 0, 130)
+    t.done()
   })
 })

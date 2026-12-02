@@ -71,15 +71,18 @@
 }
 .sd-embed-notice { display: flex; height: 100%; align-items: center; justify-content: center; padding: 16px; font-size: 13px; color: var(--muted-foreground); }
 
-/* 調整圖片、GIF 大小：滑鼠移到圖片上，右邊出現直條把手（拖曳調整寬度）、左上角出現大小選單（小、中、大、原尺寸）。
-   把手是深色加白邊，在淺色、深色的圖片上都看得到。選單靠左：圖片通常靠左，比選單窄時往右邊的空白延伸，不會跑出版面 */
+/* 調整圖片、GIF 大小：滑鼠移到圖片上，旁邊出現直條把手（拖曳調整寬度）、上方出現大小選單（小、中、大、原尺寸）。
+   把手是深色加白邊，在淺色、深色的圖片上都看得到。選單靠左（靠右的圖片靠右）：比選單窄的圖片往旁邊的空白延伸，不會跑出版面 */
 .sd-image-resizable { position: relative; display: inline-block; max-width: 100%; vertical-align: top; }
 .sd-resize-handle {
   position: absolute; top: 50%; right: 6px; z-index: 1; width: 6px; height: 48px; max-height: calc(100% - 12px); transform: translateY(-50%);
   border-radius: 3px; background: rgb(0 0 0 / 0.55); border: 1px solid rgb(255 255 255 / 0.9); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
   cursor: ew-resize; touch-action: none; opacity: 0; transition: opacity 0.15s, background 0.15s;
 }
-.sd-resize-handle:hover, .sd-image-resizable.sd-resizing > .sd-resize-handle { background: var(--primary); }
+.sd-resize-handle.sd-resize-left { right: auto; left: 6px; }
+/* 靠左的圖片只有右邊的把手、靠右的只有左邊的，置中的兩邊都有（拖曳的那一邊才會跟著滑鼠） */
+.sd-image-resizable[data-resize-align="left"] > .sd-resize-left, .sd-image-resizable[data-resize-align="right"] > .sd-resize-right { display: none; }
+.sd-resize-handle:hover { background: var(--primary); }
 /* 把手的點擊範圍比看到的寬 */
 .sd-resize-handle::before { content: ''; position: absolute; inset: -4px -6px; }
 .sd-image-sizes {
@@ -96,6 +99,8 @@
 .sd-image-resizable .sd-gif-player { margin-block: 0; }
 .sd-image-resizable:hover > .sd-resize-handle, .sd-image-resizable.sd-resizing > .sd-resize-handle { opacity: 1; }
 .sd-image-resizable:hover > .sd-image-sizes { opacity: 1; visibility: visible; }
+/* 靠右的圖片：選單也靠右，窄的圖片才不會跑出版面 */
+.sd-image-resizable[data-resize-align="right"] > .sd-image-sizes { left: auto; right: 6px; }
 /* 拖曳時只顯示右上角的寬度 */
 .sd-image-resizable.sd-resizing > .sd-image-sizes { opacity: 0; visibility: hidden; }
 .sd-image-resizable.sd-resizing { user-select: none; cursor: ew-resize; }

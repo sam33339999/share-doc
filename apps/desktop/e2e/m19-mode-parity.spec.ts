@@ -118,10 +118,17 @@ async function checkResize(page: Page, scope: Locator, where: string) {
   await expect.poll(() => colRatio(scope.locator('.sd-row').first()), { message: `${where}：拖曳欄寬` }).toBeGreaterThan(before * 1.5)
 }
 
-/** 拖曳圖片右下角的把手調整寬度：放開後寫回正文（`![說明|寬](…)`），重新渲染後是新的寬度。 */
+/**
+ * 拖曳前把目標捲到畫面中間：分割模式的預覽會跟著編輯器捲動，目標可能被頂端的標題列蓋住，
+ * 滑鼠會按到標題（Playwright 的 boundingBox 不會自己捲動）。
+ */
+const centerOf = (l: Locator) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+
+/** 拖曳圖片旁邊的把手調整寬度：放開後寫回正文（`![說明|寬](…)`），重新渲染後是新的寬度。 */
 async function checkImageResize(page: Page, scope: Locator, where: string) {
   const img = () => scope.locator('.sd-image-resizable img').first()
   await expect(img(), `${where}：圖片`).toBeVisible()
+  await centerOf(img())
   const before = await img().evaluate((el) => el.getBoundingClientRect().width)
   const handle = scope.locator('.sd-image-resizable').first().getByTestId('image-resize')
   await expect(handle, `${where}：調整大小的把手`).toHaveCount(1)
@@ -132,6 +139,25 @@ async function checkImageResize(page: Page, scope: Locator, where: string) {
   await page.mouse.up()
   await expect.poll(() => img().evaluate((el) => el.getBoundingClientRect().width), { message: `${where}：拖曳調整圖片大小` }).toBeGreaterThan(before + 40)
   await expect(img(), `${where}：寫回正文後重新渲染`).toHaveAttribute('style', /width: \d+px/)
+}
+
+/** 置中的圖片兩邊都有把手：拖左邊的往左，兩邊一起變寬（寬度變兩倍才跟得上滑鼠），寫回正文。 */
+async function checkCenteredImageResize(page: Page, scope: Locator, where: string) {
+  const wrap = scope.locator('.sd-align-center .sd-image-resizable').first()
+  const img = () => scope.locator('.sd-align-center .sd-image-resizable img').first()
+  await expect(wrap, `${where}：置中的圖片`).toBeVisible()
+  await centerOf(wrap)
+  await wrap.hover()
+  const left = wrap.getByTestId('image-resize-left')
+  await expect(left, `${where}：置中的圖片左邊也有把手`).toBeVisible()
+  await expect(wrap.getByTestId('image-resize'), `${where}：右邊也有`).toBeVisible()
+  const before = await img().evaluate((el) => el.getBoundingClientRect().width)
+  const h = (await left.boundingBox())!
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2 - 40, h.y + h.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(() => img().evaluate((el) => (el as HTMLElement).style.width), { message: `${where}：拖左邊的把手` }).toBe(`${before + 80}px`)
 }
 
 /** 滑鼠移到圖片上出現大小選單：選「小」寫回 240px，選「原尺寸」拿掉大小。 */
@@ -156,6 +182,7 @@ async function checkEmbedResize(page: Page, scope: Locator, where: string) {
   const embed = scope.locator('[data-testid="embed"][data-embed="外部頁"]')
   await expect(embed, `${where}：嵌入的頁面`).toBeVisible()
   await expect(embed, `${where}：沒寫高度是自動高度`).not.toHaveAttribute('data-height')
+  await centerOf(embed)
   const box = embed.locator('.sd-embed-content')
   const before = await box.evaluate((el) => el.getBoundingClientRect().height)
   await embed.hover()
@@ -188,7 +215,7 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
 
   for (const mode of modes) {
     const title = `模式-${mode}`
-    await createNote(page, title, `開頭 [[目標]]\n\n![圖](data:image/png;base64,${PNG})\n\n:::row\n左\n|||\n右\n:::\n\n![[外部頁]]\n`)
+    await createNote(page, title, `開頭 [[目標]]\n\n![圖](data:image/png;base64,${PNG})\n\n:::row\n左\n|||\n右\n:::\n\n:::center\n![置中|120](data:image/png;base64,${PNG})\n:::\n\n![[外部頁]]\n`)
     await page.keyboard.press('Escape')
     await page.getByTestId(`mode-${mode}`).click()
     const back = async () => {
@@ -211,6 +238,7 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
         await checkResize(page, ed, `${mode} 模式的編輯器`)
         await checkImageResize(page, ed, `${mode} 模式的編輯器`)
         await checkImageSizes(ed, `${mode} 模式的編輯器`)
+        await checkCenteredImageResize(page, ed, `${mode} 模式的編輯器`)
         await checkEmbedResize(page, ed, `${mode} 模式的編輯器`)
         await checkLinkOpens(page, ed.locator('.cm-sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的編輯器`, back)
       }
@@ -219,6 +247,7 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
       await checkResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkImageResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkImageSizes(previews.nth(i), `${mode} 模式的預覽`)
+      await checkCenteredImageResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkEmbedResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkLinkOpens(page, previews.nth(i).locator('.sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的預覽`, back)
     }

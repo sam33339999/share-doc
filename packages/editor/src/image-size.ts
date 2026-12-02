@@ -1,5 +1,6 @@
 // 圖片和 GIF 的大小：寫在說明文字後面，跟 Obsidian 一樣 —— `![說明|300](網址)`（寬 300px）、`![說明|300x200](網址)`（寬 × 高）。
-// 沒寫就是原本的大小（太寬時縮到跟版面一樣寬）。滑鼠移到圖片上：右邊出現直條把手（拖曳調整寬度），
+// 沒寫就是原本的大小（太寬時縮到跟版面一樣寬）。滑鼠移到圖片上：旁邊出現直條把手（拖曳調整寬度；靠左的圖片在右邊、
+// 置中的兩邊都有、靠右的在左邊），
 // 左上角出現大小選單（小、中、大、原尺寸）。調整時只寫寬度，高度照比例；原尺寸是拿掉大小。
 // 注意：在表格裡 `|` 會被當成分欄，要寫成 `\|`。
 
@@ -110,7 +111,7 @@ export const IMAGE_SIZE_PRESETS = { small: 240, medium: 480, large: 720 } as con
 type Preset = keyof typeof IMAGE_SIZE_PRESETS | 'original'
 
 /**
- * 在圖片（或 GIF 播放器）外框加上調整大小的介面：右邊的直條把手（拖曳時即時改變寬度，放開時呼叫 `commit(新寬度)`），
+ * 在圖片（或 GIF 播放器）外框加上調整大小的介面：旁邊的直條把手（依對齊方式在右邊、左邊或兩邊；拖曳時即時改變寬度，放開時呼叫 `commit(新寬度)`），
  * 有 `labels` 時左上角再加大小選單（`commit(預設寬度)`，原尺寸是 `commit(null)`）。`size` 是目前的大小，標出選單裡哪一個是現在的。
  * `media()` 回傳真正顯示內容的元素（img、canvas），量它的寬度、拖曳時改它的寬度。
  */
@@ -121,76 +122,98 @@ export function attachImageResizer(
   opts: { labels?: ImageResizeLabels; size?: ImageSize | null } = {},
 ): () => void {
   wrap.classList.add('sd-image-resizable')
-  const handle = document.createElement('span')
-  handle.className = 'sd-resize-handle'
-  handle.dataset.testid = 'image-resize'
-  handle.contentEditable = 'false'
-  if (opts.labels) {
-    handle.title = opts.labels.hint
-    handle.setAttribute('aria-label', opts.labels.hint)
-  }
-  wrap.appendChild(handle)
+  // 對齊方式決定把手在哪邊：靠左只有右邊、靠右只有左邊、置中兩邊都有（拖曳的那一邊要跟著滑鼠）。
+  // 滑鼠移進來時才判斷：圖片可能被沿用到另一個對齊方式的區塊裡（見 render.ts 的 createPreviewMount）
+  const refresh = () => (wrap.dataset.resizeAlign = alignOf(wrap))
+  refresh()
+  wrap.addEventListener('pointerenter', refresh)
+  const handles = (['right', 'left'] as const).map((side) => {
+    const handle = document.createElement('span')
+    handle.className = `sd-resize-handle sd-resize-${side}`
+    handle.dataset.testid = side === 'right' ? 'image-resize' : 'image-resize-left'
+    handle.contentEditable = 'false'
+    if (opts.labels) {
+      handle.title = opts.labels.hint
+      handle.setAttribute('aria-label', opts.labels.hint)
+    }
+    wrap.appendChild(handle)
+    return { side, handle }
+  })
   const menu = opts.labels ? sizeMenu(opts.labels, opts.size ?? null, (w) => {
     const el = media()
     if (el) applyImageSize(el, w === null ? null : { width: w, height: null }) // 寫回原文後會重畫；在那之前先變成新的大小
     commit(w)
   }) : null
   if (menu) wrap.appendChild(menu)
-  const down = (e: PointerEvent) => {
-    const el = media()
-    if (!el || e.button !== 0) return
-    e.preventDefault()
-    e.stopPropagation()
-    const startX = e.clientX
-    const startW = el.getBoundingClientRect().width
-    const max = (wrap.parentElement?.getBoundingClientRect().width ?? Infinity) || Infinity
-    let width = startW
-    const before = { width: el.style.width, height: el.style.height }
-    try {
-      handle.setPointerCapture(e.pointerId)
-    } catch {
-      /* 程式送出的事件（測試）沒有真的指標 */
-    }
-    wrap.classList.add('sd-resizing')
-    const move = (ev: PointerEvent) => {
-      width = Math.min(max, Math.max(MIN_IMAGE_WIDTH, startW + ev.clientX - startX))
-      el.style.width = `${Math.round(width)}px`
-      el.style.height = ''
-      // GIF 播放器的外框跟著這個變數變寬、變窄
-      wrap.style.setProperty('--sd-drag-width', `${Math.round(width)}px`)
-      wrap.dataset.resizeWidth = String(Math.round(width))
-    }
-    const up = () => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', up)
-      handle.removeEventListener('pointercancel', up)
-      wrap.classList.remove('sd-resizing')
-      delete wrap.dataset.resizeWidth
-      wrap.style.removeProperty('--sd-drag-width')
-      if (Math.round(width) !== Math.round(startW)) {
-        el.style.width = `${clampWidth(width)}px` // 寫回原文後會重畫；在那之前維持新的大小
-        commit(clampWidth(width))
-      } else {
-        el.style.width = before.width
-        el.style.height = before.height
+  const cleanups = handles.map(({ side, handle }) => {
+    const down = (e: PointerEvent) => {
+      const el = media()
+      if (!el || e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      // 往外拉變寬：右邊的把手往右、左邊的往左；置中時兩邊一起變，寬度要變兩倍才跟得上滑鼠
+      const dir = (side === 'right' ? 1 : -1) * (refresh() === 'center' ? 2 : 1)
+      const startX = e.clientX
+      const startW = el.getBoundingClientRect().width
+      const max = (wrap.parentElement?.getBoundingClientRect().width ?? Infinity) || Infinity
+      let width = startW
+      const before = { width: el.style.width, height: el.style.height }
+      try {
+        handle.setPointerCapture(e.pointerId)
+      } catch {
+        /* 程式送出的事件（測試）沒有真的指標 */
       }
+      wrap.classList.add('sd-resizing')
+      const move = (ev: PointerEvent) => {
+        width = Math.min(max, Math.max(MIN_IMAGE_WIDTH, startW + (ev.clientX - startX) * dir))
+        el.style.width = `${Math.round(width)}px`
+        el.style.height = ''
+        // GIF 播放器的外框跟著這個變數變寬、變窄
+        wrap.style.setProperty('--sd-drag-width', `${Math.round(width)}px`)
+        wrap.dataset.resizeWidth = String(Math.round(width))
+      }
+      const up = () => {
+        handle.removeEventListener('pointermove', move)
+        handle.removeEventListener('pointerup', up)
+        handle.removeEventListener('pointercancel', up)
+        wrap.classList.remove('sd-resizing')
+        delete wrap.dataset.resizeWidth
+        wrap.style.removeProperty('--sd-drag-width')
+        if (Math.round(width) !== Math.round(startW)) {
+          el.style.width = `${clampWidth(width)}px` // 寫回原文後會重畫；在那之前維持新的大小
+          commit(clampWidth(width))
+        } else {
+          el.style.width = before.width
+          el.style.height = before.height
+        }
+      }
+      handle.addEventListener('pointermove', move)
+      handle.addEventListener('pointerup', up)
+      handle.addEventListener('pointercancel', up)
     }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', up)
-    handle.addEventListener('pointercancel', up)
-  }
-  // CodeMirror 和預覽的點擊處理不要收到把手上的事件
-  const stop = (e: Event) => e.stopPropagation()
-  handle.addEventListener('pointerdown', down)
-  handle.addEventListener('mousedown', stop)
-  handle.addEventListener('click', stop)
+    // CodeMirror 和預覽的點擊處理不要收到把手上的事件
+    const stop = (e: Event) => e.stopPropagation()
+    handle.addEventListener('pointerdown', down)
+    handle.addEventListener('mousedown', stop)
+    handle.addEventListener('click', stop)
+    return () => {
+      handle.removeEventListener('pointerdown', down)
+      handle.removeEventListener('mousedown', stop)
+      handle.removeEventListener('click', stop)
+      handle.remove()
+    }
+  })
   return () => {
-    handle.removeEventListener('pointerdown', down)
-    handle.removeEventListener('mousedown', stop)
-    handle.removeEventListener('click', stop)
-    handle.remove()
+    cleanups.forEach((c) => c())
+    wrap.removeEventListener('pointerenter', refresh)
     menu?.remove()
   }
+}
+
+/** 圖片所在的版面容器怎麼對齊（`:::center`、`:::right`）；不在容器裡是靠左。 */
+function alignOf(el: HTMLElement): 'left' | 'center' | 'right' {
+  const a = el.closest<HTMLElement>('[data-align]')?.dataset.align
+  return a === 'center' || a === 'right' ? a : 'left'
 }
 
 /** 左上角的大小選單。 */
