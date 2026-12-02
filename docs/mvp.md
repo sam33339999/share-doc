@@ -56,7 +56,7 @@
 - ✅ 反向連結：筆記底部「連結到這篇」，列出正文有 `[[標題]]` 的筆記和資料列（Rust 在更新搜尋索引時順便解析）
 - ✅ 快速切換（Ctrl+P）：沒輸入時最近開過的在前（Enter 回上一篇）；標題比對分級排序；可以轉到全文搜尋
 - ✅ Relay 最小版本（v2 的第一步，提前驗證架構）：`sd-relay` + 桌面版 / Web 版的同步設定、「加入 Relay 上的工作區」、
-  狀態燈號；離線修改在重新連線後合併。圖片和 GIF 也會同步（Relay 的 HTTP）。還沒有帳號、權限、E2EE（見 architecture.md 5.2）
+  狀態燈號；離線修改在重新連線後合併。圖片和 GIF 也會同步（Relay 的 HTTP）。帳號、權限、E2EE 後來在 v0.12–v0.20 補上（見下面「之後」）
 - ✅ 共編游標（2026-12-01）：同一篇筆記或資料列裡看得到別人的游標、選取範圍和名稱，標題列顯示正在看這篇的人；
   名稱和顏色在設定頁設定（沒設定時是「訪客 1234」）。格式和機制見 architecture.md 第 5 節的 Awareness
 - ✅ 連到資料列 `[[資料庫/列]]`（2026-12-01）：自動完成先選資料庫再選列；資料庫和資料列頁面都有反向連結；
@@ -75,13 +75,26 @@
 - ✅ GitHub 單向匯出和手動匯入（客戶端）。在本地版裡，這也是備份和跨裝置搬資料的方法。實作改用 GitHub REST API 而不是 gix（理由見 architecture.md 8.0）。
 
 ## 之後（v2 以後）
-- Relay 同步（可以自架）、帳號、權限、分享連結。
-- E2EE（每個 workspace 可選開啟）。
-- 手機版（Capacitor + uniffi）。
-- ✅ 版本歷史（v0.27，每台裝置各自保存，見 architecture.md 4.4）。留言、通知還沒做。
-- GitHub 雙向同步。
-- DuckDB 分析和 Parquet 匯出（等做 server sync 時再評估）。
-- GIF 轉 MP4 / WebM。
+- ✅ Relay 同步（可以自架）：v0.2 最小版本，v0.8 起有大檔案分段上傳、自動清掉沒人用的 blob；
+  v0.22 整個工作區的備份和搬家（`sd-relay backup` / `restore`）
+- ✅ 帳號、權限（v0.12）：Email + 密碼、邀請連結、擁有者 / 可編輯 / 只能檢視、個人存取 token；v0.23 email 連結登入（magic link）
+- ✅ 單篇分享、訪客、分享連結（v0.13）；v0.16 退出 / 刪除工作區
+- ✅ E2EE（每個 workspace 可選開啟，v0.14–v0.20）：恢復碼、成員和訪客自動補包金鑰、訪客上傳圖片（v0.18）、
+  網址帶金鑰的分享連結（v0.19）、用另一台裝置核准新裝置（v0.20）。設計見 architecture.md 第 6 節
+- ✅ MCP server（v0.11，`apps/mcp`）：透過 Relay 讀寫筆記和資料庫，支援權限、訪客、加密工作區
+- ✅ 版本歷史（v0.27，每台裝置各自保存，見 architecture.md 4.4）
+- 留言、通知
+- 手機版（Capacitor + uniffi）
+- GitHub 雙向同步
+- DuckDB 分析和 Parquet 匯出（等做 server sync 時再評估）
+- GIF 轉 MP4 / WebM
+
+### 其他還沒做的小項目
+- GIF 段落讓使用者自己改名、增刪（存進 Y.Map；目前只自動切，architecture.md 第 9 節）
+- GIF 時間軸和縮圖存成附屬 blob 並同步，讓協作者不用重算（目前快取在記憶體）
+- 鏡像資料夾只匯出改過的文件（目前每次匯出整個工作區）
+- macOS / Windows 安裝檔（dmg、nsis）在 CI 實際產生並測試（目前 CI 只跑 `package:dir`）
+- `manual-test-checklist.md` 裡自動化測不到的項目（選字框位置、Firefox / Safari 組字、主題切換、拖曳圖片）
 
 ## 實作備註（P0 完成時）
 
