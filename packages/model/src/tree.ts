@@ -52,17 +52,25 @@ function byOrder(a: TreeNode, b: TreeNode) {
   return a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1
 }
 
-/**
- * 某個父節點底下的子節點（已排序）。
- * 父節點不存在（例如被永久刪除）的孤兒節點，視為在根目錄。
- */
-export function children(tree: Map<string, TreeNode>, parent: string, opts: { trashed?: boolean } = {}): TreeNode[] {
+/** 同一層裡資料夾排在前面、頁面（筆記、資料庫、HTML）在後面；各組裡面照 `order`（拖曳排的順序）。 */
+export const isFolderGroup = (n: Pick<TreeNode, 'kind'>) => n.kind === 'folder'
+const byGroupThenOrder = (a: TreeNode, b: TreeNode) => Number(isFolderGroup(b)) - Number(isFolderGroup(a)) || byOrder(a, b)
+
+function siblings(tree: Map<string, TreeNode>, parent: string, opts: { trashed?: boolean } = {}): TreeNode[] {
   const list: TreeNode[] = []
   for (const n of tree.values()) {
     const p = n.parent && tree.has(n.parent) ? n.parent : ''
     if (p === parent && (opts.trashed || !n.trashed)) list.push(n)
   }
-  return list.sort(byOrder)
+  return list
+}
+
+/**
+ * 某個父節點底下的子節點（已排序：資料夾在前，見 isFolderGroup）。
+ * 父節點不存在（例如被永久刪除）的孤兒節點，視為在根目錄。
+ */
+export function children(tree: Map<string, TreeNode>, parent: string, opts: { trashed?: boolean } = {}): TreeNode[] {
+  return siblings(tree, parent, opts).sort(byGroupThenOrder)
 }
 
 /** 節點本身或任何祖先被丟進垃圾桶。 */
@@ -111,7 +119,8 @@ export function trashRoots(tree: Map<string, TreeNode>): TreeNode[] {
 
 /** 在 parent 底下、指定的兩個兄弟節點之間產生排序鍵。 */
 function orderBetween(tree: Map<string, TreeNode>, parent: string, before: string | null, after: string | null) {
-  const sibs = children(tree, parent, { trashed: true })
+  // 加在最後面：比所有兄弟（不分組）的 order 都大，在自己那一組也就是最後一個
+  const sibs = siblings(tree, parent, { trashed: true }).sort(byOrder)
   const a = before ? tree.get(before)?.order ?? null : null
   const b = after ? tree.get(after)?.order ?? null : null
   if (!before && !after) {
@@ -159,6 +168,8 @@ export type DropPosition = 'before' | 'after' | 'inside'
 /**
  * 移動節點。`target` 為 null 代表移到根目錄最後面。
  * 回傳 false 代表這個移動不合法（例如把資料夾移進自己的子孫）。
+ * 資料夾和頁面分組排（見 children），放在另一組的節點前後時，改放到自己那一組最靠近的那一端：
+ * 頁面放在資料夾旁邊 → 頁面的最前面；資料夾放在頁面旁邊 → 資料夾的最後面。
  */
 export function moveNode(doc: Y.Doc, id: string, target: string | null, position: DropPosition = 'inside'): boolean {
   const tree = readTree(doc)
@@ -177,9 +188,13 @@ export function moveNode(doc: Y.Doc, id: string, target: string | null, position
       parent = t.id
     } else {
       parent = t.parent && tree.has(t.parent) ? t.parent : ''
-      const sibs = children(tree, parent).filter((s) => s.id !== id)
+      const sibs = children(tree, parent).filter((s) => s.id !== id && isFolderGroup(s) === isFolderGroup(node))
       const idx = sibs.findIndex((s) => s.id === t.id)
-      if (position === 'before') {
+      if (idx < 0) {
+        // target 在另一組
+        if (isFolderGroup(node)) before = sibs.at(-1)?.id ?? null
+        else after = sibs[0]?.id ?? null
+      } else if (position === 'before') {
         before = sibs[idx - 1]?.id ?? null
         after = t.id
       } else {

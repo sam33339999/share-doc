@@ -1,12 +1,12 @@
 import { useT } from '@share-doc/i18n'
-import { children, createNode, moveNode, renameNode, trashNode, type DropPosition, type NodeKind, type TreeNode } from '@share-doc/model'
+import { children, createNode, isFolderGroup, moveNode, renameNode, trashNode, type DropPosition, type NodeKind, type TreeNode } from '@share-doc/model'
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@share-doc/ui-kit/components/context-menu'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import { ChevronRight, Database, FileCode, FileText, Folder, FolderOpen } from 'lucide-react'
 import { externalLink, formatRoute } from '@share-doc/host-api'
-import { useState, type DragEvent } from 'react'
+import { Fragment, useState, type DragEvent } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
 import { useNav } from '../stores'
@@ -15,6 +15,8 @@ import { ShareDialog } from './ShareDialog'
 import { useReadOnly, useSyncStatus } from './SyncPanel'
 
 const DND_TYPE = 'application/x-share-doc-node'
+/** 拖的是資料夾時多帶這個型別：dragover 時讀不到資料，只看得到型別，用來決定能放在哪裡（資料夾和頁面分組排，見 model 的 children）。 */
+const DND_FOLDER = 'application/x-share-doc-folder'
 
 export const kindIcon = (kind: NodeKind, open = false) =>
   kind === 'folder' ? (open ? FolderOpen : Folder) : kind === 'database' ? Database : kind === 'html' ? FileCode : FileText
@@ -82,7 +84,10 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
   const kids = isFolder && isOpen ? children(tree, node.id) : []
   const label = node.title || t('note.titlePlaceholder')
 
-  const position = (e: DragEvent<HTMLElement>): DropPosition => {
+  // 資料夾和頁面分組排，只能放在同一組的前後：拖頁面到資料夾上只能放進去，拖資料夾到頁面上不能放（null）
+  const position = (e: DragEvent<HTMLElement>): DropPosition | null => {
+    const draggingFolder = e.dataTransfer.types.includes(DND_FOLDER)
+    if (draggingFolder !== isFolder) return isFolder ? 'inside' : null
     const r = e.currentTarget.getBoundingClientRect()
     const y = (e.clientY - r.top) / r.height
     if (isFolder) return y < 0.25 ? 'before' : y > 0.75 ? 'after' : 'inside'
@@ -103,12 +108,14 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
             draggable={!readOnly && renaming !== node.id}
             onDragStart={(e) => {
               e.dataTransfer.setData(DND_TYPE, node.id)
+              if (isFolder) e.dataTransfer.setData(DND_FOLDER, '')
               e.dataTransfer.effectAllowed = 'move'
             }}
             onDragOver={(e) => {
               if (readOnly || !e.dataTransfer.types.includes(DND_TYPE)) return
-              e.preventDefault()
-              setDrop(position(e))
+              const pos = position(e)
+              setDrop(pos)
+              if (pos) e.preventDefault()
             }}
             onDragLeave={() => setDrop(null)}
             onDrop={(e) => {
@@ -116,7 +123,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
               const id = e.dataTransfer.getData(DND_TYPE)
               const pos = position(e)
               setDrop(null)
-              if (id && moveNode(doc, id, node.id, pos) && pos === 'inside') toggle(node.id, true)
+              if (id && pos && moveNode(doc, id, node.id, pos) && pos === 'inside') toggle(node.id, true)
             }}
             onClick={(e) => {
               if (isFolder) toggle(node.id)
@@ -235,8 +242,14 @@ export function TreeView() {
         <p className="px-3 py-2 text-xs text-muted-foreground">{t('tree.empty')}</p>
       ) : (
         <ul role="tree" aria-label={t('tree.label')} data-region="tree" className="px-1">
-          {roots.map((n) => (
-            <TreeItem key={n.id} node={n} depth={0} />
+          {roots.map((n, i) => (
+            <Fragment key={n.id}>
+              {/* 最上層的資料夾和頁面中間畫一條線 */}
+              {i > 0 && isFolderGroup(roots[i - 1]!) && !isFolderGroup(n) && (
+                <li role="none" aria-hidden className="mx-2 my-1 border-t" data-testid="tree-group-divider" />
+              )}
+              <TreeItem node={n} depth={0} />
+            </Fragment>
           ))}
         </ul>
       )}

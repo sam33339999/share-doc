@@ -8,13 +8,46 @@ import {
 const titles = (doc: Y.Doc, parent = '') => children(readTree(doc), parent).map((n) => n.title)
 
 describe('檔案樹', () => {
-  it('依建立順序排列，可以改名', () => {
+  it('依建立順序排列（資料夾在前），可以改名', () => {
     const doc = new Y.Doc()
     createNode(doc, { kind: 'note', title: 'A' })
     const b = createNode(doc, { kind: 'note', title: 'B' })
     createNode(doc, { kind: 'folder', title: 'C' })
     renameNode(doc, b, 'B2')
-    expect(titles(doc)).toEqual(['A', 'B2', 'C'])
+    expect(titles(doc)).toEqual(['C', 'A', 'B2'])
+  })
+
+  it('資料夾一組、頁面一組：各組照拖曳的順序；跨組的位置改放到自己那一組最靠近的一端', () => {
+    const doc = new Y.Doc()
+    const a = createNode(doc, { kind: 'note', title: 'A' })
+    const f = createNode(doc, { kind: 'folder', title: 'F' })
+    const d = createNode(doc, { kind: 'database', title: 'D' })
+    const g = createNode(doc, { kind: 'folder', title: 'G' })
+    const h = createNode(doc, { kind: 'html', title: 'H' })
+    expect(titles(doc)).toEqual(['F', 'G', 'A', 'D', 'H'])
+    // 新增的資料夾在資料夾的最後面（不是插在頁面之間）
+    const k = createNode(doc, { kind: 'folder', title: 'K' })
+    expect(titles(doc)).toEqual(['F', 'G', 'K', 'A', 'D', 'H'])
+    // 同一組裡面照常前後移動
+    expect(moveNode(doc, g, f, 'before')).toBe(true)
+    expect(titles(doc)).toEqual(['G', 'F', 'K', 'A', 'D', 'H'])
+    expect(moveNode(doc, h, a, 'before')).toBe(true)
+    expect(titles(doc)).toEqual(['G', 'F', 'K', 'H', 'A', 'D'])
+    // 頁面放在資料夾旁邊 → 頁面的最前面
+    expect(moveNode(doc, d, g, 'after')).toBe(true)
+    expect(titles(doc)).toEqual(['G', 'F', 'K', 'D', 'H', 'A'])
+    // 資料夾放在頁面旁邊 → 資料夾的最後面
+    expect(moveNode(doc, g, a, 'before')).toBe(true)
+    expect(titles(doc)).toEqual(['F', 'K', 'G', 'D', 'H', 'A'])
+    // 從資料夾裡移出來，放在另一組旁邊；那一組在這層是空的也可以
+    const sub = createNode(doc, { kind: 'note', title: 'S', parent: f })
+    const only = createNode(doc, { kind: 'folder', title: 'O', parent: f })
+    expect(titles(doc, f)).toEqual(['O', 'S'])
+    expect(moveNode(doc, only, sub, 'after')).toBe(true)
+    expect(titles(doc, f)).toEqual(['O', 'S'])
+    expect(moveNode(doc, sub, k, 'after')).toBe(true)
+    expect(titles(doc)).toEqual(['F', 'K', 'G', 'S', 'D', 'H', 'A'])
+    expect(titles(doc, f)).toEqual(['O'])
   })
 
   it('HTML 頁面是一種節點；認不得的種類（更新的版本加的）略過', () => {
@@ -37,15 +70,15 @@ describe('檔案樹', () => {
     const c = createNode(doc, { kind: 'note', title: 'C' })
     const f = createNode(doc, { kind: 'folder', title: 'F' })
     expect(moveNode(doc, c, a, 'before')).toBe(true)
-    expect(titles(doc)).toEqual(['C', 'A', 'B', 'F'])
+    expect(titles(doc)).toEqual(['F', 'C', 'A', 'B'])
     expect(moveNode(doc, c, a, 'after')).toBe(true)
-    expect(titles(doc)).toEqual(['A', 'C', 'B', 'F'])
+    expect(titles(doc)).toEqual(['F', 'A', 'C', 'B'])
     expect(moveNode(doc, b, f, 'inside')).toBe(true)
-    expect(titles(doc)).toEqual(['A', 'C', 'F'])
+    expect(titles(doc)).toEqual(['F', 'A', 'C'])
     expect(titles(doc, f)).toEqual(['B'])
     expect(ancestors(readTree(doc), b).map((n) => n.title)).toEqual(['F'])
     expect(moveNode(doc, b, null)).toBe(true)
-    expect(titles(doc)).toEqual(['A', 'C', 'F', 'B'])
+    expect(titles(doc)).toEqual(['F', 'A', 'C', 'B'])
   })
 
   it('不能把資料夾移進自己或子孫，也不能移進筆記', () => {

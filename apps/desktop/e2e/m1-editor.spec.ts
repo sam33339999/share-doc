@@ -49,6 +49,31 @@ test('檔案樹：資料夾、拖曳移動、改名、垃圾桶與還原', async
   await expect(page.getByTestId('trash-item')).toHaveCount(0)
 })
 
+test('檔案樹：資料夾排在前面、頁面在後面，中間有分隔線；拖曳只能排在同一組裡', async () => {
+  const { page } = s
+  const titles = page.locator('[role="tree"] > li [data-testid="tree-item"] .sd-tree-title')
+  const rootTitles = () => page.locator('[role="tree"] > li > [data-testid="tree-item"] .sd-tree-title')
+  await createNote(page, '筆記甲')
+  await expect(page.getByTestId('tree-group-divider')).toHaveCount(0)
+  await newFolder(page, '專案')
+  // 新的工作區有一篇「開始使用」
+  await expect(rootTitles()).toHaveText(['專案', '開始使用', '筆記甲'])
+  await expect(page.getByTestId('tree-group-divider')).toHaveCount(1)
+  await createNote(page, '筆記丙')
+  await expect(rootTitles()).toHaveText(['專案', '開始使用', '筆記甲', '筆記丙'])
+
+  // 同一組裡照常排：拖到「開始使用」的上半部 → 排在它前面
+  await treeItem(page, '筆記丙').dragTo(treeItem(page, '開始使用'), { targetPosition: { x: 40, y: 3 } })
+  await expect(rootTitles()).toHaveText(['專案', '筆記丙', '開始使用', '筆記甲'])
+  // 資料夾拖到頁面上：放不下，不會動
+  await treeItem(page, '專案').dragTo(treeItem(page, '筆記甲'), { targetPosition: { x: 40, y: 3 } })
+  await expect(rootTitles()).toHaveText(['專案', '筆記丙', '開始使用', '筆記甲'])
+  // 頁面拖到資料夾的邊上：只能放進去
+  await treeItem(page, '筆記甲').dragTo(treeItem(page, '專案'), { targetPosition: { x: 40, y: 3 } })
+  await expect(rootTitles()).toHaveText(['專案', '筆記丙', '開始使用'])
+  await expect(titles).toHaveText(['專案', '筆記甲', '筆記丙', '開始使用'])
+})
+
 test('live preview：標題、Mermaid 圖表', async () => {
   const { page } = s
   await createNote(page, '圖表', '# 大標題\n\n```mermaid\nflowchart LR\n  A[開始] --> B[結束]\n```\n\n最後一行')
