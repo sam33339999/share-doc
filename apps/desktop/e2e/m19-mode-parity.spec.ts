@@ -26,11 +26,18 @@ async function choose(page: Page, label: string) {
 }
 
 /**
+ * 拖曳、點擊前把目標捲到畫面中間：分割模式的預覽會跟著編輯器捲動，目標可能被頂端的標題列蓋住，
+ * 滑鼠會按到標題（Playwright 的 boundingBox 不會自己捲動，click 也不會把被蓋住的目標捲出來）。
+ */
+const centerOf = (l: Locator) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+
+/**
  * 每個編輯器都要有的編輯功能：/ 選單（含圖片、嵌入）、[[ 自動完成、貼上圖片、版面工具列、右鍵版面選單。
  * `where` 只是錯誤訊息裡的名稱。
  */
 async function checkEditing(page: Page, ed: Locator, where: string) {
-  await ed.click()
+  // 點第一行（行的右半邊是空白）：點編輯器正中間可能剛好點到嵌入的頁面、圖片，視窗大小不同結果就不同
+  await ed.locator('.cm-line').first().click()
   await page.keyboard.press('ControlOrMeta+End')
 
   // / 選單
@@ -106,6 +113,7 @@ const colRatio = (row: Locator) =>
 async function checkResize(page: Page, scope: Locator, where: string) {
   const row = scope.locator('.sd-row').first()
   await expect(row, `${where}：並排區塊`).toBeVisible()
+  await centerOf(row)
   const before = await colRatio(row)
   const handle = row.getByTestId('row-resizer')
   await expect(handle, `${where}：欄寬分隔線`).toHaveCount(1)
@@ -117,12 +125,6 @@ async function checkResize(page: Page, scope: Locator, where: string) {
   await page.mouse.up()
   await expect.poll(() => colRatio(scope.locator('.sd-row').first()), { message: `${where}：拖曳欄寬` }).toBeGreaterThan(before * 1.5)
 }
-
-/**
- * 拖曳前把目標捲到畫面中間：分割模式的預覽會跟著編輯器捲動，目標可能被頂端的標題列蓋住，
- * 滑鼠會按到標題（Playwright 的 boundingBox 不會自己捲動）。
- */
-const centerOf = (l: Locator) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }))
 
 /** 拖曳圖片旁邊的把手調整寬度：放開後寫回正文（`![說明|寬](…)`），重新渲染後是新的寬度。 */
 async function checkImageResize(page: Page, scope: Locator, where: string) {
@@ -199,6 +201,7 @@ async function checkEmbedResize(page: Page, scope: Locator, where: string) {
 
 /** 點 [[目標]] 會打開「目標」，再用 back() 回到原本的地方。 */
 async function checkLinkOpens(page: Page, link: Locator, where: string, back: () => Promise<void>) {
+  await centerOf(link)
   await link.click()
   await expect(page.getByTestId('note-title'), `${where}：點連結`).toHaveValue('目標')
   await back()

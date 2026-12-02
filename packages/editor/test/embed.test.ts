@@ -178,13 +178,19 @@ describe('混合模式', () => {
     expect(v.contentDOM.querySelectorAll('.cm-line')[1]!.textContent).toBe('![[儀表板|240]]')
   })
 
-  it('點標題打開那一頁，點標題列其他地方進入編輯', () => {
+  it('點標題打開那一頁，點框上其他地方（標題列、說明）進入編輯', () => {
     const onOpenLink = vi.fn()
     const v = make('第一行\n![[儀表板]]', { onOpenLink }, 0)
     const embed = v.contentDOM.querySelector<HTMLElement>('.cm-sd-embed')!
     embed.querySelector('a')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
     expect(onOpenLink).toHaveBeenCalledWith('儀表板', 'wikilink', expect.any(HTMLElement))
     embed.querySelector('.sd-embed-head')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    expect(v.state.selection.main.head).toBe(v.state.doc.length)
+    v.dispatch({ selection: { anchor: 0 } })
+    // 內容是「找不到頁面」這類說明（不是 iframe）時，點了也進入編輯
+    const notice = document.createElement('span')
+    embed.querySelector('.sd-embed-content')!.appendChild(notice)
+    notice.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
     expect(v.state.selection.main.head).toBe(v.state.doc.length)
   })
 

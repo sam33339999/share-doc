@@ -231,7 +231,7 @@ function resizeEmbedAt(view: EditorView, from: number, height: number | null) {
 }
 
 /**
- * 嵌入的頁面（`![[頁面]]`）：外框和預覽一樣（embed.ts），點標題打開那一頁，點標題列其他地方進入編輯，
+ * 嵌入的頁面（`![[頁面]]`）：外框和預覽一樣（embed.ts），點標題打開那一頁，點框上其他地方進入編輯，
  * 拖曳底部的把手調整高度（寫回 `|高度`），雙擊把手回到自動高度。
  */
 const embedCleanups = new WeakMap<HTMLElement, () => void>()
@@ -257,10 +257,10 @@ class EmbedWidget extends WidgetType {
     const cleanups = [mountEmbedIn(el, this.opts.mountEmbed)]
     if (!view.state.readOnly) cleanups.push(attachEmbedResizer(el, (h) => resizeEmbedAt(view, view.posAtDOM(el), h), this.opts.embedResizeHint))
     embedCleanups.set(el, () => cleanups.forEach((c) => c()))
+    // iframe 裡的點擊不會傳到這裡；把手自己處理。框上其他地方（標題列、「找不到頁面」這類說明）點了都進入編輯
     el.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return
       const target = e.target as HTMLElement
-      if (target.closest('.sd-embed-content')) return
       e.preventDefault()
       const link = target.closest<HTMLElement>('a[data-wikilink]')
       if (link) return this.opts.onOpenLink?.(this.target, 'wikilink', link)
