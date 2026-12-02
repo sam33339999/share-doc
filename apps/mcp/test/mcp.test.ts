@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { addReply, createNode, readRow, readThreads, readTree, rowsOf } from '@share-doc/model'
+import { addReply, createNode, notificationsFor, readRow, readThreads, readTree, rowsOf } from '@share-doc/model'
 import { afterAll, afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import { signUp, type TestAccount } from '../../../packages/sync-client/testing/relay'
 import * as Y from 'yjs'
@@ -239,7 +239,8 @@ describe('MCP server（經過 Relay）', () => {
     expect(t!.messages[0]).toMatchObject({ text: '預算的來源？', author: { name: 'Claude' } })
     // 作者帶著 Relay 帳號的 ID（App 用來判斷「自己寫的」、發通知）
     expect(t!.messages[0]!.author.id).toMatch(/\S/)
-    addReply(doc, thread, { author: { id: '', name: '使用者' }, text: '去年的結餘' })
+    // 另一個人（帳號 ID 是 other）回覆：之後 Claude 回覆時要通知他
+    addReply(doc, thread, { author: { id: 'other', name: '使用者' }, text: '去年的結餘' })
 
     // MCP 讀到回覆，回覆後標成已解決
     await vi.waitFor(async () => expect((await call('list_comments', { page: '提案' })).text).toContain('使用者（'))
@@ -249,6 +250,8 @@ describe('MCP server（經過 Relay）', () => {
     expect((await call('list_comments', { page: '提案', include_resolved: true })).text).toContain('已解決，Claude')
     await vi.waitFor(() => expect(readThreads(doc)[0]!.resolved?.by.name).toBe('Claude'))
     expect(readThreads(doc)[0]!.messages.map((m) => m.text)).toEqual(['預算的來源？', '去年的結餘', '了解'])
+    // 通知：參與過的人（other）收到 Claude 的回覆
+    await vi.waitFor(() => expect(notificationsFor(viewer.workspace, 'other').map((n) => [n.reason, n.excerpt, n.page])).toEqual([['reply', '了解', '提案']]))
     viewer.registry.release(id)
   })
 

@@ -73,6 +73,15 @@
     "large": "大",
     "original": "原尺寸"
   },
+  "notifications": {
+    "title": "通知",
+    "titleUnread": "通知（{{count}} 則未讀）",
+    "readAll": "全部標成已讀",
+    "empty": "沒有通知。有人在留言裡 @ 你、或回覆你參與的討論時會出現在這裡。",
+    "mention": "{{name}} 在「{{page}}」提到你",
+    "reply": "{{name}} 回覆了「{{page}}」裡你參與的討論",
+    "untitled": "未命名"
+  },
   "comments": {
     "title": "留言",
     "add": "留言（Ctrl+Alt+M）",

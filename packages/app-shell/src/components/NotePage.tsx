@@ -88,6 +88,7 @@ function SideComments({ node, doc }: { node: TreeNode; doc: import('yjs').Doc | 
       docId={node.id}
       doc={doc}
       readOnly={readOnly}
+      title={node.title.trim()}
       onClose={() => setOpen(node.id, false)}
       className="w-80 shrink-0 overflow-auto border-l px-4 py-3"
     />

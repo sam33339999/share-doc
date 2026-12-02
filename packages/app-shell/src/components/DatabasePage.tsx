@@ -41,7 +41,7 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
       <EditableMarkdown key={rowId} docId={rowId} text={doc.getText('body')} awareness={awareness} display="hybrid" placeholder={t('note.bodyPlaceholder')} />
       {/* 資料列的留言面板放在正文下面（右邊沒有位置） */}
       {commentsOpen && (
-        <CommentsPanel docId={rowId} doc={doc} readOnly={readOnly} onClose={() => setCommentsOpen(rowId, false)} className="mx-4 my-3 rounded-lg border p-3" />
+        <CommentsPanel docId={rowId} doc={doc} readOnly={readOnly} title={linkPath} dbId={dbId} onClose={() => setCommentsOpen(rowId, false)} className="mx-4 my-3 rounded-lg border p-3" />
       )}
       <RowBacklinks dbId={dbId} rowId={rowId} />
     </div>

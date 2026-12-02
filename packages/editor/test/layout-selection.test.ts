@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseLayoutTree } from '../src/layout'
 import { blocksInRange, rowFromRange, setAlign, wrapRange } from '../src/layout-commands'
-import { layoutToolbar } from '../src/layout-toolbar'
+import { layoutToolbar, setToolbarFocus } from '../src/layout-toolbar'
 import { renderMarkdown } from '../src/render'
 
 const labels = {
@@ -28,6 +28,8 @@ function make(doc: string) {
   document.body.appendChild(parent)
   view = new EditorView({ parent, state: EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), layoutToolbar(labels)] }) })
   ensureSyntaxTree(view.state, view.state.doc.length, 1000)
+  // 工具列只在編輯器有焦點時出現（測試環境不一定拿得到真正的焦點，直接送 effect）
+  view.dispatch({ effects: setToolbarFocus.of(true) })
   return view
 }
 const range = (v: EditorView, a: string, b: string) => {

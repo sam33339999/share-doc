@@ -4,7 +4,7 @@ import type { TreeNode } from '@share-doc/model'
 import {
   addOption, addPerson, addProp, addRow, children, createNode, DEFAULT_VIEW, findRowByTitle, initDatabase, isInTrash, readPeople,
   readProps, readRow, readTree, readViews, resolveLinkPath, rowLinkPath, rowsMap, rowsOf, setCell, TITLE_PROP, type PropDef, type PropType,
-  addReply, addThread, readThreads, setResolved, type CommentAuthor,
+  addReply, addThread, findMentions, participantsOf, readThreads, recordComment, setResolved, type CommentAuthor,
 } from '@share-doc/model'
 import zhTW from '@share-doc/i18n/locales/zh-TW.json'
 import type * as Y from 'yjs'
@@ -232,6 +232,27 @@ export class Tools {
     return { id, name: this.s.opts.user.name }
   }
 
+  /**
+   * 留言後寫一筆通知（被 @ 的成員、這個討論串之前留過言的人），跟 App 一樣（model/activity.ts）。
+   * 訪客、只能檢視的人寫不進 Workspace Doc，就不寫；拿不到成員清單時只通知參與過的人。
+   */
+  private async notify(t: Target, docId: string, kind: 'comment' | 'reply', threadId: string, messageId: string, text: string, participants: string[], author: CommentAuthor) {
+    if (!author.id || !this.s.canWrite()) return
+    let members: { userId: string; name: string }[] = []
+    try {
+      const c = await this.s.host.getSyncConfig()
+      const r = c ? await this.s.host.relayCall<{ userId: string; name: string }[]>(c.url, 'GET', `/api/rooms/${encodeURIComponent(c.room)}/members`) : null
+      if (r?.ok) members = r.data
+    } catch {
+      /* 拿不到成員就沒有 @ */
+    }
+    const page = t.kind === 'row' ? rowLinkPath(t.db.title, t.title) : t.node.title.trim()
+    recordComment(this.s.workspace, {
+      kind, docId, dbId: t.kind === 'row' ? t.db.id : undefined, page, threadId, messageId, author, text,
+      mentions: findMentions(text, members).map((m) => m.userId), participants,
+    })
+  }
+
   /** read_page 的標頭：有沒解決的留言時提一下。 */
   private async commentNote(docId: string): Promise<string> {
     const open = (await this.s.withDoc(docId, readThreads)).filter((x) => !x.resolved).length
@@ -267,7 +288,10 @@ export class Tools {
     const author = await this.author()
     const { doc } = await this.s.editing(docId)
     if (input.thread) {
-      if (!addReply(doc, input.thread, { author, text: input.text })) throw new ToolError(`${this.label(t)}沒有討論串 ${input.thread}。先用 list_comments 找到 ID。`)
+      const participants = participantsOf(readThreads(doc).find((x) => x.id === input.thread)?.messages ?? [])
+      const messageId = addReply(doc, input.thread, { author, text: input.text })
+      if (!messageId) throw new ToolError(`${this.label(t)}沒有討論串 ${input.thread}。先用 list_comments 找到 ID。`)
+      await this.notify(t, docId, 'reply', input.thread, messageId, input.text, participants, author)
       await this.s.flush()
       return `已回覆${this.label(t)}的討論串 ${input.thread}。`
     }
@@ -279,6 +303,8 @@ export class Tools {
     const count = body.split(quote).length - 1
     if (count > 1) throw new ToolError(`quote「${quote}」在${this.label(t)}出現了 ${count} 次，請給更長、只出現一次的一段文字。`)
     const id = addThread(doc, { from, to: from + quote.length, author, text: input.text })
+    const messageId = readThreads(doc).find((x) => x.id === id)?.messages[0]?.id
+    if (messageId) await this.notify(t, docId, 'comment', id, messageId, input.text, [], author)
     await this.s.flush()
     return `已在${this.label(t)}留言（討論串 ${id}）。`
   }

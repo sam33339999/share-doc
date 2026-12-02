@@ -2,8 +2,8 @@
 // - 文字格式：粗體、斜體、底線、刪除線、行內程式碼、螢光筆、文字顏色、清除格式（inline-format.ts）
 // - 留言（app-shell 給了 `comment` 才有）
 // - 擺放：告訴你選到了幾個區塊，並提供包成區塊、對齊、並排
-// 唯讀的編輯器不顯示。
-import { StateField, type EditorState } from '@codemirror/state'
+// 唯讀的編輯器不顯示；編輯器沒有焦點時也不顯示（不然會一直浮在畫面上，蓋住別的面板，例如留言、通知）。
+import { StateEffect, StateField, type EditorState } from '@codemirror/state'
 import { EditorView, showTooltip, type Tooltip } from '@codemirror/view'
 import { clearFormat, setTextColor, toggleMark, type FormatMark } from './inline-format'
 import { TEXT_COLORS, type TextColorName } from './inline-html'
@@ -56,9 +56,16 @@ function icon(name: string) {
   return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`
 }
 
+/** 編輯器有沒有焦點（工具列的按鈕在 mousedown 時就 preventDefault，按它們不會失去焦點）。測試可以直接送。 */
+export const setToolbarFocus = StateEffect.define<boolean>()
+const focusField = StateField.define<boolean>({
+  create: () => false,
+  update: (v, tr) => tr.effects.reduce((acc, e) => (e.is(setToolbarFocus) ? e.value : acc), v),
+})
+
 function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | null {
   const sel = state.selection.main
-  if (sel.empty || state.readOnly) return null
+  if (sel.empty || state.readOnly || !state.field(focusField, false)) return null
   const count = blocksInRange(state, sel.from, sel.to).length
   if (!count && !labels.format && !labels.comment) return null
   return {
@@ -174,9 +181,12 @@ function formatButtons(view: EditorView, dom: HTMLElement, labels: FormatToolbar
 
 export function layoutToolbar(labels: LayoutToolbarLabels) {
   return [
+    focusField,
+    EditorView.focusChangeEffect.of((_state, focusing) => setToolbarFocus.of(focusing)),
     StateField.define<Tooltip | null>({
       create: (state) => tooltipFor(state, labels),
-      update: (value, tr) => (tr.docChanged || tr.selection ? tooltipFor(tr.state, labels) : value),
+      update: (value, tr) =>
+        tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setToolbarFocus)) ? tooltipFor(tr.state, labels) : value,
       provide: (f) => showTooltip.from(f),
     }),
     EditorView.theme({

@@ -2,10 +2,12 @@
 // 資料怎麼存見 packages/model/src/comments.ts，設計見 docs/architecture.md 4.5。
 import { setActiveComment, setCommentRanges } from '@share-doc/editor'
 import { readThreads, type CommentAuthor, type CommentThread } from '@share-doc/model'
+import type { RelayMember } from '@share-doc/host-api'
 import { EditorView } from '@codemirror/view'
 import { useEffect, useMemo, useState } from 'react'
 import type * as Y from 'yjs'
 import { create } from 'zustand'
+import { useHost } from './host-context'
 import { usePresenceName, useRelayAccount } from './presence'
 
 /** 選取文字後按了「留言」、還沒送出的留言。 */
@@ -89,6 +91,26 @@ export function useCommentAuthor(): CommentAuthor {
   const account = useRelayAccount()
   const name = usePresenceName()
   return useMemo(() => ({ id: account?.id ?? '', name }), [account?.id, name])
+}
+
+/** 工作區的成員（`@` 提到誰用）。沒有同步到 Relay、拿不到時是空的；同步狀態改變時重新拿。 */
+export function useWorkspaceMembers(): RelayMember[] {
+  const { host } = useHost()
+  const [members, setMembers] = useState<RelayMember[]>([])
+  useEffect(() => {
+    let seq = 0
+    return host.onSyncStatus((s) => {
+      if (s.state !== 'online') return
+      const mine = ++seq
+      void (async () => {
+        const c = await host.getSyncConfig()
+        if (!c) return
+        const r = await host.relayCall<RelayMember[]>(c.url, 'GET', `/api/rooms/${encodeURIComponent(c.room)}/members`)
+        if (mine === seq && r.ok) setMembers((prev) => (JSON.stringify(prev) === JSON.stringify(r.data) ? prev : r.data))
+      })().catch(() => {})
+    })
+  }, [host])
+  return members
 }
 
 /** 這則留言是不是自己寫的（有帳號比 ID，沒有帳號比名稱）。 */

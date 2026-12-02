@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it } from 'vitest'
 import { clearFormat, setTextColor, toggleMark } from '../src/inline-format'
 import { pairInlineTags, scanInlineTags, TEXT_COLORS } from '../src/inline-html'
-import { layoutToolbar } from '../src/layout-toolbar'
+import { layoutToolbar, setToolbarFocus } from '../src/layout-toolbar'
 import { livePreview, setPreviewFocus } from '../src/live-preview'
 import { renderMarkdown } from '../src/render'
 // 測試在瀏覽器裡跑，讀不了檔案：用 Vite 的 ?raw 拿 CSS 的原文
@@ -29,6 +29,8 @@ function make(marked: string, extra: Extension = []) {
     parent,
     state: EditorState.create({ doc, selection: EditorSelection.range(from, to), extensions: [markdown({ base: markdownLanguage }), extra] }),
   })
+  // 選取工具列只在編輯器有焦點時出現（測試環境不一定拿得到真正的焦點，直接送 effect）
+  view.dispatch({ effects: setToolbarFocus.of(true) })
   return view
 }
 

@@ -7,6 +7,7 @@ import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNo
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
+import { NotificationsButton } from './Notifications'
 import { SettingsButton } from './SettingsDialog'
 import { SyncIndicator, useReadOnly } from './SyncPanel'
 import { TrashSection } from './TrashSection'
@@ -110,6 +111,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={`${t('switcher.title')} (Ctrl+P)`} onClick={() => setSwitcherOpen(true)} testId="open-switcher" side="right">
           <Search />
         </IconButton>
+        <NotificationsButton compact />
         <div className="flex-1" />
         <SettingsButton />
         <SyncIndicator workspaceId={info.id} workspaceName={info.name} compact />
@@ -149,6 +151,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={`${t('switcher.title')} (Ctrl+P)`} onClick={() => setSwitcherOpen(true)} testId="open-switcher">
           <Search />
         </IconButton>
+        <NotificationsButton />
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <TreeView />

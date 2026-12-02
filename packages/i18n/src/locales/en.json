@@ -73,6 +73,15 @@
     "large": "L",
     "original": "Original"
   },
+  "notifications": {
+    "title": "Notifications",
+    "titleUnread": "Notifications ({{count}} unread)",
+    "readAll": "Mark all as read",
+    "empty": "No notifications. They show up here when someone @mentions you in a comment or replies to a discussion you’re in.",
+    "mention": "{{name}} mentioned you in “{{page}}”",
+    "reply": "{{name}} replied to a discussion you’re in on “{{page}}”",
+    "untitled": "Untitled"
+  },
   "comments": {
     "title": "Comments",
     "add": "Comment (Ctrl+Alt+M)",

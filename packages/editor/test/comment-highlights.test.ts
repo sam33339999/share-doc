@@ -3,7 +3,7 @@ import { EditorSelection, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commentHighlights, commentRangesOf, setActiveComment, setCommentRanges } from '../src/comment-highlights'
-import { layoutToolbar } from '../src/layout-toolbar'
+import { layoutToolbar, setToolbarFocus } from '../src/layout-toolbar'
 import { markCommentedBlocks } from '../src/MarkdownPreview'
 import { renderMarkdown } from '../src/render'
 
@@ -17,6 +17,8 @@ function make(doc: string, extensions = [commentHighlights()]) {
   const parent = document.createElement('div')
   document.body.appendChild(parent)
   view = new EditorView({ parent, state: EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), ...extensions] }) })
+  // 選取工具列只在編輯器有焦點時出現（測試環境不一定拿得到真正的焦點，直接送 effect）
+  view.dispatch({ effects: setToolbarFocus.of(true) })
   return view
 }
 
@@ -61,6 +63,16 @@ describe('工具列的留言按鈕', () => {
     expect(button.title).toBe('留言')
     button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     expect(run).toHaveBeenCalledWith(v, 0, 3)
+  })
+
+  it('編輯器沒有焦點時不顯示（不然會一直浮著，蓋住留言、通知的面板）', () => {
+    const v = make('要留言的字', [layoutToolbar({ ...labels, comment: { label: '留言', run: () => {} } })])
+    v.dispatch({ selection: EditorSelection.range(0, 3) })
+    expect(document.querySelector('[data-testid="layout-toolbar"]')).not.toBeNull()
+    v.dispatch({ effects: setToolbarFocus.of(false) })
+    expect(document.querySelector('[data-testid="layout-toolbar"]')).toBeNull()
+    v.dispatch({ effects: setToolbarFocus.of(true) })
+    expect(document.querySelector('[data-testid="layout-toolbar"]')).not.toBeNull()
   })
 
   it('沒有 comment：沒有按鈕', () => {
