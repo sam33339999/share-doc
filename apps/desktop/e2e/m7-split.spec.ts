@@ -56,6 +56,36 @@ test('分割模式：左邊原始碼、右邊即時預覽、拖曳分隔線、�
   await page.keyboard.type('\n新的一段 **粗體**')
   await expect(preview.locator('strong')).toHaveText('粗體')
 
+  // 打字時預覽只更新有變的區塊：標題、圖表、已經載好的圖片不會被換掉重畫（以前整片重設，一直閃）
+  await page.keyboard.type('\n\n')
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  await leftEditor(page).evaluate((el, b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], 'pixel.png', { type: 'image/png' }))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  }, png)
+  const img = preview.locator('.sd-media img')
+  await expect(img).toHaveAttribute('src', /^blob:/)
+  const mark = () =>
+    preview.evaluate((p) => {
+      for (const el of p.querySelectorAll('h1, [data-testid="preview-mermaid"], .sd-media img')) (el as unknown as { sdMark: number }).sdMark = 1
+    })
+  const marked = () =>
+    preview.evaluate((p) => [...p.querySelectorAll('h1, [data-testid="preview-mermaid"], .sd-media img')].map((el) => (el as unknown as { sdMark?: number }).sdMark ?? 0))
+  await mark()
+  await page.keyboard.type(' 圖片後面的字')
+  await expect(preview.locator('p').last()).toContainText('圖片後面的字')
+  expect(await marked()).toEqual([1, 1, 1])
+  // 在最前面多一行（後面每個區塊的行號都變了）也一樣
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.type('前言')
+  await expect(preview.locator('p').first()).toHaveText('前言')
+  expect(await marked()).toEqual([1, 1, 1])
+
   // 拖曳分隔線到 30%
   const box = (await page.getByTestId('split-view').boundingBox())!
   const divider = (await page.getByTestId('split-divider').boundingBox())!

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { lazyVersion, onLazyLoaded } from './lazy'
 import type { DiagramRenderer } from './diagram'
-import { mountRendered, renderMarkdown, type MountOptions } from './render'
+import { createPreviewMount, renderMarkdown, type MountOptions, type PreviewMount } from './render'
 
 export interface MarkdownPreviewProps extends MountOptions {
   text: string
@@ -21,14 +21,26 @@ export function MarkdownPreview({ text, diagrams, className, mountMedia, onOpenL
   const imagesResizable = !!onResizeImage
   // 程式碼的語言、圖表引擎載完後要重畫一次
   const lazy = useSyncExternalStore(onLazyLoaded, lazyVersion)
+  const html = useMemo(() => renderMarkdown(text, diagrams), [text, diagrams, lazy])
+  const latest = useRef(html)
+  latest.current = html
+  const mount = useRef<PreviewMount | null>(null)
   useEffect(() => {
     if (!ref.current) return
-    return mountRendered(ref.current, renderMarkdown(text, diagrams), {
-      mountMedia: opts.current.mountMedia,
+    const m = createPreviewMount(ref.current, {
+      mountMedia,
       onOpenLink: (t, k, from) => opts.current.onOpenLink?.(t, k, from),
       onResizeRow: resizable ? (line, ratios) => opts.current.onResizeRow?.(line, ratios) : undefined,
       onResizeImage: imagesResizable ? (line, src, nth, width) => opts.current.onResizeImage?.(line, src, nth, width) : undefined,
     })
-  }, [text, diagrams, lazy, resizable, imagesResizable])
+    m.update(latest.current)
+    mount.current = m
+    return () => {
+      mount.current = null
+      m.destroy()
+    }
+  }, [mountMedia, resizable, imagesResizable])
+  // 打字時只更新有變的區塊（整片重畫會讓預覽一直閃、圖片重新載入）
+  useEffect(() => mount.current?.update(html), [html])
   return <div ref={ref} className={`sd-preview sd-reading ${className ?? ''}`} data-region="preview" data-testid="markdown-preview" />
 }

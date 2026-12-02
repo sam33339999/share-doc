@@ -158,9 +158,9 @@ export interface MountOptions {
 const MIN_COLUMN = 0.1
 
 /** 在並排的欄之間放可以拖曳的分隔線。 */
-function addRowResizers(el: HTMLElement, onResize: (line: number, ratios: number[]) => void): () => void {
+function addRowResizers(root: HTMLElement, onResize: (line: number, ratios: number[]) => void): () => void {
   const cleanups: (() => void)[] = []
-  for (const row of el.querySelectorAll<HTMLElement>('.sd-row[data-line]')) {
+  for (const row of withSelf(root, '.sd-row[data-line]')) {
     const cols = [...row.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('sd-col'))
     if (cols.length < 2) continue
     row.classList.add('sd-resizable')
@@ -207,14 +207,61 @@ function addRowResizers(el: HTMLElement, onResize: (line: number, ratios: number
   return () => cleanups.forEach((c) => c())
 }
 
-/** 把渲染好的 HTML 放進元素，掛上媒體元件並處理連結點擊。回傳清除函式。 */
-export function mountRendered(el: HTMLElement, html: string, opts: MountOptions): () => void {
-  el.innerHTML = html
-  const cleanups: (() => void)[] = []
-  for (const m of el.querySelectorAll<HTMLElement>('.sd-media')) {
+/** `root` 自己（符合的話）和裡面所有符合 `selector` 的元素，照文件順序。 */
+function withSelf(root: Element, selector: string): HTMLElement[] {
+  const inner = [...root.querySelectorAll<HTMLElement>(selector)]
+  return root.matches(selector) ? [root as HTMLElement, ...inner] : inner
+}
+
+/** 原文位置的屬性：前面多一行、少一行就全部跟著變，比對區塊內容時不算它們。 */
+const POSITION_ATTRS = ['data-line', 'data-nth'] as const
+const POSITION_RE = / data-(?:line|nth)="\d+"/g
+const blockKey = (n: Node) => (n instanceof Element ? n.outerHTML.replace(POSITION_RE, '') : `#${n.nodeType}:${n.textContent}`)
+const mediaKey = (m: HTMLElement) => [m.dataset.src, m.dataset.alt, m.dataset.width, m.dataset.height].join('\u0000')
+
+/** 把 `from` 的位置屬性抄到 `to`（同樣的區塊、原文位置不同）。 */
+function copyPositions(from: Element, to: Element) {
+  for (const a of POSITION_ATTRS) {
+    const v = from.getAttribute(a)
+    if (v === null) to.removeAttribute(a)
+    else if (to.getAttribute(a) !== v) to.setAttribute(a, v)
+  }
+}
+
+/** 沿用舊的區塊：把新渲染的位置屬性抄過去。結構對不上就回傳 false（改用新的）。 */
+function syncPositions(old: Node, fresh: Node): boolean {
+  if (!(old instanceof Element) || !(fresh instanceof Element)) return true
+  const sel = '[data-line], [data-nth]'
+  // 媒體元件自己畫的內容不算
+  const a = withSelf(old, sel).filter((e) => !e.parentElement?.closest('.sd-media-content'))
+  const b = withSelf(fresh, sel)
+  if (a.length !== b.length) return false
+  a.forEach((e, i) => copyPositions(b[i]!, e))
+  return true
+}
+
+export interface PreviewMount {
+  /** 換成新的 HTML：內容沒變的區塊、圖片留著不動，只換掉有變的部分。 */
+  update(html: string): void
+  destroy(): void
+}
+
+/**
+ * 在元素裡維護渲染好的預覽，掛上媒體元件並處理連結點擊。
+ * 每次 update 只換掉內容有變的頂層區塊；換掉的區塊裡如果有同樣的圖片（網址、說明、大小都一樣），
+ * 把已經載好的圖片元件搬到新的區塊，打字時預覽才不會整片閃爍、圖片也不會重新載入。
+ */
+export function createPreviewMount(el: HTMLElement, opts: MountOptions): PreviewMount {
+  const keys = new Map<Node, string>()
+  const blockCleanups = new Map<Node, () => void>()
+  const mediaCleanups = new Map<HTMLElement, () => void>()
+  let last: string | null = null
+
+  const mountMedia = (m: HTMLElement) => {
     const src = m.dataset.src ?? ''
     const alt = m.dataset.alt ?? ''
     const size: ImageSize | null = m.dataset.width ? { width: Number(m.dataset.width), height: m.dataset.height ? Number(m.dataset.height) : null } : null
+    const cleanups: (() => void)[] = []
     // 媒體元件掛在裡面一層，拖曳把手放在外面（React root 會管理自己裡面的子元素）
     const box = document.createElement('span')
     box.className = 'sd-media-content'
@@ -229,11 +276,88 @@ export function mountRendered(el: HTMLElement, html: string, opts: MountOptions)
     }
     const { onResizeImage } = opts
     if (onResizeImage && m.dataset.line !== undefined) {
-      const line = Number(m.dataset.line)
-      const nth = Number(m.dataset.nth ?? 0)
-      cleanups.push(attachImageResizer(m, () => box.querySelector<HTMLElement>('img, canvas'), (w) => onResizeImage(line, src, nth, w)))
+      // 行號在放開時才讀：圖片沿用到別的位置時 data-line 會更新
+      const commit = (w: number) => onResizeImage(Number(m.dataset.line), src, Number(m.dataset.nth ?? 0), w)
+      cleanups.push(attachImageResizer(m, () => box.querySelector<HTMLElement>('img, canvas'), commit))
+    }
+    mediaCleanups.set(m, () => cleanups.forEach((c) => c()))
+  }
+
+  const releaseMedia = (m: HTMLElement) => {
+    mediaCleanups.get(m)?.()
+    mediaCleanups.delete(m)
+  }
+
+  const releaseBlock = (n: Node) => {
+    blockCleanups.get(n)?.()
+    blockCleanups.delete(n)
+    keys.delete(n)
+    if (n instanceof Element) withSelf(n, '.sd-media').forEach(releaseMedia)
+  }
+
+  const update = (html: string) => {
+    if (html === last) return
+    if (last === null) el.replaceChildren()
+    last = html
+    const tpl = document.createElement('template')
+    tpl.innerHTML = html
+
+    // 舊的頂層區塊依內容分組，內容一樣的照順序沿用
+    const pool = new Map<string, Node[]>()
+    for (const n of el.childNodes) {
+      const k = keys.get(n)
+      if (k !== undefined) pool.set(k, [...(pool.get(k) ?? []), n])
+    }
+    const next: Node[] = []
+    const added: Node[] = []
+    for (const n of [...tpl.content.childNodes]) {
+      const k = blockKey(n)
+      const queue = pool.get(k)
+      const old = queue?.[0]
+      if (old && syncPositions(old, n)) {
+        queue!.shift()
+        next.push(old)
+      } else {
+        keys.set(n, k)
+        next.push(n)
+        added.push(n)
+      }
+    }
+    const kept = new Set(next)
+    const removed = [...el.childNodes].filter((n) => !kept.has(n))
+
+    // 換掉的區塊裡已經載好的圖片：新區塊有一樣的就搬過去
+    const spare = new Map<string, HTMLElement[]>()
+    for (const n of removed) {
+      if (!(n instanceof Element)) continue
+      for (const m of withSelf(n, '.sd-media')) if (mediaCleanups.has(m)) spare.set(mediaKey(m), [...(spare.get(mediaKey(m)) ?? []), m])
+    }
+    for (const n of added) {
+      if (!(n instanceof HTMLElement)) continue
+      for (const m of withSelf(n, '.sd-media')) {
+        const reuse = spare.get(mediaKey(m))?.shift()
+        if (reuse) {
+          copyPositions(m, reuse)
+          m.replaceWith(reuse)
+        } else mountMedia(m)
+      }
+      if (opts.onResizeRow) blockCleanups.set(n, addRowResizers(n, opts.onResizeRow))
+    }
+    removed.forEach(releaseBlock)
+
+    // 照新的順序排好，多出來的拿掉
+    let cur = el.firstChild
+    for (const n of next) {
+      if (n === cur) cur = cur.nextSibling
+      else el.insertBefore(n, cur)
+    }
+    while (cur) {
+      const after: ChildNode | null = cur.nextSibling
+      cur.remove()
+      cur = after
     }
   }
+
   const onClick = (e: MouseEvent) => {
     const a = (e.target as HTMLElement).closest('a')
     if (!a) return
@@ -242,9 +366,18 @@ export function mountRendered(el: HTMLElement, html: string, opts: MountOptions)
     else if (a.getAttribute('href')) opts.onOpenLink?.(a.getAttribute('href')!, 'url', a)
   }
   el.addEventListener('click', onClick)
-  if (opts.onResizeRow) cleanups.push(addRowResizers(el, opts.onResizeRow))
-  return () => {
-    el.removeEventListener('click', onClick)
-    cleanups.forEach((c) => c())
+  return {
+    update,
+    destroy: () => {
+      el.removeEventListener('click', onClick)
+      ;[...keys.keys()].forEach(releaseBlock)
+    },
   }
+}
+
+/** 把渲染好的 HTML 放進元素，掛上媒體元件並處理連結點擊。回傳清除函式。 */
+export function mountRendered(el: HTMLElement, html: string, opts: MountOptions): () => void {
+  const m = createPreviewMount(el, opts)
+  m.update(html)
+  return m.destroy
 }
