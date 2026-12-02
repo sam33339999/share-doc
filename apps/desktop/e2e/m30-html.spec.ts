@@ -252,8 +252,10 @@ test('表格裡的嵌入：高度寫成 \\|，表格不會壞；標題列的高�
   await expect(pEmbed.getByTestId('embed-size')).toHaveValue('640')
 
   // 預覽裡拖曳把手：一樣寫成 \|
-  await pEmbed.evaluate((el) => el.scrollIntoView({ block: 'center' }))
-  const h = (await pEmbed.getByTestId('embed-resize').boundingBox())!
+  // 把手本身捲到畫面中間（框有 640px 高，捲框的話視窗矮一點時把手會在畫面外面，例如 Windows）
+  const handle = pEmbed.getByTestId('embed-resize')
+  await handle.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const h = (await handle.boundingBox())!
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
   await page.mouse.down()
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 - 200, { steps: 5 })
