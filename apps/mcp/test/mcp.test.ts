@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { createNode, readRow, readTree, rowsOf } from '@share-doc/model'
+import { addReply, createNode, readRow, readThreads, readTree, rowsOf } from '@share-doc/model'
 import { afterAll, afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import { signUp, type TestAccount } from '../../../packages/sync-client/testing/relay'
 import * as Y from 'yjs'
@@ -76,7 +76,10 @@ describe('MCP server（經過 Relay）', () => {
     await client.connect(ct)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['add_row', 'backlinks', 'create_database', 'create_html_page', 'create_page', 'edit_page', 'list_pages', 'read_database', 'read_page', 'search', 'update_row'].sort(),
+      [
+        'add_comment', 'add_row', 'backlinks', 'create_database', 'create_html_page', 'create_page', 'edit_page', 'list_comments', 'list_pages',
+        'read_database', 'read_page', 'resolve_comment', 'search', 'update_row',
+      ].sort(),
     )
   })
 
@@ -210,6 +213,42 @@ describe('MCP server（經過 Relay）', () => {
     const doc = await viewer.registry.acquire(id)
     await vi.waitFor(() => expect(doc.getText('body').toString()).toBe('# 計畫\n\n目標：A、C\n\n步驟：先做 B\n\n備註：B'))
     expect((await call('read_page', { page: id })).text).toContain('步驟：先做 B')
+    viewer.registry.release(id)
+  })
+
+  it('留言：MCP 留言、App 回覆、MCP 讀到並標成已解決；quote 找不到或不唯一時回報錯誤', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const call = await mcp(await open(room))
+    await call('create_page', { title: '提案', content: '預算三百萬。\n\n時程三個月，三個月後驗收。' })
+
+    const r = await call('add_comment', { page: '提案', quote: '預算三百萬', text: '預算的來源？' })
+    expect(r.isError).toBe(false)
+    const thread = /討論串 ([0-9a-f-]+)/.exec(r.text)![1]!
+    expect((await call('add_comment', { page: '提案', quote: '不存在', text: 'x' })).text).toContain('找不到 quote')
+    expect((await call('add_comment', { page: '提案', quote: '三個月', text: 'x' })).text).toContain('出現了 2 次')
+    expect((await call('add_comment', { page: '提案', text: 'x' })).isError).toBe(true)
+    expect((await call('read_page', { page: '提案' })).text).toContain('1 個未解決的留言')
+
+    // App 收到討論串，回覆
+    const id = (await waitTitle(viewer, '提案')).id
+    const doc = await viewer.registry.acquire(id)
+    await vi.waitFor(() => expect(readThreads(doc)).toHaveLength(1))
+    const [t] = readThreads(doc)
+    expect(t).toMatchObject({ id: thread, quote: '預算三百萬', range: { from: 0, to: 5 } })
+    expect(t!.messages[0]).toMatchObject({ text: '預算的來源？', author: { name: 'Claude' } })
+    // 作者帶著 Relay 帳號的 ID（App 用來判斷「自己寫的」、發通知）
+    expect(t!.messages[0]!.author.id).toMatch(/\S/)
+    addReply(doc, thread, { author: { id: '', name: '使用者' }, text: '去年的結餘' })
+
+    // MCP 讀到回覆，回覆後標成已解決
+    await vi.waitFor(async () => expect((await call('list_comments', { page: '提案' })).text).toContain('使用者（'))
+    expect((await call('add_comment', { page: '提案', thread, text: '了解' })).isError).toBe(false)
+    expect((await call('resolve_comment', { page: '提案', thread, resolved: true })).isError).toBe(false)
+    expect((await call('list_comments', { page: '提案' })).text).toContain('沒有未解決的留言')
+    expect((await call('list_comments', { page: '提案', include_resolved: true })).text).toContain('已解決，Claude')
+    await vi.waitFor(() => expect(readThreads(doc)[0]!.resolved?.by.name).toBe('Claude'))
+    expect(readThreads(doc)[0]!.messages.map((m) => m.text)).toEqual(['預算的來源？', '去年的結餘', '了解'])
     viewer.registry.release(id)
   })
 

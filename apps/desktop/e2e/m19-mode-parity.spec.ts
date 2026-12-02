@@ -32,7 +32,26 @@ async function choose(page: Page, label: string) {
 const centerOf = (l: Locator) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }))
 
 /**
- * 每個編輯器都要有的編輯功能：/ 選單（含圖片、嵌入）、[[ 自動完成、貼上圖片、版面工具列、右鍵版面選單。
+ * 等元素的位置穩定下來（連續兩次量到一樣）才拖曳：分割模式兩邊的捲動同步會晚一點回推，
+ * 剛捲完量到的位置可能馬上又變了。
+ */
+async function stableBox(l: Locator) {
+  let last = ''
+  let box = await l.boundingBox()
+  await expect
+    .poll(async () => {
+      box = await l.boundingBox()
+      const now = JSON.stringify(box)
+      const same = now === last
+      last = now
+      return same
+    }, { intervals: [100] })
+    .toBe(true)
+  return box!
+}
+
+/**
+ * 每個編輯器都要有的編輯功能：/ 選單（含圖片、嵌入）、[[ 自動完成、貼上圖片、版面工具列、右鍵版面選單、留言。
  * `where` 只是錯誤訊息裡的名稱。
  */
 async function checkEditing(page: Page, ed: Locator, where: string) {
@@ -100,6 +119,21 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   await page.keyboard.type('某頁')
   await expect(ed, `${where}：/ 選單的嵌入`).toContainText('![[某頁]]')
   await page.keyboard.press('ControlOrMeta+End')
+
+  // 選取文字後留言（工具列的「留言」）：編輯器裡標上底色。面板關掉，不影響後面的檢查
+  await page.keyboard.type('\n\n要留言的字')
+  await page.keyboard.press('Shift+Home')
+  await page.getByTestId('toolbar-comment').click()
+  await expect(page.getByTestId('comment-new-input'), `${where}：留言的草稿`).toBeFocused()
+  await page.keyboard.type('這是留言')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(ed.locator('.cm-sd-comment', { hasText: '要留言的字' }), `${where}：留言的底色`).toHaveCount(1)
+  await page.getByTestId('comments-close').click()
+  await expect(page.getByTestId('comments-panel')).toHaveCount(0)
+  // 收掉選取：選取工具列一直浮著的話（分割模式會延伸到右邊的預覽），會蓋住後面要拖曳的把手
+  await ed.locator('.cm-line').first().click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await expect(page.getByTestId('layout-toolbar')).toHaveCount(0)
 }
 
 /** 並排的兩欄：第一欄比第二欄寬幾倍（從畫面上的 flex-grow 讀，來源是正文的 `:::row` 比例）。 */
@@ -117,7 +151,7 @@ async function checkResize(page: Page, scope: Locator, where: string) {
   const before = await colRatio(row)
   const handle = row.getByTestId('row-resizer')
   await expect(handle, `${where}：欄寬分隔線`).toHaveCount(1)
-  const h = (await handle.boundingBox())!
+  const h = await stableBox(handle)
   const r = (await row.boundingBox())!
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
   await page.mouse.down()
@@ -134,7 +168,7 @@ async function checkImageResize(page: Page, scope: Locator, where: string) {
   const before = await img().evaluate((el) => el.getBoundingClientRect().width)
   const handle = scope.locator('.sd-image-resizable').first().getByTestId('image-resize')
   await expect(handle, `${where}：調整大小的把手`).toHaveCount(1)
-  const h = (await handle.boundingBox())!
+  const h = await stableBox(handle)
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
   await page.mouse.down()
   await page.mouse.move(h.x + h.width / 2 + 80, h.y + h.height / 2, { steps: 5 })
@@ -154,7 +188,7 @@ async function checkCenteredImageResize(page: Page, scope: Locator, where: strin
   await expect(left, `${where}：置中的圖片左邊也有把手`).toBeVisible()
   await expect(wrap.getByTestId('image-resize'), `${where}：右邊也有`).toBeVisible()
   const before = await img().evaluate((el) => el.getBoundingClientRect().width)
-  const h = (await left.boundingBox())!
+  const h = await stableBox(left)
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
   await page.mouse.down()
   await page.mouse.move(h.x + h.width / 2 - 40, h.y + h.height / 2, { steps: 5 })
@@ -190,7 +224,7 @@ async function checkEmbedResize(page: Page, scope: Locator, where: string) {
   await embed.hover()
   const handle = embed.getByTestId('embed-resize')
   await expect(handle, `${where}：調整高度的把手`).toBeVisible()
-  const h = (await handle.boundingBox())!
+  const h = await stableBox(handle)
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
   await page.mouse.down()
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 + 120, { steps: 5 })
@@ -252,6 +286,8 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
       }
     }
     for (let i = 0; i < nPreviews; i++) {
+      // 編輯器裡留過言（只有預覽的模式沒有編輯器）：預覽把那個區塊標出來
+      if (nEditors > 0) await expect(previews.nth(i).locator('.sd-commented', { hasText: '要留言的字' }), `${mode} 模式的預覽：有留言的區塊`).toHaveCount(1)
       await checkResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkImageResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkImageSizes(previews.nth(i), `${mode} 模式的預覽`)

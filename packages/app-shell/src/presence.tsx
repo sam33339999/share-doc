@@ -49,10 +49,10 @@ export const usePresenceSettings = create<Stored & { setName(name: string): void
   }
 })
 
-/** 目前工作區同步的那台 Relay 上的帳號名稱（沒同步、沒登入時是空字串）。登入、開始同步時同步狀態會變，跟著更新。 */
-function useAccountName(): string {
+/** 目前工作區同步的那台 Relay 上的帳號（沒同步、沒登入時是 null）。登入、開始同步時同步狀態會變，跟著更新。 */
+export function useRelayAccount(): { id: string; name: string } | null {
   const { host } = useHost()
-  const [name, setName] = useState('')
+  const [account, setAccount] = useState<{ id: string; name: string } | null>(null)
   useEffect(() => {
     let seq = 0
     return host.onSyncStatus(() => {
@@ -60,11 +60,17 @@ function useAccountName(): string {
       void (async () => {
         const c = await host.getSyncConfig()
         const u = c ? await host.relayAccount(c.url) : null
-        if (mine === seq) setName(u?.name ?? '')
+        if (mine !== seq) return
+        setAccount((prev) => (u ? (prev?.id === u.id && prev.name === u.name ? prev : { id: u.id, name: u.name }) : null))
       })().catch(() => {})
     })
   }, [host])
-  return name
+  return account
+}
+
+/** 帳號名稱（沒同步、沒登入時是空字串）。 */
+function useAccountName(): string {
+  return useRelayAccount()?.name ?? ''
 }
 
 /** 實際送出去的名稱：自己設定的 → Relay 帳號的名稱 → 「訪客 1234」。 */

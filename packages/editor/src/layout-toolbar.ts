@@ -1,5 +1,6 @@
 // 選取後浮出的工具列：
 // - 文字格式：粗體、斜體、底線、刪除線、行內程式碼、螢光筆、文字顏色、清除格式（inline-format.ts）
+// - 留言（app-shell 給了 `comment` 才有）
 // - 擺放：告訴你選到了幾個區塊，並提供包成區塊、對齊、並排
 // 唯讀的編輯器不顯示。
 import { StateField, type EditorState } from '@codemirror/state'
@@ -30,6 +31,8 @@ export interface LayoutToolbarLabels {
   rowNeedsTwo: string
   /** 文字格式的按鈕；沒有給就只有擺放的按鈕。 */
   format?: FormatToolbarLabels
+  /** 留言按鈕：`run` 收到選取的範圍。 */
+  comment?: { label: string; run: (view: EditorView, from: number, to: number) => void }
 }
 
 const ICONS: Record<string, string> = {
@@ -46,6 +49,7 @@ const ICONS: Record<string, string> = {
   highlight: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
   color: '<path d="m4 20 6-16h4l6 16"/><path d="M7 14h10"/>',
   clear: '<path d="M4 7V4h16v3"/><path d="M5 20h6"/><path d="M13 4 8 20"/><path d="m15 15 5 5"/><path d="m20 15-5 5"/>',
+  comment: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/>',
 }
 
 function icon(name: string) {
@@ -56,7 +60,7 @@ function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | 
   const sel = state.selection.main
   if (sel.empty || state.readOnly) return null
   const count = blocksInRange(state, sel.from, sel.to).length
-  if (!count && !labels.format) return null
+  if (!count && !labels.format && !labels.comment) return null
   return {
     pos: sel.head,
     above: sel.head === sel.from,
@@ -84,8 +88,21 @@ function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | 
         return b
       }
       if (labels.format) formatButtons(view, dom, labels.format, button)
+      const { comment } = labels
+      if (comment) {
+        if (labels.format) {
+          const sep = document.createElement('span')
+          sep.className = 'cm-sd-toolbar-sep'
+          dom.appendChild(sep)
+        }
+        button('comment', comment.label, () => {
+          const { from, to } = view.state.selection.main
+          comment.run(view, from, to)
+          return true
+        })
+      }
       if (!count) return { dom }
-      if (labels.format) {
+      if (labels.format || comment) {
         const sep = document.createElement('span')
         sep.className = 'cm-sd-toolbar-sep'
         dom.appendChild(sep)

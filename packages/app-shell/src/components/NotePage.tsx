@@ -4,6 +4,8 @@ import { ancestors, isInTrash, renameNode, restoreNode, type TreeNode } from '@s
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useRef } from 'react'
 import { Backlinks } from './Backlinks'
+import { CommentsButton, CommentsPanel } from './CommentsPanel'
+import { useCommentsUi } from '../comments'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
 import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
@@ -75,6 +77,23 @@ export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => 
   )
 }
 
+/** 筆記頁右邊的留言面板（打開時）。 */
+function SideComments({ node, doc }: { node: TreeNode; doc: import('yjs').Doc | null }) {
+  const open = useCommentsUi((s) => !!s.open[node.id])
+  const setOpen = useCommentsUi((s) => s.setOpen)
+  const readOnly = useReadOnly(node.id)
+  if (!open || !doc) return null
+  return (
+    <CommentsPanel
+      docId={node.id}
+      doc={doc}
+      readOnly={readOnly}
+      onClose={() => setOpen(node.id, false)}
+      className="w-80 shrink-0 overflow-auto border-l px-4 py-3"
+    />
+  )
+}
+
 export function NotePage({ node }: { node: TreeNode }) {
   const t = useT()
   const doc = useYDoc(node.id)
@@ -90,41 +109,49 @@ export function NotePage({ node }: { node: TreeNode }) {
           <div className="min-w-0 flex-1">
             <TitleInput node={node} onEnter={() => focusEditorIn(document.querySelector('[data-testid="split-editor"]'))} />
           </div>
+          <CommentsButton docId={node.id} doc={doc} />
           <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
           <ShareButton node={node} />
           <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />
         </div>
-        {doc && awareness ? (
-          <SplitEditor docId={node.id} text={doc.getText('body')} awareness={awareness} placeholder={t('note.bodyPlaceholder')} />
-        ) : (
-          <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
-        )}
+        <div className="flex min-h-0 flex-1">
+          {doc && awareness ? (
+            <SplitEditor docId={node.id} text={doc.getText('body')} awareness={awareness} placeholder={t('note.bodyPlaceholder')} />
+          ) : (
+            <div className="flex-1 p-8 text-muted-foreground">{t('app.loading')}</div>
+          )}
+          <SideComments node={node} doc={doc} />
+        </div>
       </div>
     )
   }
   return (
     <div className="flex h-full flex-col" data-region="note" data-testid="note-page" data-doc-id={node.id} data-link-path={node.title.trim()}>
       <TrashBanner node={node} />
-      <div className="min-h-0 flex-1 overflow-auto">
-        <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
-          <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
-          <ShareButton node={node} />
-          <PresenceAvatars awareness={awareness} />
-          <ModeSwitch mode={mode} onChange={setMode} />
+      <div className="flex min-h-0 flex-1">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+          <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
+            <CommentsButton docId={node.id} doc={doc} />
+            <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
+            <ShareButton node={node} />
+            <PresenceAvatars awareness={awareness} />
+            <ModeSwitch mode={mode} onChange={setMode} />
+          </div>
+          <Breadcrumbs node={node} />
+          <div className="mx-auto max-w-[820px] px-8 pt-4">
+            <TitleInput node={node} onEnter={() => focusEditorIn(editorRef.current)} />
+          </div>
+          <div>
+            {doc && awareness ? (
+              <ModalEditor docId={node.id} text={doc.getText('body')} awareness={awareness} mode={mode} placeholder={t('note.bodyPlaceholder')} editorRef={editorRef} />
+            ) : (
+              <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
+            )}
+          </div>
+          <Backlinks node={node} />
         </div>
-        <Breadcrumbs node={node} />
-        <div className="mx-auto max-w-[820px] px-8 pt-4">
-          <TitleInput node={node} onEnter={() => focusEditorIn(editorRef.current)} />
-        </div>
-        <div>
-          {doc && awareness ? (
-            <ModalEditor docId={node.id} text={doc.getText('body')} awareness={awareness} mode={mode} placeholder={t('note.bodyPlaceholder')} editorRef={editorRef} />
-          ) : (
-            <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
-          )}
-        </div>
-        <Backlinks node={node} />
+        <SideComments node={node} doc={doc} />
       </div>
     </div>
   )

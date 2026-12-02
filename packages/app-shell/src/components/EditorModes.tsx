@@ -2,6 +2,7 @@ import {
   blockAt, blocksInRange, embedResizeEdit, imageResizeEdit, joinWithNext, MarkdownEditor, MarkdownPreview, normalizeImageUrl, rowFromRange, rowInfo, rowRatiosEdit, setAlign, setRatios,
   splitRow, wrapRange,
 } from '@share-doc/editor'
+import { useCommentLines, useCommentSync } from '../comments'
 import { useT } from '@share-doc/i18n'
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuSub,
@@ -230,6 +231,7 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
   const resizeImage = useImageResize(docId, text)
   const resizeEmbed = useEmbedResize(docId, text)
   const value = useText(text)
+  const commentLines = useCommentLines(text, value)
   const [view, setView] = useState<EditorView | null>(null)
   const preview = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -317,7 +319,14 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
         data-testid="split-divider"
       />
       <div ref={preview} className="min-w-0 flex-1 overflow-auto" data-testid="split-preview">
-        <MarkdownPreview text={value} {...previewOpts} onResizeRow={resizeRow} onResizeImage={resizeImage} onResizeEmbed={resizeEmbed} />
+        <MarkdownPreview
+          text={value}
+          {...previewOpts}
+          onResizeRow={resizeRow}
+          onResizeImage={resizeImage}
+          onResizeEmbed={resizeEmbed}
+          commentLines={commentLines}
+        />
       </div>
     </div>
   )
@@ -344,6 +353,7 @@ export function EditableMarkdown({ docId, text, awareness, display, placeholder,
   const readOnly = useReadOnly(docId)
   const [view, setView] = useState<EditorView | null>(null)
   const [menuPos, setMenuPos] = useState<number | null>(null)
+  useCommentSync(view, docId, text)
   const editor = (
       <div
         ref={editorRef}
@@ -383,7 +393,10 @@ export function ModalEditor({ docId, text, awareness, mode, placeholder, editorR
   const resizeRow = useRowResize(docId, text)
   const resizeImage = useImageResize(docId, text)
   const resizeEmbed = useEmbedResize(docId, text)
+  const commentLines = useCommentLines(text, value)
   const display = MODE_EDITOR[mode]
-  if (!display) return <MarkdownPreview text={value} {...preview} onResizeRow={resizeRow} onResizeImage={resizeImage} onResizeEmbed={resizeEmbed} />
+  if (!display) {
+    return <MarkdownPreview text={value} {...preview} onResizeRow={resizeRow} onResizeImage={resizeImage} onResizeEmbed={resizeEmbed} commentLines={commentLines} />
+  }
   return <EditableMarkdown docId={docId} text={text} awareness={awareness} display={display} placeholder={placeholder} editorRef={editorRef} />
 }

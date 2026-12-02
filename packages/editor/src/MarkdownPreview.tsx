@@ -9,6 +9,8 @@ export interface MarkdownPreviewProps extends MountOptions {
   className?: string
   /** 嵌入在別的頁面裡（`![[筆記]]`）：不是頁面本身的預覽，換一個 testid、不標 data-region。 */
   embedded?: boolean
+  /** 有留言的行（原文的行號，從 0 起算）：所在的區塊標上 `sd-commented`（左邊的色條）。 */
+  commentLines?: number[]
 }
 
 /**
@@ -16,7 +18,7 @@ export interface MarkdownPreviewProps extends MountOptions {
  * 並排的欄寬、圖片的大小、嵌入頁面的高度，其他都是唯讀。
  */
 export function MarkdownPreview({
-  text, diagrams, className, embedded, mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, onOpenLink, onResizeRow, onResizeImage, onResizeEmbed,
+  text, diagrams, className, embedded, commentLines, mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, onOpenLink, onResizeRow, onResizeImage, onResizeEmbed,
 }: MarkdownPreviewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const opts = useRef<MountOptions>({})
@@ -51,6 +53,10 @@ export function MarkdownPreview({
   }, [mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, resizable, imagesResizable, embedsResizable])
   // 打字時只更新有變的區塊（整片重畫會讓預覽一直閃、圖片重新載入）
   useEffect(() => mount.current?.update(html), [html])
+  const linesKey = commentLines?.join(',') ?? ''
+  useEffect(() => {
+    if (ref.current) markCommentedBlocks(ref.current, linesKey ? linesKey.split(',').map(Number) : [])
+  }, [html, linesKey])
   return (
     <div
       ref={ref}
@@ -59,4 +65,19 @@ export function MarkdownPreview({
       data-testid={embedded ? 'embed-preview' : 'markdown-preview'}
     />
   )
+}
+
+/** 有留言的行所在的頂層區塊（data-line 小於等於那一行的最後一個）標上 `sd-commented`。 */
+export function markCommentedBlocks(root: HTMLElement, lines: number[]) {
+  const blocks = [...root.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.dataset.line !== undefined)
+  const marked = new Set<HTMLElement>()
+  for (const line of lines) {
+    let hit: HTMLElement | undefined
+    for (const b of blocks) {
+      if (Number(b.dataset.line) <= line) hit = b
+      else break
+    }
+    if (hit) marked.add(hit)
+  }
+  for (const b of blocks) b.classList.toggle('sd-commented', marked.has(b))
 }

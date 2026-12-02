@@ -9,6 +9,8 @@ import { useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { Backlinks, RowBacklinks } from './Backlinks'
+import { CommentsButton, CommentsPanel } from './CommentsPanel'
+import { useCommentsUi } from '../comments'
 import { EditableMarkdown } from './EditorModes'
 import { ShareButton } from './ShareDialog'
 import { HistoryButton } from './VersionHistory'
@@ -24,15 +26,23 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
   const dbTitle = tree.get(dbId)?.title.trim() ?? ''
   const rowTitle = rows?.find((r) => r.id === rowId)?.title.trim() ?? ''
   const linkPath = dbTitle && rowTitle ? rowLinkPath(dbTitle, rowTitle) : ''
+  const commentsOpen = useCommentsUi((s) => !!s.open[rowId])
+  const setCommentsOpen = useCommentsUi((s) => s.setOpen)
+  const readOnly = useReadOnly(rowId)
   if (!doc || !awareness) return <div className="p-6 text-muted-foreground">{t('app.loading')}</div>
   // data-doc-id / data-link-path：GIF 時間點連結（跳轉、複製連結）用
   return (
     <div data-doc-id={rowId} data-link-path={linkPath}>
-      <div className="flex justify-end px-4 pt-1">
+      <div className="flex justify-end gap-2 px-4 pt-1">
+        <CommentsButton docId={rowId} doc={doc} />
         <HistoryButton docId={rowId} text={doc.getText('body')} />
       </div>
       {/* 資料列正文固定用混合模式 */}
       <EditableMarkdown key={rowId} docId={rowId} text={doc.getText('body')} awareness={awareness} display="hybrid" placeholder={t('note.bodyPlaceholder')} />
+      {/* 資料列的留言面板放在正文下面（右邊沒有位置） */}
+      {commentsOpen && (
+        <CommentsPanel docId={rowId} doc={doc} readOnly={readOnly} onClose={() => setCommentsOpen(rowId, false)} className="mx-4 my-3 rounded-lg border p-3" />
+      )}
       <RowBacklinks dbId={dbId} rowId={rowId} />
     </div>
   )

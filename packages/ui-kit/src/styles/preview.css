@@ -45,6 +45,9 @@
 .sd-preview .sd-media img { max-width: 100%; border-radius: 6px; display: block; }
 .sd-media-content { display: block; max-width: 100%; }
 
+/* 預覽裡有留言的區塊：左邊的色條（編輯器裡是 .cm-sd-comment 的底色，見 comment-highlights.ts） */
+.sd-preview > .sd-commented { margin-left: -12px; padding-left: 9px; border-left: 3px solid rgb(234 179 8 / 0.8); background: rgb(250 204 21 / 0.08); border-radius: 0 4px 4px 0; }
+
 /* 嵌入的頁面（`![[HTML 頁面]]`）：預覽和混合模式的編輯器共用。外框是 span（在段落裡），顯示成區塊 */
 /* white-space：在混合模式裡外框是 CodeMirror 的一行（pre-wrap），嵌入的筆記的 HTML 換行不能當成文字顯示 */
 .sd-embed { position: relative; display: block; margin: 8px 0; white-space: normal; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--background); }

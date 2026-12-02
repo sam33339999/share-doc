@@ -4,6 +4,7 @@ import type { TreeNode } from '@share-doc/model'
 import {
   addOption, addPerson, addProp, addRow, children, createNode, DEFAULT_VIEW, findRowByTitle, initDatabase, isInTrash, readPeople,
   readProps, readRow, readTree, readViews, resolveLinkPath, rowLinkPath, rowsMap, rowsOf, setCell, TITLE_PROP, type PropDef, type PropType,
+  addReply, addThread, readThreads, setResolved, type CommentAuthor,
 } from '@share-doc/model'
 import zhTW from '@share-doc/i18n/locales/zh-TW.json'
 import type * as Y from 'yjs'
@@ -100,7 +101,7 @@ export class Tools {
     if (t.kind === 'row') {
       const props = await this.rowProps(t.db, t.rowId)
       const body = await this.s.withDoc(t.rowId, (d) => d.getText('body').toString())
-      return [`# ${t.title || '未命名'}`, `資料列 · 資料庫「${t.db.title}」 · id: ${t.rowId}`, '', props, '', body || '（正文是空的）'].join('\n')
+      return [`# ${t.title || '未命名'}`, `資料列 · 資料庫「${t.db.title}」 · id: ${t.rowId}${await this.commentNote(t.rowId)}`, '', props, '', body || '（正文是空的）'].join('\n')
     }
     const n = t.node
     if (n.kind === 'folder') return `# ${n.title}\n資料夾 · id: ${n.id}\n\n${children(await this.tree(), n.id).map((c) => `- [${KIND_LABEL[c.kind]}] ${c.title} (id: ${c.id})`).join('\n') || '（空的）'}`
@@ -111,7 +112,7 @@ export class Tools {
       const fence = '`'.repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)))
       return [`# ${n.title || '未命名'}`, `HTML 頁面 · id: ${n.id}`, '', body ? `${fence}html\n${body}\n${fence}` : '（還沒有內容）'].join('\n')
     }
-    return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}`, '', body || '（正文是空的）'].join('\n')
+    return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}${await this.commentNote(n.id)}`, '', body || '（正文是空的）'].join('\n')
   }
 
   async search(query: string, limit = 20): Promise<string> {
@@ -215,6 +216,82 @@ export class Tools {
     }
     await this.s.flush()
     return `已更新${this.label(t)}（${input.action}，${Array.from(input.text).length} 字）。`
+  }
+
+  // ── 留言 ──
+
+  /** 留言的作者：MCP 顯示的名稱 + Relay 帳號的 ID（App 的「自己寫的」、通知用）。 */
+  private async author(): Promise<CommentAuthor> {
+    let id = ''
+    try {
+      const c = await this.s.host.getSyncConfig()
+      id = (c ? await this.s.host.relayAccount(c.url) : null)?.id ?? ''
+    } catch {
+      /* 拿不到帳號就只有名稱 */
+    }
+    return { id, name: this.s.opts.user.name }
+  }
+
+  /** read_page 的標頭：有沒解決的留言時提一下。 */
+  private async commentNote(docId: string): Promise<string> {
+    const open = (await this.s.withDoc(docId, readThreads)).filter((x) => !x.resolved).length
+    return open ? ` · ${open} 個未解決的留言（用 list_comments 看）` : ''
+  }
+
+  /** 有正文的頁面（筆記、資料列）的文件 ID。 */
+  private async commentable(ref: string): Promise<{ t: Target; docId: string }> {
+    const t = await this.resolve(ref)
+    if (t.kind === 'node' && t.node.kind !== 'note') throw new ToolError(`${this.label(t)}是${KIND_LABEL[t.node.kind]}，只有筆記和資料列的正文可以留言。`)
+    return { t, docId: t.kind === 'row' ? t.rowId : t.node.id }
+  }
+
+  async listComments(ref: string, includeResolved = false): Promise<string> {
+    const { t, docId } = await this.commentable(ref)
+    const threads = await this.s.withDoc(docId, readThreads)
+    const shown = threads.filter((x) => includeResolved || !x.resolved)
+    if (!shown.length) return `${this.label(t)}沒有${includeResolved ? '' : '未解決的'}留言。`
+    return shown
+      .map((x) => {
+        const head = `## 討論串 ${x.id}${x.resolved ? `（已解決，${x.resolved.by.name}）` : ''}`
+        const quote = x.range ? `> ${x.quote.replace(/\n/g, '\n> ')}` : `> （原文已刪除）${x.quote}`
+        const msgs = x.messages.map((m) => `- ${m.author.name}（${new Date(m.at).toISOString()}）：${m.text}`)
+        return [head, quote, ...msgs].join('\n')
+      })
+      .join('\n\n')
+  }
+
+  /** 新的討論串（`quote` 是正文裡剛好出現一次的一段文字）或回覆（`thread`）。 */
+  async addComment(input: { page: string; text: string; quote?: string; thread?: string }): Promise<string> {
+    const { t, docId } = await this.commentable(input.page)
+    this.writable(docId)
+    const author = await this.author()
+    const { doc } = await this.s.editing(docId)
+    if (input.thread) {
+      if (!addReply(doc, input.thread, { author, text: input.text })) throw new ToolError(`${this.label(t)}沒有討論串 ${input.thread}。先用 list_comments 找到 ID。`)
+      await this.s.flush()
+      return `已回覆${this.label(t)}的討論串 ${input.thread}。`
+    }
+    const quote = input.quote ?? ''
+    if (!quote) throw new ToolError('新的討論串要給 quote（正文裡要留言的那段文字）；回覆要給 thread。')
+    const body = doc.getText('body').toString()
+    const from = body.indexOf(quote)
+    if (from < 0) throw new ToolError(`在${this.label(t)}找不到 quote：「${quote}」。先用 read_page 確認正文。`)
+    const count = body.split(quote).length - 1
+    if (count > 1) throw new ToolError(`quote「${quote}」在${this.label(t)}出現了 ${count} 次，請給更長、只出現一次的一段文字。`)
+    const id = addThread(doc, { from, to: from + quote.length, author, text: input.text })
+    await this.s.flush()
+    return `已在${this.label(t)}留言（討論串 ${id}）。`
+  }
+
+  async resolveComment(input: { page: string; thread: string; resolved: boolean }): Promise<string> {
+    const { t, docId } = await this.commentable(input.page)
+    this.writable(docId)
+    const { doc } = await this.s.editing(docId)
+    if (!setResolved(doc, input.thread, input.resolved ? await this.author() : null)) {
+      throw new ToolError(`${this.label(t)}沒有討論串 ${input.thread}。先用 list_comments 找到 ID。`)
+    }
+    await this.s.flush()
+    return `已把${this.label(t)}的討論串 ${input.thread}${input.resolved ? '標成已解決' : '重新打開'}。`
   }
 
   // ── 資料庫 ──

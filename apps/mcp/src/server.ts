@@ -13,7 +13,9 @@ const INSTRUCTIONS = `share-doc 是一個即時共編的筆記和資料庫 App�
 - 修改前先用 read_page 看目前的內容；edit_page 的 anchor 要逐字複製正文裡只出現一次的一段。
 - 需要互動、圖表、自訂版面時，可以用 create_html_page 做 HTML 頁面（例如儀表板、小工具、簡報）。App 把它放在沙盒裡執行：
   CSS 和 JS 寫在頁面裡（<style>、<script>），預設不能連網（不能用 CDN），不能用 localStorage、cookie，也碰不到工作區的其他資料。
-  HTML 頁面的原始碼一樣可以用 read_page 讀、用 edit_page 改。`
+  HTML 頁面的原始碼一樣可以用 read_page 讀、用 edit_page 改。
+- 筆記和資料列可以留言（給人看的討論，不改正文）：list_comments 讀、add_comment 留言或回覆、resolve_comment 標成已解決。
+  read_page 會提示有幾個未解決的留言；被要求「看留言、處理意見」時，改完正文可以回覆並標成已解決。`
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
@@ -106,6 +108,44 @@ export function createServer(session: Session, version: string): McpServer {
       annotations: { destructiveHint: true },
     },
     (input) => run(() => tools.editPage(input)),
+  )
+
+  server.registerTool(
+    'list_comments',
+    {
+      title: '讀取留言',
+      description: '列出筆記或資料列的留言（討論串、留言的那段原文、每一則留言）。預設只列沒解決的。',
+      inputSchema: { page, include_resolved: z.boolean().optional().describe('也列出已解決的') },
+      annotations: { readOnlyHint: true },
+    },
+    ({ page, include_resolved }) => run(() => tools.listComments(page, include_resolved)),
+  )
+
+  server.registerTool(
+    'add_comment',
+    {
+      title: '留言',
+      description:
+        '在筆記或資料列的正文留言。新的討論串：quote 是正文裡要留言的那段文字（必須剛好出現一次）；回覆：給 thread（list_comments 列出的 ID）。' +
+        '留言是給人看的討論，不會改到正文；要改正文請用 edit_page。',
+      inputSchema: {
+        page,
+        text: z.string().min(1),
+        quote: z.string().optional().describe('新的討論串：正文裡要留言的那段文字'),
+        thread: z.string().optional().describe('回覆：討論串的 ID'),
+      },
+    },
+    (input) => run(() => tools.addComment(input)),
+  )
+
+  server.registerTool(
+    'resolve_comment',
+    {
+      title: '解決留言',
+      description: '把討論串標成已解決（resolved: true）或重新打開（false）。',
+      inputSchema: { page, thread: z.string(), resolved: z.boolean() },
+    },
+    (input) => run(() => tools.resolveComment(input)),
   )
 
   server.registerTool(

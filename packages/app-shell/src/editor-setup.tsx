@@ -1,10 +1,12 @@
 // 編輯器的設定集中在這裡：每個能編輯 Markdown 的地方（原始碼、混合、分割模式、資料列正文）都從這裡拿。
 //
-// 編輯器 = 顯示方式（原始碼 / 混合）+ 編輯功能。編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、選取後的格式和版面工具列、格式快捷鍵）
+// 編輯器 = 顯示方式（原始碼 / 混合）+ 編輯功能。編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、選取後的格式、留言和版面工具列、格式快捷鍵、
+// 留言的標示和 Ctrl+Alt+M）
 // 跟顯示方式無關，全部放在 `editing` 一份清單；加新的編輯功能時加在那裡，所有模式就都有，不會只做到其中一個。
 import type { Extension } from '@codemirror/state'
+import { keymap } from '@codemirror/view'
 import {
-  FORMAT_MARKS, fileDrop, formatKeymap, layoutToolbar, livePreview, SLASH_COMMANDS, slashCommands, sourceMode, TEXT_COLORS, wikilinkAutocomplete,
+  commentHighlights, FORMAT_MARKS, fileDrop, formatKeymap, layoutToolbar, livePreview, SLASH_COMMANDS, slashCommands, sourceMode, TEXT_COLORS, wikilinkAutocomplete,
   type EmbedResizeLabels, type FormatMark, type ImageResizeLabels, type MountEmbed, type SlashCommandId, type TextColorName, type UploadFile, type WikilinkOptions,
 } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
@@ -12,6 +14,7 @@ import { findByTitle, formatGifFragment, isInTrash } from '@share-doc/model'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { createBlobResolver } from './blob-urls'
+import { docIdOf, startCommentFromView, useCommentsUi } from './comments'
 import { createEmbedMounter, createTreeStore } from './components/PageEmbed'
 import { createMediaMounter, type CopyGifLink } from './components/MediaEmbed'
 import { useHost } from './host-context'
@@ -57,6 +60,7 @@ function useToolbar() {
           defaultColor: t('format.defaultColor'),
           clear: t('format.clear'),
         },
+        comment: { label: t('comments.add'), run: (view, from, to) => void startCommentFromView(view, from, to) },
       }),
     [t],
   )
@@ -74,6 +78,26 @@ export interface EditorSetup {
     onOpenLink: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
   }
 }
+
+/** 留言：範圍的標示（點了打開那個討論串）、Ctrl+Alt+M 留言。唯讀的編輯器快捷鍵不作用（工具列本來就不出現）。 */
+const comments: Extension = [
+  commentHighlights({
+    onOpen: (view, id) => {
+      const docId = docIdOf(view)
+      if (docId) useCommentsUi.getState().focusThread(docId, id)
+    },
+  }),
+  keymap.of([
+    {
+      key: 'Mod-Alt-m',
+      run: (view) => {
+        if (view.state.readOnly) return false
+        const { from, to } = view.state.selection.main
+        return startCommentFromView(view, from, to)
+      },
+    },
+  ]),
+]
 
 export function useEditorSetup(): EditorSetup {
   const hostValue = useHost()
@@ -166,7 +190,7 @@ export function useEditorSetup(): EditorSetup {
     }
 
     // 編輯功能：每種顯示方式都一樣。新的編輯功能加在這裡。
-    const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap]
+    const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap, comments]
     const display: Record<EditorDisplay, Extension> = {
       source: sourceMode,
       hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, onOpenLink }),
