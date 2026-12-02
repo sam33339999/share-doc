@@ -5,6 +5,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import type { SyntaxNode } from '@lezer/common'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
+import { EMBED_RE, embedHtml, mountEmbedIn, parseEmbed, type MountEmbed } from './embed'
 import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageSize } from './image-size'
 import { inlineTagMark, pairInlineTags, scanInlineTags } from './inline-html'
 import { scanLayout } from './layout'
@@ -23,6 +24,8 @@ export interface LivePreviewOptions {
   mountMedia?: (el: HTMLElement, url: string, alt: string, size: ImageSize | null) => () => void
   /** 點擊連結；`wikilink` 是 `[[標題]]`。`from` 是被點的元素（`[[#t=2]]` 這種同一篇的連結要靠它找到是哪一篇）。 */
   onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
+  /** 掛上嵌入頁面（`![[頁面]]`）的內容；沒有提供就只有外框。 */
+  mountEmbed?: MountEmbed
 }
 
 // ── 小工具 ──
@@ -211,6 +214,50 @@ class MermaidWidget extends WidgetType {
   }
 }
 
+/** 嵌入的頁面（`![[頁面]]`）：外框和預覽一樣（embed.ts），點標題打開那一頁，點標題列其他地方進入編輯。 */
+const embedCleanups = new WeakMap<HTMLElement, () => void>()
+
+class EmbedWidget extends WidgetType {
+  constructor(
+    readonly target: string,
+    readonly height: number,
+    /** 原文的長度（點標題列時游標移到原文最後面）。 */
+    readonly length: number,
+    readonly opts: LivePreviewOptions,
+  ) {
+    super()
+  }
+  eq(o: EmbedWidget) {
+    return o.target === this.target && o.height === this.height && o.length === this.length
+  }
+  toDOM(view: EditorView) {
+    const tpl = document.createElement('template')
+    tpl.innerHTML = embedHtml({ target: this.target, height: this.height })
+    const el = tpl.content.firstElementChild as HTMLElement
+    el.classList.add('cm-sd-embed')
+    embedCleanups.set(el, mountEmbedIn(el, this.opts.mountEmbed))
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
+      const target = e.target as HTMLElement
+      if (target.closest('.sd-embed-content')) return
+      e.preventDefault()
+      const link = target.closest<HTMLElement>('a[data-wikilink]')
+      if (link) return this.opts.onOpenLink?.(this.target, 'wikilink', link)
+      view.dispatch({ selection: { anchor: Math.min(view.posAtDOM(el) + this.length, view.state.doc.length) } })
+      view.focus()
+    })
+    return el
+  }
+  destroy(dom: HTMLElement) {
+    embedCleanups.get(dom)?.()
+    embedCleanups.delete(dom)
+  }
+  /** 內容（iframe）、標題列的點擊都自己處理，不讓 CodeMirror 移動游標。 */
+  ignoreEvent() {
+    return true
+  }
+}
+
 /**
  * 整塊渲染的區塊：版面容器（:::center、:::row…）渲染成對齊或並排的樣子，表格渲染成表格。
  * 游標移進去就換回原始碼。
@@ -264,7 +311,7 @@ class RenderedBlockWidget extends WidgetType {
     // 點一下進入編輯：游標移到第一行（表格是點到的那一列）
     box.addEventListener('mousedown', (e) => {
       const target = e.target as HTMLElement
-      if (target.closest('a, .sd-media, input')) return
+      if (target.closest('a, .sd-media, .sd-embed-content, input')) return
       e.preventDefault()
       const first = view.state.doc.lineAt(view.posAtDOM(box)).number
       let offset = 0
@@ -431,12 +478,23 @@ function buildInline(view: EditorView, opts: LivePreviewOptions): DecorationSet 
       pos = line.to + 1
     }
 
-    // [[wikilink]]：Lezer 的 Markdown 文法沒有這個語法，用正規表達式找。
     const text = state.doc.sliceString(from, to)
+
+    // ![[頁面]]：游標不在那一行時換成嵌入的頁面；在那一行時顯示原文（裡面的 [[頁面]] 跟一般連結一樣）
+    const embedded = new Set<number>()
+    for (const m of text.matchAll(EMBED_RE)) {
+      const start = from + m.index!
+      if (!m[1]!.trim() || !inactive(start) || isInCode(syntaxTree(state).resolveInner(start, 1))) continue
+      const { target, height } = parseEmbed(m[1]!, m[2])
+      decos.push(Decoration.replace({ widget: new EmbedWidget(target, height, m[0].length, opts) }).range(start, start + m[0].length))
+      embedded.add(start + 1)
+    }
+
+    // [[wikilink]]：Lezer 的 Markdown 文法沒有這個語法，用正規表達式找。
     for (const m of text.matchAll(WIKILINK)) {
       const start = from + m.index!
       const end = start + m[0].length
-      if (isInCode(syntaxTree(state).resolveInner(start, 1))) continue
+      if (embedded.has(start) || isInCode(syntaxTree(state).resolveInner(start, 1))) continue
       const target = m[1]!.trim()
       const labelFrom = m[2] ? start + 2 + m[1]!.length + 1 : start + 2
       decos.push(

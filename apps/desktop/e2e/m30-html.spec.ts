@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { cleanup, launch, type Launched } from './fixtures'
-import { settle, treeItem } from './helpers'
+import { createNote, editor, settle, treeItem } from './helpers'
 
 let s: Launched
 test.beforeEach(async () => {
@@ -107,4 +107,57 @@ test('HTML 頁面：搜尋找得到看得到的文字，版本歷史的內容也
   await dialog.getByTestId('history-save').click()
   await dialog.getByTestId('history-view-content').click()
   await expect(dialog.frameLocator('[data-testid="html-sandbox"]').locator('h1')).toHaveText('營收成長')
+})
+
+test('HTML 頁面嵌入筆記：/ 選單插入 ![[頁面]]，混合、分割、預覽模式都在沙盒裡顯示，頁面改了跟著更新', async () => {
+  const { page } = s
+  await page.getByTestId('new-html').click()
+  await page.getByTestId('note-title').fill('儀表板')
+  await page.getByTestId('note-title').press('Enter')
+  await page.keyboard.insertText('<h1 id="t">第一版</h1>')
+  await settle(page)
+
+  await createNote(page, '週報')
+  await editor(page).click()
+  await page.keyboard.type('本週數字：\n\n/embed')
+  const selected = page.locator('.cm-tooltip-autocomplete [aria-selected="true"]')
+  await expect(selected).toContainText('嵌入 HTML 頁面')
+  await page.waitForTimeout(150) // CodeMirror 會忽略選單剛更新 75ms 內的 Enter
+  await page.keyboard.press('Enter')
+  // 接著的清單只有 HTML 頁面
+  await expect(page.locator('.cm-tooltip-autocomplete li')).toHaveCount(1)
+  await expect(selected).toContainText('儀表板')
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+  await expect(editor(page)).toContainText('![[儀表板]]')
+
+  // 混合模式：游標離開那一行就顯示嵌入的頁面
+  await page.getByTestId('note-title').click()
+  const embed = (scope: Locator) => scope.locator('[data-testid="embed"][data-embed="儀表板"]')
+  const content = (scope: Locator) => embed(scope).frameLocator('[data-testid="html-sandbox"]').locator('#t')
+  await expect(content(page.getByTestId('note-page'))).toHaveText('第一版')
+
+  for (const mode of ['split', 'preview']) {
+    await page.getByTestId(`mode-${mode}`).click()
+    await expect(content(page.getByTestId('markdown-preview')), `${mode} 模式的預覽`).toHaveText('第一版')
+  }
+
+  // 改 HTML 頁面，回到筆記看到新的內容
+  await embed(page.getByTestId('markdown-preview')).locator('.sd-embed-head a').click()
+  await expect(page.getByTestId('html-page')).toBeVisible()
+  await page.getByTestId('html-mode-source').click()
+  await page.locator('[data-testid="html-source"] .cm-content').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('<h1 id="t">第二版</h1>')
+  await settle(page)
+  await treeItem(page, '週報').click()
+  await expect(content(page.getByTestId('markdown-preview'))).toHaveText('第二版')
+
+  // 不是 HTML 頁面的不嵌入，顯示說明
+  await page.getByTestId('mode-hybrid').click()
+  await editor(page).locator('.cm-line').first().click() // 編輯器中間是嵌入的 iframe，點第一行才會在編輯器裡
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.insertText('\n\n![[週報]]\n')
+  await page.getByTestId('note-title').click()
+  await expect(page.locator('[data-embed="週報"] [data-testid="embed-notice"]')).toContainText('不是 HTML 頁面')
 })

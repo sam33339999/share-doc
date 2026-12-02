@@ -50,6 +50,8 @@ export const SLASH_COMMANDS = [
     template: '| ${} | ${} |\n| --- | --- |\n| ${} | ${} |', block: true, blankBefore: true,
   },
   { id: 'divider', section: 'basic', keywords: 'divider hr rule line', syntax: '---', template: '---\n${}', block: true, blankBefore: true },
+  // 嵌入 HTML 頁面（見 embed.ts）；`|400` 是高度。插入後接著列出 HTML 頁面
+  { id: 'embed', section: 'basic', keywords: 'embed html page iframe sandbox', syntax: '![[ ]]', template: '![[${}]]', block: true, reopen: true },
   { id: 'left', section: 'layout', keywords: 'left align', syntax: ':::left', template: ':::left\n${}\n:::', block: true, blankBefore: true },
   { id: 'center', section: 'layout', keywords: 'center align', syntax: ':::center', template: ':::center\n${}\n:::', block: true, blankBefore: true },
   { id: 'right', section: 'layout', keywords: 'right align', syntax: ':::right', template: ':::right\n${}\n:::', block: true, blankBefore: true },
@@ -97,6 +99,7 @@ const ICONS: Record<SlashCommandId, string> = {
   mermaid: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
   table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
   divider: '<path d="M5 12h14"/>',
+  embed: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/>',
   left: '<path d="M21 5H3"/><path d="M15 12H3"/><path d="M17 19H3"/>',
   center: '<path d="M21 5H3"/><path d="M17 12H7"/><path d="M19 19H5"/>',
   right: '<path d="M21 5H3"/><path d="M21 12H9"/><path d="M21 19H7"/>',

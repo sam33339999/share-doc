@@ -5,13 +5,14 @@
 import type { Extension } from '@codemirror/state'
 import {
   FORMAT_MARKS, fileDrop, formatKeymap, layoutToolbar, livePreview, SLASH_COMMANDS, slashCommands, sourceMode, TEXT_COLORS, wikilinkAutocomplete,
-  type FormatMark, type SlashCommandId, type TextColorName, type UploadFile, type WikilinkOptions,
+  type FormatMark, type MountEmbed, type SlashCommandId, type TextColorName, type UploadFile, type WikilinkOptions,
 } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { findByTitle, formatGifFragment, isInTrash } from '@share-doc/model'
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { createBlobResolver } from './blob-urls'
+import { createEmbedMounter, createTreeStore } from './components/HtmlEmbed'
 import { createMediaMounter, type CopyGifLink } from './components/MediaEmbed'
 import { useHost } from './host-context'
 import { loadRows, openWikiLink } from './links'
@@ -65,12 +66,20 @@ export interface EditorSetup {
   /** 每種顯示方式的完整 extension（顯示方式 + 共用的編輯功能）。 */
   extensions: Record<EditorDisplay, Extension>
   /** 預覽（預覽模式、分割模式右邊）用的選項：跟混合模式一樣能點連結、播 GIF。 */
-  preview: { mountMedia: ReturnType<typeof createMediaMounter>; onOpenLink: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void }
+  preview: {
+    mountMedia: ReturnType<typeof createMediaMounter>
+    mountEmbed: MountEmbed
+    onOpenLink: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
+  }
 }
 
 export function useEditorSetup(): EditorSetup {
-  const { host, registry } = useHost()
+  const hostValue = useHost()
+  const { host, registry } = hostValue
   const ws = useWorkspace()
+  // 嵌入的頁面掛在另一個 React root，檔案樹用訂閱的方式交給它
+  const [treeStore] = useState(() => createTreeStore(ws.tree))
+  useEffect(() => treeStore.set(ws.tree), [treeStore, ws.tree])
   const open = useNav((s) => s.open)
   const openRow = useNav((s) => s.openRow)
   const slash = useSlashCommands()
@@ -93,6 +102,7 @@ export function useEditorSetup(): EditorSetup {
       )
     }
     const mountMedia = createMediaMounter(host, resolveBlob, copyGifLink)
+    const mountEmbed = createEmbedMounter(hostValue, treeStore)
     const onOpenLink = (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => {
       if (kind === 'url') {
         if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
@@ -125,23 +135,23 @@ export function useEditorSetup(): EditorSetup {
       linkCandidates: () =>
         [...latest.current.tree.values()]
           .filter((n) => n.kind !== 'folder' && n.title.trim() && !isInTrash(latest.current.tree, n.id))
-          .map((n) => ({ title: n.title, kind: n.kind === 'database' ? ('database' as const) : ('note' as const) })),
+          .map((n) => ({ title: n.title, kind: n.kind === 'database' || n.kind === 'html' ? n.kind : ('note' as const) })),
       rowCandidates: async (dbTitle) => {
         const db = findByTitle(latest.current.tree, dbTitle)
         return db?.kind === 'database' ? (await loadRows(registry, db.id)).map((r) => r.title) : []
       },
-      linkDetails: { database: tr('links.database'), pickRow: tr('links.pickRow'), row: tr('links.row') },
+      linkDetails: { database: tr('links.database'), pickRow: tr('links.pickRow'), row: tr('links.row'), html: tr('links.html') },
     }
 
     // 編輯功能：每種顯示方式都一樣。新的編輯功能加在這裡。
     const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap]
     const display: Record<EditorDisplay, Extension> = {
       source: sourceMode,
-      hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, onOpenLink }),
+      hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, mountEmbed, onOpenLink }),
     }
     return {
       extensions: { source: [display.source, editing], hybrid: [display.hybrid, editing] },
-      preview: { mountMedia, onOpenLink },
+      preview: { mountMedia, mountEmbed, onOpenLink },
     }
-  }, [host, registry, open, openRow, slash, toolbar])
+  }, [hostValue, host, registry, treeStore, open, openRow, slash, toolbar])
 }

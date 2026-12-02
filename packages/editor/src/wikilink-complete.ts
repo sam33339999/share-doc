@@ -1,10 +1,11 @@
 // `[[` 自動完成：打 `[[` 列出筆記和資料庫，選了資料庫（`[[資料庫/`）再列出它的資料列。
+// `![[`（嵌入）只列出能嵌入的 HTML 頁面。
 import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { EditorState, type Extension } from '@codemirror/state'
 
 export interface LinkCandidate {
   title: string
-  kind: 'note' | 'database'
+  kind: 'note' | 'database' | 'html'
 }
 
 export interface WikilinkOptions {
@@ -13,7 +14,7 @@ export interface WikilinkOptions {
   /** 選了資料庫之後（`[[資料庫/`），列出它的資料列標題。 */
   rowCandidates?: (dbTitle: string) => Promise<string[]> | string[]
   /** 自動完成右邊的說明文字（介面語言由呼叫端決定）。 */
-  linkDetails?: { database?: string; pickRow?: string; row?: string }
+  linkDetails?: { database?: string; pickRow?: string; row?: string; html?: string }
 }
 
 const sameTitle = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase()
@@ -32,6 +33,13 @@ function wikilinkCompletion(opts: WikilinkOptions) {
     const closing = after === ']]' || after.startsWith('#')
     const close = (title: string) => (closing ? title : `${title}]]`)
     const query = m.text.slice(2)
+    // ![[：嵌入，只有 HTML 頁面能嵌入
+    if (m.from > 0 && ctx.state.sliceDoc(m.from - 1, m.from) === '!') {
+      const options = opts.linkCandidates()
+        .filter((c) => c.kind === 'html')
+        .map((c): Completion => ({ label: c.title, type: 'note', detail: opts.linkDetails?.html, apply: close(c.title) }))
+      return { from: m.from + 2, options, validFor: /^[^[\]\n|#]*$/, filter: true }
+    }
     const candidates = opts.linkCandidates()
 
     if (opts.rowCandidates) {

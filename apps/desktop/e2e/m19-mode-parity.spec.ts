@@ -26,7 +26,7 @@ async function choose(page: Page, label: string) {
 }
 
 /**
- * 每個編輯器都要有的編輯功能：/ 選單、[[ 自動完成、貼上圖片、版面工具列、右鍵版面選單。
+ * 每個編輯器都要有的編輯功能：/ 選單（含圖片、嵌入）、[[ 自動完成、貼上圖片、版面工具列、右鍵版面選單。
  * `where` 只是錯誤訊息裡的名稱。
  */
 async function checkEditing(page: Page, ed: Locator, where: string) {
@@ -84,6 +84,15 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   await expect(page.getByTestId('layout-menu'), `${where}：右鍵版面選單`).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('layout-menu')).toBeHidden()
+
+  // / 選單嵌入 HTML 頁面（接著的清單只有 HTML 頁面，這裡沒有，直接打標題）。
+  // 放在最後：嵌入的頁面有固定高度，放前面會把後面的格式工具列擠到視窗底部
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('\n\n/embed')
+  await choose(page, '嵌入 HTML 頁面')
+  await page.keyboard.type('某頁')
+  await expect(ed, `${where}：/ 選單的嵌入`).toContainText('![[某頁]]')
+  await page.keyboard.press('ControlOrMeta+End')
 }
 
 /** 並排的兩欄：第一欄比第二欄寬幾倍（從畫面上的 flex-grow 讀，來源是正文的 `:::row` 比例）。 */

@@ -24,6 +24,9 @@ export type HtmlMode = (typeof HTML_MODES)[number]
 const modeKey = (id: string) => `sd:html-mode:${id}`
 const netKey = (id: string) => `sd:html-net:${id}`
 
+/** 這台裝置是否允許這個 HTML 頁面連網（嵌入到筆記裡時也照這個設定）。 */
+export const pageNetwork = (id: string): SandboxNetwork => (localStorage.getItem(netKey(id)) === '1' ? 'network' : 'offline')
+
 /** 每個 HTML 頁面記住自己的顯示方式；沒記過時，空的頁面用分割、有內容的用預覽。 */
 function useHtmlMode(docId: string, text: Y.Text | null) {
   const [mode, setModeState] = useState<HtmlMode | null>(() => (localStorage.getItem(modeKey(docId)) as HtmlMode | null) ?? null)
@@ -47,9 +50,9 @@ function useNetwork(docId: string) {
 }
 
 /** 內容改了之後多久才重新載入沙盒（打字、MCP 一段一段寫入時不要每個字都重跑）。 */
-const RENDER_DELAY_MS = 300
+export const RENDER_DELAY_MS = 300
 
-function useDebounced<T>(value: T, ms: number): T {
+export function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value)
   useEffect(() => {
     if (Object.is(v, value)) return

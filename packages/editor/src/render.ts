@@ -6,6 +6,7 @@ import MarkdownIt from 'markdown-it'
 import type { Token } from 'markdown-it'
 import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
+import { EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type MountEmbed } from './embed'
 import { applyImageSize, attachImageResizer, parseImageAlt, type ImageSize } from './image-size'
 import { inlineTagHtml, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
 import { parseLayoutTree, type LayoutNode } from './layout'
@@ -66,6 +67,19 @@ function createMd(diagrams: DiagramRenderer) {
     t.attrSet('rel', 'noopener noreferrer')
     return self.renderToken(tokens, idx, opts)
   }
+
+  // ![[頁面]]、![[頁面|高度]]：嵌入頁面（外框見 embed.ts，內容由呼叫端的 mountEmbed 掛上）
+  md.inline.ruler.before('image', 'wikiembed', (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x21 /* ! */) return false
+    const m = EMBED_AT.exec(state.src.slice(state.pos))
+    if (!m || !m[1]!.trim()) return false
+    if (!silent) {
+      const tok = state.push('html_inline', '', 0)
+      tok.content = embedHtml(parseEmbed(m[1]!, m[2]))
+    }
+    state.pos += m[0].length
+    return true
+  })
 
   // [[wikilink]] 與 [[目標|別名]]
   md.inline.ruler.before('link', 'wikilink', (state, silent) => {
@@ -193,6 +207,8 @@ export interface MountOptions {
    * 是那一行裡第幾張同網址的圖片，和新的寬度。原文用 `findImageInSource` 找。沒有提供（唯讀）就沒有把手。
    */
   onResizeImage?: (line: number, src: string, nth: number, width: number) => void
+  /** 掛上嵌入頁面（`![[頁面]]`）的內容；沒有提供就只有外框。 */
+  mountEmbed?: MountEmbed
 }
 
 /** 每一欄最少佔多少（拖曳時）。 */
@@ -273,8 +289,8 @@ function copyPositions(from: Element, to: Element) {
 function syncPositions(old: Node, fresh: Node): boolean {
   if (!(old instanceof Element) || !(fresh instanceof Element)) return true
   const sel = '[data-line], [data-nth]'
-  // 媒體元件自己畫的內容不算
-  const a = withSelf(old, sel).filter((e) => !e.parentElement?.closest('.sd-media-content'))
+  // 媒體元件、嵌入頁面自己畫的內容不算
+  const a = withSelf(old, sel).filter((e) => !e.parentElement?.closest('.sd-media-content, .sd-embed-content'))
   const b = withSelf(fresh, sel)
   if (a.length !== b.length) return false
   a.forEach((e, i) => copyPositions(b[i]!, e))
@@ -296,6 +312,7 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
   const keys = new Map<Node, string>()
   const blockCleanups = new Map<Node, () => void>()
   const mediaCleanups = new Map<HTMLElement, () => void>()
+  const embedCleanups = new Map<HTMLElement, () => void>()
   let last: string | null = null
 
   const mountMedia = (m: HTMLElement) => {
@@ -333,7 +350,13 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
     blockCleanups.get(n)?.()
     blockCleanups.delete(n)
     keys.delete(n)
-    if (n instanceof Element) withSelf(n, '.sd-media').forEach(releaseMedia)
+    if (n instanceof Element) {
+      withSelf(n, '.sd-media').forEach(releaseMedia)
+      for (const e of withSelf(n, '.sd-embed')) {
+        embedCleanups.get(e)?.()
+        embedCleanups.delete(e)
+      }
+    }
   }
 
   const update = (html: string) => {
@@ -382,6 +405,8 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
           m.replaceWith(reuse)
         } else mountMedia(m)
       }
+      // 嵌入的頁面在 iframe 裡，搬動位置也會重新載入，所以不像圖片那樣沿用，直接重新掛
+      for (const e of withSelf(n, '.sd-embed')) embedCleanups.set(e, mountEmbedIn(e, opts.mountEmbed))
       if (opts.onResizeRow) blockCleanups.set(n, addRowResizers(n, opts.onResizeRow))
     }
     removed.forEach(releaseBlock)

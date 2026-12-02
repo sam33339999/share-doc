@@ -66,6 +66,11 @@
     "nothingOpen": "Pick a note on the left, or press Ctrl+P to switch quickly.",
     "uploadFailed": "Upload failed: {{message}}"
   },
+  "embed": {
+    "missing": "Page “{{title}}” not found",
+    "notHtml": "“{{title}}” is not an HTML page. Only HTML pages can be embedded for now",
+    "empty": "This HTML page is empty"
+  },
   "html": {
     "modeLabel": "Display",
     "source": "Source",
@@ -321,6 +326,7 @@
     "database": "Database",
     "pickRow": "Pick a row…",
     "row": "Row",
+    "html": "HTML page",
     "updated": "Updated links in {{count}} page(s)"
   },
   "transfer": {
@@ -541,6 +547,7 @@
       "mermaid": "Mermaid diagram",
       "table": "Table",
       "divider": "Divider",
+      "embed": "Embed HTML page",
       "left": "Align left",
       "center": "Center",
       "right": "Align right",

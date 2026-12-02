@@ -18,4 +18,5 @@ export { codeLanguage, highlightHtml, highlightTokens, whenHighlighterIdle } fro
 export { lazyVersion, onLazyLoaded } from './lazy'
 export { codeBlockHighlighting } from './code-blocks'
 export { htmlLanguage } from './html-mode'
+export { DEFAULT_EMBED_HEIGHT, parseEmbed, type Embed, type MountEmbed } from './embed'
 export { SANDBOX_FILES, SANDBOX_FLAGS, SANDBOX_READY, SANDBOX_RENDER, sandboxCsp, sandboxShell, sandboxUrl, type SandboxNetwork } from './html-sandbox'

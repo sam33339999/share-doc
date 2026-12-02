@@ -66,6 +66,11 @@
     "nothingOpen": "從左邊選一篇筆記，或按 Ctrl+P 快速切換。",
     "uploadFailed": "上傳檔案失敗：{{message}}"
   },
+  "embed": {
+    "missing": "找不到頁面「{{title}}」",
+    "notHtml": "「{{title}}」不是 HTML 頁面，目前只能嵌入 HTML 頁面",
+    "empty": "這個 HTML 頁面還是空的"
+  },
   "html": {
     "modeLabel": "顯示方式",
     "source": "原始碼",
@@ -321,6 +326,7 @@
     "database": "資料庫",
     "pickRow": "選擇資料列…",
     "row": "資料列",
+    "html": "HTML 頁面",
     "updated": "已更新 {{count}} 篇的連結"
   },
   "transfer": {
@@ -541,6 +547,7 @@
       "mermaid": "Mermaid 圖表",
       "table": "表格",
       "divider": "分隔線",
+      "embed": "嵌入 HTML 頁面",
       "left": "靠左",
       "center": "置中",
       "right": "靠右",

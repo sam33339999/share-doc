@@ -114,6 +114,7 @@ describe('slash 選單：選了之後', () => {
     mermaid: '```mermaid\n‸\n```',
     table: '| ‸ |  |\n| --- | --- |\n|  |  |',
     divider: '---\n‸',
+    embed: '![[‸]]',
     left: ':::left\n‸\n:::',
     center: ':::center\n‸\n:::',
     right: ':::right\n‸\n:::',
@@ -194,6 +195,31 @@ describe('slash 選單：選了之後', () => {
       // 順序由 CodeMirror 用 localeCompare 決定，會跟著系統語系變（zh-TW 依筆畫、en-US 依碼位），所以不比順序
       expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['首頁', '筆記'].sort())
     })
+  })
+})
+
+describe('嵌入 HTML 頁面（/ 選單）', () => {
+  it('插入 ![[]]，接著只列出 HTML 頁面；選了補上 ]]', async () => {
+    const v = make('/embed', 6, wikilinkAutocomplete({
+      linkCandidates: () => [{ title: '首頁', kind: 'note' }, { title: '任務', kind: 'database' }, { title: '儀表板', kind: 'html' }],
+      rowCandidates: () => ['寫報告'],
+    }))
+    pick(v, 'embed')
+    expect(v.state.doc.toString()).toBe('![[]]')
+    expect(cursor(v)).toBe(3)
+    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label)).toEqual(['儀表板']))
+    const { acceptCompletion } = await import('@codemirror/autocomplete')
+    await vi.waitFor(() => {
+      acceptCompletion(v)
+      expect(v.state.doc.toString()).toBe('![[儀表板]]')
+    })
+  })
+
+  it('一般的 [[ 還是列出所有頁面（HTML 頁面也在裡面）', async () => {
+    const v = make('[[', 2, wikilinkAutocomplete({ linkCandidates: () => [{ title: '首頁', kind: 'note' }, { title: '儀表板', kind: 'html' }] }))
+    const { startCompletion } = await import('@codemirror/autocomplete')
+    startCompletion(v)
+    await vi.waitFor(() => expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['首頁', '儀表板'].sort()))
   })
 })
 
