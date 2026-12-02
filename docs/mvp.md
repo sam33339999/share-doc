@@ -75,6 +75,8 @@
 - ✅ GitHub 單向匯出和手動匯入（客戶端）。在本地版裡，這也是備份和跨裝置搬資料的方法。實作改用 GitHub REST API 而不是 gix（理由見 architecture.md 8.0）。
 
 ## 之後（v2 以後）
+> 還沒做的項目統一整理在 [roadmap.md](roadmap.md)（含建議的優先順序）；這裡留著當作歷史紀錄。
+
 - ✅ Relay 同步（可以自架）：v0.2 最小版本，v0.8 起有大檔案分段上傳、自動清掉沒人用的 blob；
   v0.22 整個工作區的備份和搬家（`sd-relay backup` / `restore`）
 - ✅ 帳號、權限（v0.12）：Email + 密碼、邀請連結、擁有者 / 可編輯 / 只能檢視、個人存取 token；v0.23 email 連結登入（magic link）
@@ -83,7 +85,7 @@
   網址帶金鑰的分享連結（v0.19）、用另一台裝置核准新裝置（v0.20）。設計見 architecture.md 第 6 節
 - ✅ MCP server（v0.11，`apps/mcp`）：透過 Relay 讀寫筆記和資料庫，支援權限、訪客、加密工作區
 - ✅ 版本歷史（v0.27，每台裝置各自保存，見 architecture.md 4.4）
-- 留言、通知
+- ✅ 留言（v0.37）、通知（v0.38）：見 architecture.md 4.5
 - 手機版（Capacitor + uniffi）
 - GitHub 雙向同步
 - DuckDB 分析和 Parquet 匯出（等做 server sync 時再評估）

@@ -20,6 +20,7 @@
 
 - 機制設計：[docs/architecture.md](docs/architecture.md)
 - MVP 範圍：[docs/mvp.md](docs/mvp.md)
+- 接下來可以做的：[docs/roadmap.md](docs/roadmap.md)
 - 疑難排解：[docs/troubleshooting.md](docs/troubleshooting.md)
 - 授權：[AGPL-3.0](LICENSE)
 
