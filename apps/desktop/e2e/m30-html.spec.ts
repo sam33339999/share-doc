@@ -124,8 +124,8 @@ test('HTML 頁面嵌入筆記：/ 選單插入 ![[頁面]]，混合、分割、�
   await expect(selected).toContainText('嵌入頁面')
   await page.waitForTimeout(150) // CodeMirror 會忽略選單剛更新 75ms 內的 Enter
   await page.keyboard.press('Enter')
-  // 接著列出能嵌入的頁面（筆記和 HTML 頁面），打字篩選
-  await expect(page.locator('.cm-tooltip-autocomplete li')).toHaveCount(2)
+  // 接著列出能嵌入的頁面（筆記和 HTML 頁面；新工作區的「開始使用」也算），打字篩選
+  await expect(page.locator('.cm-tooltip-autocomplete li')).toHaveCount(3)
   await page.keyboard.type('儀表')
   await expect(page.locator('.cm-tooltip-autocomplete li')).toHaveCount(1)
   await expect(selected).toContainText('儀表板')

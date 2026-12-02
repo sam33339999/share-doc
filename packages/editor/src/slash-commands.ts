@@ -134,25 +134,44 @@ function inCode(state: EditorState, pos: number) {
   return false
 }
 
+/**
+ * 把指令的範本插入 from–to（取代這一段）。區塊語法前面已經有文字時，另起一個段落。
+ * `/` 選單和指令面板（Ctrl+K 的「插入」）共用。
+ */
+function insertTemplate(view: EditorView, cmd: SlashCommand, from: number, to: number, completion: Completion | null) {
+  const { state } = view
+  const line = state.doc.lineAt(from)
+  let template = cmd.template
+  if (cmd.block) {
+    const before = state.sliceDoc(line.from, from)
+    if (before.trim()) {
+      // 「文字 /todo」：前面的空白一起換掉，在下面另起一段
+      from = line.from + before.trimEnd().length
+      template = `\n\n${template}`
+    }
+    else if (cmd.blankBefore && line.number > 1 && state.doc.line(line.number - 1).text.trim()) template = `\n${template}`
+  }
+  // snippet 的型別要求 Completion，實際上沒有選單項目時傳 null 就好（只用來標註是哪個選項）
+  snippet(template)(view, completion as Completion, from, to)
+  if (cmd.reopen) startCompletion(view)
+}
+
 function apply(cmd: SlashCommand) {
   // from 是 `/` 後面一格（CompletionResult.from）；連 `/` 一起取代。
-  return (view: EditorView, completion: Completion, after: number, to: number) => {
-    const { state } = view
-    let from = after - 1
-    const line = state.doc.lineAt(from)
-    let template = cmd.template
-    if (cmd.block) {
-      const before = state.sliceDoc(line.from, from)
-      if (before.trim()) {
-        // 「文字 /todo」：前面的空白一起換掉，在下面另起一段
-        from = line.from + before.trimEnd().length
-        template = `\n\n${template}`
-      }
-      else if (cmd.blankBefore && line.number > 1 && state.doc.line(line.number - 1).text.trim()) template = `\n${template}`
-    }
-    snippet(template)(view, completion, from, to)
-    if (cmd.reopen) startCompletion(view)
-  }
+  return (view: EditorView, completion: Completion, after: number, to: number) => insertTemplate(view, cmd, after - 1, to, completion)
+}
+
+/**
+ * 不經過 `/` 選單，直接在游標插入某個指令的範本：指令面板（Ctrl+K）的「插入」用。
+ * 跟從選單選一樣：游標放在第一格，Tab 跳下一格，`[[`、嵌入接著列出頁面。有選取文字時插在選取的後面，不會蓋掉選取的文字。
+ */
+export function insertSlashCommand(view: EditorView, id: SlashCommandId): boolean {
+  if (view.state.readOnly) return false
+  const cmd = SLASH_COMMANDS.find((c) => c.id === id)
+  if (!cmd) return false
+  const at = view.state.selection.main.to
+  insertTemplate(view, cmd, at, at, null)
+  return true
 }
 
 /** 選單項目 → 指令 id（畫圖示用）。 */

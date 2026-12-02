@@ -1,16 +1,20 @@
-import { formatRoute, parseRoute, validateSyncConfig, type Host, type Route, type WorkspaceInfo } from '@share-doc/host-api'
+import { externalLink, formatRoute, parseRoute, validateSyncConfig, type Host, type Route, type WorkspaceInfo } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
+import { trashNode } from '@share-doc/model'
 import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { CommandPalette } from './components/CommandPalette'
 import { NotePage } from './components/NotePage'
 import { MyTasksPage } from './components/MyTasksPage'
 import { HtmlPage } from './components/HtmlPage'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SearchDialog } from './components/SearchDialog'
+import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { Sidebar } from './components/Sidebar'
-import { ReadOnlyBanner } from './components/SyncPanel'
+import { ReadOnlyBanner, useReadOnly } from './components/SyncPanel'
+import { useCommand } from './commands'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
 import { pushRecent } from './recent'
@@ -19,6 +23,7 @@ import { TASKS_PAGE } from './tasks'
 import { LinkMaintenance } from './link-maintenance'
 import { usePresenceUserSync } from './presence'
 import { useTheme } from './theme'
+import { addWelcomePage, findWelcomePage, needsWelcome } from './welcome'
 import { useWorkspace, WorkspaceProvider } from './workspace-context'
 
 // Database（TanStack Table、dnd-kit…）只有打開資料庫時才載入，不放進主 bundle。
@@ -76,6 +81,65 @@ function MainPane({ ext }: { ext: AppExtensions }) {
   return <NotePage key={node.id} node={node} />
 }
 
+/** 打開的頁面能做的事（指令面板）：重新命名、複製連結、在新視窗開、移到垃圾桶。跟檔案樹的右鍵選單一樣。 */
+function PageCommands() {
+  const t = useT()
+  const { host } = useHost()
+  const { doc, tree, info } = useWorkspace()
+  const { current, open } = useNav()
+  const readOnly = useReadOnly()
+  const node = current ? tree.get(current) : undefined
+  const page = node && node.kind !== 'folder' ? node : null
+  const route = page ? { workspace: info.id, doc: page.id, row: null } : null
+  const fail = (e: unknown) => toast.error(t('error.generic', { message: String(e) }))
+  useCommand(
+    'renamePage',
+    page && !readOnly && (() => {
+      const input = document.querySelector<HTMLInputElement>('[data-region="main"] [data-testid="note-title"]')
+      input?.focus()
+      input?.select()
+    }),
+  )
+  useCommand('copyLink', route && (() => void navigator.clipboard.writeText(externalLink(host.platform, route)).then(() => toast.success(t('tree.linkCopied')), fail)))
+  useCommand('openInWindow', route && (() => void host.openWindow(formatRoute(route)).catch(fail)))
+  useCommand(
+    'trashPage',
+    page && !readOnly && (() => {
+      trashNode(doc, page.id)
+      open(null)
+    }),
+  )
+  return null
+}
+
+/** 外觀、說明：哪裡都做得到的指令。 */
+function GlobalCommands() {
+  const { registry } = useHost()
+  const { doc, tree } = useWorkspace()
+  const open = useNav((s) => s.open)
+  const readOnly = useReadOnly()
+  const { mode, setMode } = useTheme()
+  useCommand('themeLight', mode !== 'light' && (() => setMode('light')))
+  useCommand('themeDark', mode !== 'dark' && (() => setMode('dark')))
+  useCommand('themeSystem', mode !== 'system' && (() => setMode('system')))
+  // 「開始使用」：已經有就打開，刪掉了就再建一篇
+  const welcome = findWelcomePage(tree)
+  useCommand('welcome', (welcome || !readOnly) && (() => (welcome ? open(welcome.id) : void addWelcomePage(registry, doc).then(open))))
+  return null
+}
+
+/** 剛建立的工作區：放一篇「開始使用」並打開。 */
+function WelcomeSeeder() {
+  const { registry } = useHost()
+  const { doc, info } = useWorkspace()
+  const open = useNav((s) => s.open)
+  useEffect(() => {
+    if (!needsWelcome.delete(info.id)) return
+    void addWelcomePage(registry, doc).then(open)
+  }, [registry, doc, info.id, open])
+  return null
+}
+
 function Shell({ ext }: { ext: AppExtensions }) {
   const { host, registry, presence } = useHost()
   const t = useT()
@@ -121,7 +185,11 @@ function Shell({ ext }: { ext: AppExtensions }) {
     void (async () => {
       try {
         let all = await host.listWorkspaces()
-        if (all.length === 0) all = [await host.createWorkspace(t('workspace.default'))]
+        if (all.length === 0) {
+          const w = await host.createWorkspace(t('workspace.default'))
+          needsWelcome.add(w.id)
+          all = [w]
+        }
         setList(all)
         // 網址指定了工作區（重新整理、新分頁、新視窗、外部連結）就開那個，不然開上次的
         const route = parseRoute(location.hash)
@@ -193,6 +261,7 @@ function Shell({ ext }: { ext: AppExtensions }) {
       }}
       onCreate={async (name) => {
         const w = await host.createWorkspace(name)
+        needsWelcome.add(w.id)
         setList(await host.listWorkspaces())
         await openWs(w)
       }}
@@ -293,6 +362,11 @@ function Shell({ ext }: { ext: AppExtensions }) {
         </div>
         <QuickSwitcher />
         <SearchDialog />
+        <CommandPalette />
+        <ShortcutsDialog />
+        <PageCommands />
+        <GlobalCommands />
+        <WelcomeSeeder />
       </LinkMaintenance>
     </WorkspaceProvider>
   )

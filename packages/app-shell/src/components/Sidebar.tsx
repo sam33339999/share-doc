@@ -2,19 +2,21 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { Database, FileCode, FilePlus, FolderPlus, ListTodo, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, ListTodo, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCommand } from '../commands'
+import { shortcutText, matchShortcut } from '../shortcuts'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
 import { TASKS_PAGE } from '../tasks'
 import { useWorkspace } from '../workspace-context'
+import { openPalette } from './CommandPalette'
 import { NotificationsButton } from './Notifications'
+import { openShortcuts } from './ShortcutsDialog'
 import { SettingsButton } from './SettingsDialog'
 import { SyncIndicator, useReadOnly } from './SyncPanel'
 import { TrashSection } from './TrashSection'
 import { TreeView, useCreateNode } from './TreeView'
-
-const TOGGLE_HINT = 'Ctrl+\\'
 
 function IconButton({ label, onClick, children, testId, side }: { label: string; onClick: () => void; children: ReactNode; testId?: string; side?: 'right' }) {
   return (
@@ -34,7 +36,7 @@ function useToggleShortcut() {
   const toggle = useSidebar((s) => s.toggle)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
+      if (matchShortcut(e, 'toggleSidebar')) {
         e.preventDefault()
         toggle()
       }
@@ -94,12 +96,25 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const readOnly = useReadOnly()
   const { collapsed, width, toggle } = useSidebar()
   useToggleShortcut()
+  useCommand('switcher', () => setSwitcherOpen(true))
+  useCommand('search', () => setSearchOpen(true))
+  useCommand('toggleSidebar', toggle)
+  useCommand('myTasks', () => openPage(TASKS_PAGE))
+  useCommand('newNote', !readOnly && (() => create('note')))
+  useCommand('newDatabase', !readOnly && (() => create('database')))
+  useCommand('newHtml', !readOnly && (() => create('html')))
+  useCommand('newFolder', !readOnly && (() => create('folder')))
+  const toggleHint = shortcutText('toggleSidebar')
+  const searchLabel = `${t('search.title')} (${shortcutText('search')})`
+  const switcherLabel = `${t('switcher.title')} (${shortcutText('switcher')})`
+  const paletteLabel = `${t('commands.title')} (${shortcutText('palette')})`
+  const shortcutsLabel = `${t('shortcuts.title')} (${shortcutText('shortcuts')})`
 
   // 收起來：只留一排圖示（展開、新增、搜尋、設定、同步狀態）
   if (collapsed) {
     return (
       <aside className="flex h-full w-11 shrink-0 flex-col items-center gap-0.5 border-r bg-sidebar py-2 text-sidebar-foreground" data-region="sidebar" data-collapsed="true">
-        <IconButton label={`${t('sidebar.expand')} (${TOGGLE_HINT})`} onClick={toggle} testId="sidebar-toggle" side="right">
+        <IconButton label={`${t('sidebar.expand')} (${toggleHint})`} onClick={toggle} testId="sidebar-toggle" side="right">
           <PanelLeftOpen />
         </IconButton>
         {!readOnly && (
@@ -107,17 +122,23 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
             <FilePlus />
           </IconButton>
         )}
-        <IconButton label={`${t('search.title')} (Ctrl+Shift+F)`} onClick={() => setSearchOpen(true)} testId="open-search" side="right">
+        <IconButton label={searchLabel} onClick={() => setSearchOpen(true)} testId="open-search" side="right">
           <TextSearch />
         </IconButton>
-        <IconButton label={`${t('switcher.title')} (Ctrl+P)`} onClick={() => setSwitcherOpen(true)} testId="open-switcher" side="right">
+        <IconButton label={switcherLabel} onClick={() => setSwitcherOpen(true)} testId="open-switcher" side="right">
           <Search />
         </IconButton>
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks" side="right">
           <ListTodo />
         </IconButton>
+        <IconButton label={paletteLabel} onClick={() => openPalette()} testId="open-palette" side="right">
+          <Command />
+        </IconButton>
         <NotificationsButton compact />
         <div className="flex-1" />
+        <IconButton label={shortcutsLabel} onClick={() => openShortcuts()} testId="open-shortcuts" side="right">
+          <Keyboard />
+        </IconButton>
         <SettingsButton />
         <SyncIndicator workspaceId={info.id} workspaceName={info.name} compact />
       </aside>
@@ -128,7 +149,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
     <aside className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" style={{ width }} data-region="sidebar" data-collapsed="false">
       <div className="flex items-center gap-1 p-2">
         <div className="min-w-0 flex-1">{header}</div>
-        <IconButton label={`${t('sidebar.collapse')} (${TOGGLE_HINT})`} onClick={toggle} testId="sidebar-toggle">
+        <IconButton label={`${t('sidebar.collapse')} (${toggleHint})`} onClick={toggle} testId="sidebar-toggle">
           <PanelLeftClose />
         </IconButton>
       </div>
@@ -150,14 +171,17 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
           </>
         )}
         <div className="flex-1" />
-        <IconButton label={`${t('search.title')} (Ctrl+Shift+F)`} onClick={() => setSearchOpen(true)} testId="open-search">
+        <IconButton label={searchLabel} onClick={() => setSearchOpen(true)} testId="open-search">
           <TextSearch />
         </IconButton>
-        <IconButton label={`${t('switcher.title')} (Ctrl+P)`} onClick={() => setSwitcherOpen(true)} testId="open-switcher">
+        <IconButton label={switcherLabel} onClick={() => setSwitcherOpen(true)} testId="open-switcher">
           <Search />
         </IconButton>
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks">
           <ListTodo />
+        </IconButton>
+        <IconButton label={paletteLabel} onClick={() => openPalette()} testId="open-palette">
+          <Command />
         </IconButton>
         <NotificationsButton />
       </div>
@@ -167,6 +191,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
       <TrashSection />
       <div className="flex items-center gap-1 border-t p-2">
         <SettingsButton />
+        <IconButton label={shortcutsLabel} onClick={() => openShortcuts()} testId="open-shortcuts">
+          <Keyboard />
+        </IconButton>
         {footer}
         <div className="flex-1" />
         <SyncIndicator workspaceId={info.id} workspaceName={info.name} />

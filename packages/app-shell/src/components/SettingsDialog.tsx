@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/compo
 import { deletePerson, peopleMap, readPeople, renamePerson } from '@share-doc/model'
 import { Monitor, Moon, Settings, Sun, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { useCommand } from '../commands'
 import { useHost } from '../host-context'
 import { useWorkspace } from '../workspace-context'
 import { PRESENCE_COLORS, usePresenceSettings } from '../presence'
@@ -92,6 +93,7 @@ function CommitName({ value, onCommit, label }: { value: string; onCommit: (v: s
 export function SettingsButton() {
   const t = useT()
   const [open, setOpen] = useState(false)
+  useCommand('settings', () => setOpen(true))
   return (
     <>
       <Tooltip>

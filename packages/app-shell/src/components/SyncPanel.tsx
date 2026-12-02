@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/compo
 import { AlertTriangle, Cloud, CloudOff, Copy, Eye, Loader2, LogOut, Server, Users, X } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
+import { useCommand } from '../commands'
 import { useHost } from '../host-context'
 import { forgetRelay, getRelayHistory, lastRelay, rememberRelay } from '../relay-history'
 import { useNav } from '../stores'
@@ -86,6 +87,7 @@ export function SyncIndicator({ workspaceId, workspaceName, compact }: { workspa
   const t = useT()
   const status = useSyncStatus()
   const [open, setOpen] = useState(false)
+  useCommand('sync', () => setOpen(true))
   const Icon = ICONS[status.state]
   const label = t(`sync.state.${status.state}`)
   return (

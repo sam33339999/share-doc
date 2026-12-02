@@ -76,8 +76,9 @@ test('我的任務：指派給我的資料列、@ 到我的待辦、日期提醒
   const tasks = page.getByTestId('my-tasks-page')
   await expect(tasks.getByTestId('my-tasks-hint')).toBeVisible()
   await expect(page.getByTestId('notifications-button')).toHaveCount(0)
-  // 沒有名字可以比對：列出全部的待辦
-  await expect(tasks.getByTestId('my-checklist-text')).toHaveText(['準備投影片 @小明', '訂會議室'])
+  // 沒有名字可以比對：列出全部的待辦（新工作區的「開始使用」也有兩個練習用的待辦）
+  const all = ['準備投影片 @小明', '勾一下這個待辦', '打 `/` 插入一個表格', '訂會議室']
+  await expect(tasks.getByTestId('my-checklist-text')).toHaveText(all)
 
   // 我是小明
   await tasks.getByTestId('my-tasks-me').selectOption({ label: '小明' })
@@ -86,7 +87,7 @@ test('我的任務：指派給我的資料列、@ 到我的待辦、日期提醒
   await expect(tasks.getByTestId('my-task-date')).toHaveText(`截止 ${dayFromNow(1)}`)
   await expect(tasks.getByTestId('my-checklist-text')).toHaveText(['準備投影片 @小明'])
   await tasks.getByTestId('my-checklist-all').click()
-  await expect(tasks.getByTestId('my-checklist-text')).toHaveText(['準備投影片 @小明', '訂會議室'])
+  await expect(tasks.getByTestId('my-checklist-text')).toHaveText(all)
   await tasks.getByTestId('my-checklist-mine').click()
 
   // 明天到期：通知收件匣有提醒，點了打開那一列

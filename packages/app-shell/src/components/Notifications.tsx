@@ -9,6 +9,7 @@ import { cn } from '@share-doc/ui-kit/lib/utils'
 import { AtSign, Bell, CalendarClock, MessageSquare, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type * as Y from 'yjs'
+import { useCommand } from '../commands'
 import { useCommentsUi } from '../comments'
 import { useNav } from '../stores'
 import { useDueReminders, useMe, useToday } from '../tasks'
@@ -51,6 +52,8 @@ export function NotificationsButton({ compact = false }: { compact?: boolean }) 
   const due = useDueReminders(me)
   const list = useNotifications(ws, me.userId, due)
   const unread = list.filter((n) => !n.read).length
+
+  useCommand('notifications', !!me.userId && (() => setShow(true)))
 
   // 打開工作區時清掉舊的通知（只能檢視的人寫不進去）
   useEffect(() => {

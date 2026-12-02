@@ -228,13 +228,16 @@ export function clearFormat(view: EditorView): boolean {
 
 /**
  * 快捷鍵：Ctrl/⌘ + B 粗體、I 斜體、U 底線、Shift+X 刪除線、Shift+H 螢光筆、` 行內程式碼。
- * 優先順序要比預設的 keymap 高（預設的 Mod-i 是「選取上一層語法」）。
+ * 快捷鍵總覽（app-shell 的 shortcuts.ts）、指令面板也從這張表讀，改這裡就會一起更新。
  */
-export const formatKeymap = Prec.high(keymap.of([
-  { key: 'Mod-b', run: (v) => toggleMark(v, 'bold') },
-  { key: 'Mod-i', run: (v) => toggleMark(v, 'italic') },
-  { key: 'Mod-u', run: (v) => toggleMark(v, 'underline') },
-  { key: 'Mod-Shift-x', run: (v) => toggleMark(v, 'strike') },
-  { key: 'Mod-Shift-h', run: (v) => toggleMark(v, 'highlight') },
-  { key: 'Mod-`', run: (v) => toggleMark(v, 'code') },
-]))
+export const FORMAT_KEYS: Record<FormatMark, string> = {
+  bold: 'Mod-b',
+  italic: 'Mod-i',
+  underline: 'Mod-u',
+  strike: 'Mod-Shift-x',
+  highlight: 'Mod-Shift-h',
+  code: 'Mod-`',
+}
+
+/** 優先順序要比預設的 keymap 高（預設的 Mod-i 是「選取上一層語法」）。 */
+export const formatKeymap = Prec.high(keymap.of(FORMAT_MARKS.map((m) => ({ key: FORMAT_KEYS[m], run: (v: EditorView) => toggleMark(v, m) }))))

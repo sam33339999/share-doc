@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogTitle } from '@share-doc/ui-kit/components
 import { Database, FileCode, FileText, Rows3, Search } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useHost } from '../host-context'
+import { matchShortcut } from '../shortcuts'
 import { useNav } from '../stores'
 
 /** 把查詢詞在文字裡標出來（不分大小寫）。 */
@@ -37,7 +38,7 @@ export function SearchDialog() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      if (matchShortcut(e, 'search')) {
         e.preventDefault()
         setSearchOpen(true)
       }

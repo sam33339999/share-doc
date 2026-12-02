@@ -79,7 +79,8 @@ test('匯出到資料夾，再匯入成新的工作區', async () => {
     const p2 = second.page
     await p2.getByTestId('workspace-switcher').click()
     await p2.getByTestId('import-workspace').click()
-    await expect(p2.getByText('已匯入：2 篇筆記、1 個資料庫、1 筆資料')).toBeVisible()
+    // 3 篇：首頁、規格，和新工作區自動放的「開始使用」
+    await expect(p2.getByText('已匯入：3 篇筆記、1 個資料庫、1 筆資料')).toBeVisible()
     await expect(p2.getByTestId('workspace-name')).toHaveText('我的工作區')
     await treeItem(p2, '首頁').click()
     await expect(editor(p2)).toContainText('連到')

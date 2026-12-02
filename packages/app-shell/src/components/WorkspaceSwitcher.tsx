@@ -6,6 +6,7 @@ import {
 } from '@share-doc/ui-kit/components/dropdown-menu'
 import { ChevronsUpDown } from 'lucide-react'
 import { useState } from 'react'
+import { useCommand } from '../commands'
 import { PromptDialog } from './PromptDialog'
 import { GitHubDialog, GitHubImportDialog } from './GitHubPanel'
 import { LeaveDialog } from './LeaveDialog'
@@ -30,6 +31,14 @@ export function WorkspaceSwitcher(props: {
   const [dialog, setDialog] = useState<'create' | 'rename' | 'join' | 'github' | 'github-import' | 'leave' | null>(null)
   // 有沒有在同步：看目前的同步狀態（工作區清單裡的設定要重新讀才會更新）
   const synced = useSyncStatus().state !== 'off'
+  useCommand('newWorkspace', () => setDialog('create'))
+  useCommand('joinWorkspace', () => setDialog('join'))
+  useCommand('renameWorkspace', () => setDialog('rename'))
+  useCommand('exportWorkspace', props.onExport)
+  useCommand('importWorkspace', props.onImport)
+  useCommand('github', () => setDialog('github'))
+  useCommand('githubImport', () => setDialog('github-import'))
+  useCommand('mirror', props.onToggleMirror)
   return (
     <>
       <DropdownMenu>

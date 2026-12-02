@@ -613,6 +613,17 @@ assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
   - 外部連結 `share-doc://open/<工作區>/<頁面>/<資料列>`：打包好的 App 才向系統註冊（electron-builder 的 `protocols` + `setAsDefaultProtocolClient`）。
     macOS 從 `open-url` 進來，Windows、Linux 從第二個執行個體的參數（`second-instance`）進來，都交給最後拿到焦點的視窗。
 
+### 指令面板和快捷鍵（v0.41）
+- 快捷鍵只有一張表：`app-shell/src/shortcuts.ts` 的 `SHORTCUTS`（CodeMirror 寫法 `Mod-Shift-f`）。處理按鍵（`matchShortcut`）、按鈕提示、
+  指令面板右邊的提示、快捷鍵總覽（`?`）都讀它；格式的快捷鍵直接用 editor 的 `FORMAT_KEYS`（編輯器的 keymap 也是）。
+- 指令面板（Ctrl+K）的清單是固定的（`commands.ts` 的 `COMMANDS`，名稱在語系檔 `commands.items`，測試檢查每種語言都有），
+  但「做什麼」由本來就有那個功能的元件在掛著時註冊（`useCommand(id, run)`，同一個指令後掛上的優先）。所以面板只列出現在做得到的事，
+  也不用另外寫一份動作；新增一個按鈕、選單項目時，順便 `useCommand` 一行就會出現在面板裡。
+- 編輯動作（插入 `/` 選單的語法、格式、留言）對「最後有焦點的編輯器」做：`editing` 裡的 `trackEditorFocus` 記住它，
+  所有模式和資料列正文都有。面板關好（`onCloseAutoFocus`）之後才把焦點交回編輯器再執行。
+- 搜尋自己排（`rankCommands`）：每個字都要出現在名稱或英文關鍵字裡，不做模糊比對。cmdk 1.1 的分組排序找不到分組（用內部 id 查 `data-value`），模糊比對也太寬鬆。
+- 「開始使用」：新的工作區（第一次打開 App 的預設工作區、從選單建立的）放一篇（`welcome.ts`）。加入、匯入的工作區不放，避免同步給所有人。
+
 ### Host API（草案）
 ```ts
 interface Host {

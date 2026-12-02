@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { wikilinkAutocomplete } from '../src/wikilink-complete'
 import { sourceMode } from '../src/source-mode'
 import { CONTAINER_KINDS, type ContainerKind } from '../src/layout'
-import { SLASH_COMMANDS, slashCommands, slashCompletion, type SlashCommandId, type SlashCommandLabels } from '../src/slash-commands'
+import { insertSlashCommand, SLASH_COMMANDS, slashCommands, slashCompletion, type SlashCommandId, type SlashCommandLabels } from '../src/slash-commands'
 
 const labels: SlashCommandLabels = {
   commands: Object.fromEntries(SLASH_COMMANDS.map((c) => [c.id, `zh-${c.id}`])) as Record<SlashCommandId, string>,
@@ -83,6 +83,42 @@ describe('slash 選單：什麼時候跳出來', () => {
   })
 })
 
+/**
+ * 每個指令在空白文件選了之後插入的內容，`‸` 是游標位置。
+ * 型別是 Record<SlashCommandId, …>：SLASH_COMMANDS 加了新指令卻沒寫這裡，typecheck 就會失敗。
+ */
+const INSERTS: Record<SlashCommandId, string> = {
+  h1: '# ‸',
+  h2: '## ‸',
+  h3: '### ‸',
+  bullet: '- ‸',
+  numbered: '1. ‸',
+  todo: '- [ ] ‸',
+  quote: '> ‸',
+  code: '```‸\n\n```',
+  mermaid: '```mermaid\n‸\n```',
+  table: '| ‸ |  |\n| --- | --- |\n|  |  |',
+  divider: '---\n‸',
+  embed: '![[‸]]',
+  left: ':::left\n‸\n:::',
+  center: ':::center\n‸\n:::',
+  right: ':::right\n‸\n:::',
+  row: ':::row\n‸\n|||\n\n:::',
+  group: ':::block\n‸\n:::',
+  wikilink: '[[‸]]',
+  rowlink: '[[‸]]',
+  giftime: '[[‸#t=]]',
+  link: '[‸]()',
+  image: '![‸|300]()',
+  bold: '**‸**',
+  italic: '*‸*',
+  strike: '~~‸~~',
+  inlineCode: '`‸`',
+  underline: '<u>‸</u>',
+  highlight: '<mark>‸</mark>',
+  color: '<span style="color: #d44c47">‸</span>',
+}
+
 describe('slash 選單：選了之後', () => {
   it('標題：連 /h1 一起換成 # ，游標在後面', () => {
     const v = make('/h1')
@@ -97,42 +133,6 @@ describe('slash 選單：選了之後', () => {
     expect(v.state.doc.toString()).toBe('```\n\n```')
     expect(cursor(v)).toBe(3)
   })
-
-  /**
-   * 每個指令在空白文件選了之後插入的內容，`‸` 是游標位置。
-   * 型別是 Record<SlashCommandId, …>：SLASH_COMMANDS 加了新指令卻沒寫這裡，typecheck 就會失敗。
-   */
-  const INSERTS: Record<SlashCommandId, string> = {
-    h1: '# ‸',
-    h2: '## ‸',
-    h3: '### ‸',
-    bullet: '- ‸',
-    numbered: '1. ‸',
-    todo: '- [ ] ‸',
-    quote: '> ‸',
-    code: '```‸\n\n```',
-    mermaid: '```mermaid\n‸\n```',
-    table: '| ‸ |  |\n| --- | --- |\n|  |  |',
-    divider: '---\n‸',
-    embed: '![[‸]]',
-    left: ':::left\n‸\n:::',
-    center: ':::center\n‸\n:::',
-    right: ':::right\n‸\n:::',
-    row: ':::row\n‸\n|||\n\n:::',
-    group: ':::block\n‸\n:::',
-    wikilink: '[[‸]]',
-    rowlink: '[[‸]]',
-    giftime: '[[‸#t=]]',
-    link: '[‸]()',
-    image: '![‸|300]()',
-    bold: '**‸**',
-    italic: '*‸*',
-    strike: '~~‸~~',
-    inlineCode: '`‸`',
-    underline: '<u>‸</u>',
-    highlight: '<mark>‸</mark>',
-    color: '<span style="color: #d44c47">‸</span>',
-  }
 
   /**
    * 每種 `:::` 容器在 `/` 選單裡對應的指令。型別是 Record<ContainerKind, …>：
@@ -195,6 +195,41 @@ describe('slash 選單：選了之後', () => {
       // 順序由 CodeMirror 用 localeCompare 決定，會跟著系統語系變（zh-TW 依筆畫、en-US 依碼位），所以不比順序
       expect(currentCompletions(v.state).map((c) => c.label).sort()).toEqual(['首頁', '筆記'].sort())
     })
+  })
+})
+
+describe('不經過 / 選單直接插入（指令面板的「插入」）', () => {
+  it.each(SLASH_COMMANDS.map((c) => c.id))('%s：在空白文件插入的內容和游標位置跟 / 選單一樣', (id) => {
+    const v = make('')
+    expect(insertSlashCommand(v, id)).toBe(true)
+    const want = INSERTS[id]
+    const at = want.indexOf('‸')
+    expect(v.state.doc.toString()).toBe(want.slice(0, at) + want.slice(at + 1))
+    expect(cursor(v)).toBe(at)
+  })
+
+  it('行尾有文字時，區塊語法另起一段；行內語法就地插入', () => {
+    const a = make('段落')
+    insertSlashCommand(a, 'h2')
+    expect(a.state.doc.toString()).toBe('段落\n\n## ')
+    a.destroy()
+    const b = make('段落')
+    insertSlashCommand(b, 'inlineCode')
+    expect(b.state.doc.toString()).toBe('段落``')
+    expect(cursor(b)).toBe(3)
+  })
+
+  it('有選取文字時插在選取的後面，不蓋掉', () => {
+    const v = make('選取的字')
+    v.dispatch({ selection: { anchor: 0, head: 2 } })
+    insertSlashCommand(v, 'link')
+    expect(v.state.doc.toString()).toBe('選取[]()的字')
+  })
+
+  it('唯讀的編輯器不插入', () => {
+    const v = make('', 0, [EditorState.readOnly.of(true)])
+    expect(insertSlashCommand(v, 'h1')).toBe(false)
+    expect(v.state.doc.toString()).toBe('')
   })
 })
 

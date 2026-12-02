@@ -8,6 +8,7 @@ import { Input } from '@share-doc/ui-kit/components/input'
 import { Copy, Share2, UserMinus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { useCommand } from '../commands'
 import { useHost } from '../host-context'
 import { inviteLink, relayApi } from './RelayAccount'
 import { useSyncStatus } from './SyncPanel'
@@ -25,7 +26,9 @@ export function ShareButton({ node }: { node: TreeNode }) {
   useEffect(() => {
     void host.getSyncConfig().then(setConfig)
   }, [host, status.state])
-  if (status.role !== 'owner' || !config) return null
+  const visible = status.role === 'owner' && !!config
+  useCommand('share', visible && (() => setOpen(true)))
+  if (!visible) return null
   return (
     <>
       <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={() => setOpen(true)} data-testid="share-button">

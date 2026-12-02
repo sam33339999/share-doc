@@ -10,6 +10,7 @@ import { History, Pencil, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import type * as Y from 'yjs'
+import { useCommand } from '../commands'
 import { useEditorSetup } from '../editor-setup'
 import { useHost } from '../host-context'
 import { useText } from './EditorModes'
@@ -29,6 +30,7 @@ export function HistoryButton({ docId, text, className, renderContent }: {
 }) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  useCommand('history', !!text && (() => setOpen(true)))
   return (
     <>
       <Button

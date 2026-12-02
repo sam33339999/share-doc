@@ -14,6 +14,7 @@ import { Check, MessageSquare, MessageSquarePlus, Pencil, RotateCcw, Trash2, X }
 import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { isMine, revealThread, useCommentAuthor, useCommentsUi, useThreads, useWorkspaceMembers } from '../comments'
+import { useCommand } from '../commands'
 import { useWorkspace } from '../workspace-context'
 import { useReadOnly } from './SyncPanel'
 
@@ -32,6 +33,7 @@ export function CommentsButton({ docId, doc }: { docId: string; doc: Y.Doc | nul
   const open = useCommentsUi((s) => !!s.open[docId])
   const setOpen = useCommentsUi((s) => s.setOpen)
   const count = threads.filter((x) => !x.resolved).length
+  useCommand('comments', !open && (() => setOpen(docId, true)))
   return (
     <Button
       variant={open ? 'secondary' : 'ghost'}

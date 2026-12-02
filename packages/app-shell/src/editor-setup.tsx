@@ -1,7 +1,7 @@
 // 編輯器的設定集中在這裡：每個能編輯 Markdown 的地方（原始碼、混合、分割模式、資料列正文）都從這裡拿。
 //
 // 編輯器 = 顯示方式（原始碼 / 混合）+ 編輯功能。編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、選取後的格式、留言和版面工具列、格式快捷鍵、
-// 留言的標示和 Ctrl+Alt+M）
+// 留言的標示和 Ctrl+Alt+M、指令面板要用的「最後有焦點的編輯器」）
 // 跟顯示方式無關，全部放在 `editing` 一份清單；加新的編輯功能時加在那裡，所有模式就都有，不會只做到其中一個。
 import type { Extension } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
@@ -14,7 +14,9 @@ import { findByTitle, formatGifFragment, isInTrash } from '@share-doc/model'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { createBlobResolver } from './blob-urls'
+import { trackEditorFocus } from './commands'
 import { docIdOf, startCommentFromView, useCommentsUi } from './comments'
+import { SHORTCUTS } from './shortcuts'
 import { createEmbedMounter, createTreeStore } from './components/PageEmbed'
 import { createMediaMounter, type CopyGifLink } from './components/MediaEmbed'
 import { useHost } from './host-context'
@@ -89,7 +91,7 @@ const comments: Extension = [
   }),
   keymap.of([
     {
-      key: 'Mod-Alt-m',
+      key: SHORTCUTS.comment.keys[0],
       run: (view) => {
         if (view.state.readOnly) return false
         const { from, to } = view.state.selection.main
@@ -190,7 +192,8 @@ export function useEditorSetup(): EditorSetup {
     }
 
     // 編輯功能：每種顯示方式都一樣。新的編輯功能加在這裡。
-    const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap, comments]
+    // trackEditorFocus：指令面板（Ctrl+K）的插入、格式、留言對最後一個有焦點的編輯器做
+    const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap, comments, trackEditorFocus]
     const display: Record<EditorDisplay, Extension> = {
       source: sourceMode,
       hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, onOpenLink }),

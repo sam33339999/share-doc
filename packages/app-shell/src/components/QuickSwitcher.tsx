@@ -4,6 +4,7 @@ import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, Comma
 import { Plus, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { getRecent, rankSwitcher } from '../recent'
+import { matchShortcut } from '../shortcuts'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { useReadOnly } from './SyncPanel'
@@ -24,7 +25,7 @@ export function QuickSwitcher() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'p' || e.key === 'o')) {
+      if (matchShortcut(e, 'switcher')) {
         e.preventDefault()
         setSwitcherOpen(true)
       }
@@ -33,8 +34,11 @@ export function QuickSwitcher() {
     return () => window.removeEventListener('keydown', onKey)
   }, [setSwitcherOpen])
 
+  // 打開時清空（從指令面板過來的話，帶著在那邊打的字）
   useEffect(() => {
-    if (switcherOpen) setQuery('')
+    if (!switcherOpen) return
+    setQuery(useNav.getState().switcherSeed ?? '')
+    useNav.setState({ switcherSeed: null })
   }, [switcherOpen])
 
   // 打開時讀一次最近開過的清單（關著的時候不用算）

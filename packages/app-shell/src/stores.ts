@@ -9,6 +9,8 @@ interface NavState {
   searchOpen: boolean
   /** 打開全文搜尋時預先填入的關鍵字（從快速切換跳過去）。 */
   searchSeed: string | null
+  /** 打開快速切換時預先填入的標題（從指令面板跳過去）。 */
+  switcherSeed: string | null
   /** 目前的資料庫裡點開的資料列（網址的最後一段）。 */
   row: string | null
   open: (id: string | null) => void
@@ -29,6 +31,7 @@ export const useNav = create<NavState>((set) => ({
   switcherOpen: false,
   searchOpen: false,
   searchSeed: null,
+  switcherSeed: null,
   row: null,
   open: (current) => set((s) => (s.current === current ? {} : { current, row: null })),
   openRow: (db, row) => set({ current: db, row }),

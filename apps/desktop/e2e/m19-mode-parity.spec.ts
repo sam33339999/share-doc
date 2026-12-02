@@ -111,6 +111,17 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('layout-menu')).toBeHidden()
 
+  // 指令面板（Ctrl+K）的「插入」：對這個編輯器做，插入後焦點回到編輯器
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('\n\n')
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.getByTestId('palette-input').fill('標題 3')
+  await expect(page.locator('[data-command="insert:h3"]'), `${where}：指令面板`).toHaveAttribute('data-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('command-palette')).toBeHidden()
+  await page.keyboard.type('面板插入')
+  await expect(ed, `${where}：指令面板的插入`).toContainText('### 面板插入')
+
   // / 選單嵌入頁面（接著列出筆記和 HTML 頁面；這裡直接打一個不存在的標題）。
   // 放在最後：嵌入的頁面有固定高度，放前面會把後面的格式工具列擠到視窗底部
   await page.keyboard.press('ControlOrMeta+End')

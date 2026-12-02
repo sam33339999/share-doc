@@ -18,6 +18,8 @@ import type { Awareness } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 import { useEditorSetup, type EditorDisplay } from '../editor-setup'
 import { useReadOnly } from './SyncPanel'
+import { useCommand } from '../commands'
+import { matchShortcut } from '../shortcuts'
 
 export const EDITOR_MODES = ['source', 'hybrid', 'split', 'preview'] as const
 export type EditorMode = (typeof EDITOR_MODES)[number]
@@ -38,17 +40,24 @@ export function useEditorMode(docId: string) {
     localStorage.setItem(modeKey(docId), m)
     setModeState(m)
   }
+  const toggle = () => setMode(mode === 'preview' ? lastEdit.current : 'preview')
   // Ctrl+E：在編輯（上一次的編輯模式）和預覽之間切換
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'e') {
+      if (matchShortcut(e, 'togglePreview')) {
         e.preventDefault()
-        setMode(mode === 'preview' ? lastEdit.current : 'preview')
+        toggle()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   })
+  // 指令面板：切換成其他模式（目前的模式不列）
+  useCommand('modeSource', mode !== 'source' && (() => setMode('source')))
+  useCommand('modeHybrid', mode !== 'hybrid' && (() => setMode('hybrid')))
+  useCommand('modeSplit', mode !== 'split' && (() => setMode('split')))
+  useCommand('modePreview', mode !== 'preview' && (() => setMode('preview')))
+  useCommand('togglePreview', toggle)
   return [mode, setMode] as const
 }
 
