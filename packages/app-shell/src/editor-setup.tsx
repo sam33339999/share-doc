@@ -1,11 +1,11 @@
 // 編輯器的設定集中在這裡：每個能編輯 Markdown 的地方（原始碼、混合、分割模式、資料列正文）都從這裡拿。
 //
-// 編輯器 = 顯示方式（原始碼 / 混合）+ 編輯功能。編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、版面工具列）
+// 編輯器 = 顯示方式（原始碼 / 混合）+ 編輯功能。編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、選取後的格式和版面工具列、格式快捷鍵）
 // 跟顯示方式無關，全部放在 `editing` 一份清單；加新的編輯功能時加在那裡，所有模式就都有，不會只做到其中一個。
 import type { Extension } from '@codemirror/state'
 import {
-  fileDrop, layoutToolbar, livePreview, SLASH_COMMANDS, slashCommands, sourceMode, wikilinkAutocomplete,
-  type SlashCommandId, type UploadFile, type WikilinkOptions,
+  FORMAT_MARKS, fileDrop, formatKeymap, layoutToolbar, livePreview, SLASH_COMMANDS, slashCommands, sourceMode, TEXT_COLORS, wikilinkAutocomplete,
+  type FormatMark, type SlashCommandId, type TextColorName, type UploadFile, type WikilinkOptions,
 } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { findByTitle, formatGifFragment, isInTrash } from '@share-doc/model'
@@ -36,7 +36,7 @@ function useSlashCommands() {
   )
 }
 
-/** 選取好幾個區塊時浮出來的版面工具列。 */
+/** 選取文字後浮出來的工具列：文字格式，和選到的區塊的擺放方式。 */
 function useToolbar() {
   const t = useT()
   return useMemo(
@@ -49,6 +49,13 @@ function useToolbar() {
         right: t('layout.alignRight'),
         row: (count) => t('layout.rowN', { count }),
         rowNeedsTwo: t('layout.rowNeedsTwo'),
+        format: {
+          marks: Object.fromEntries(FORMAT_MARKS.map((m) => [m, t(`format.${m}`)])) as Record<FormatMark, string>,
+          color: t('format.color'),
+          colors: Object.fromEntries(TEXT_COLORS.map((c) => [c.name, t(`format.colors.${c.name}`)])) as Record<TextColorName, string>,
+          defaultColor: t('format.defaultColor'),
+          clear: t('format.clear'),
+        },
       }),
     [t],
   )
@@ -127,7 +134,7 @@ export function useEditorSetup(): EditorSetup {
     }
 
     // 編輯功能：每種顯示方式都一樣。新的編輯功能加在這裡。
-    const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar]
+    const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap]
     const display: Record<EditorDisplay, Extension> = {
       source: sourceMode,
       hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, onOpenLink }),

@@ -1,7 +1,21 @@
-// 選取後浮出的擺放工具列：告訴你選到了幾個區塊，並提供包成區塊、對齊、並排。
+// 選取後浮出的工具列：
+// - 文字格式：粗體、斜體、底線、刪除線、行內程式碼、螢光筆、文字顏色、清除格式（inline-format.ts）
+// - 擺放：告訴你選到了幾個區塊，並提供包成區塊、對齊、並排
+// 唯讀的編輯器不顯示。
 import { StateField, type EditorState } from '@codemirror/state'
 import { EditorView, showTooltip, type Tooltip } from '@codemirror/view'
+import { clearFormat, setTextColor, toggleMark, type FormatMark } from './inline-format'
+import { TEXT_COLORS, type TextColorName } from './inline-html'
 import { blocksInRange, rowFromRange, wrapRange } from './layout-commands'
+
+export interface FormatToolbarLabels {
+  marks: Record<FormatMark, string>
+  color: string
+  /** 每個顏色的名稱 */
+  colors: Record<TextColorName, string>
+  defaultColor: string
+  clear: string
+}
 
 export interface LayoutToolbarLabels {
   /** 「已選 {count} 個區塊」 */
@@ -14,6 +28,8 @@ export interface LayoutToolbarLabels {
   row: (count: number) => string
   /** 只選到一個區塊、不能並排時的提示 */
   rowNeedsTwo: string
+  /** 文字格式的按鈕；沒有給就只有擺放的按鈕。 */
+  format?: FormatToolbarLabels
 }
 
 const ICONS: Record<string, string> = {
@@ -22,6 +38,14 @@ const ICONS: Record<string, string> = {
   center: '<path d="M17 12H7M19 18H5M21 6H3"/>',
   right: '<path d="M21 12H9M21 18H7M21 6H3"/>',
   row: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/>',
+  bold: '<path d="M6 12h9a4 4 0 010 8H7a1 1 0 01-1-1V5a1 1 0 011-1h7a4 4 0 010 8"/>',
+  italic: '<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>',
+  underline: '<path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/>',
+  strike: '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/>',
+  code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  highlight: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
+  color: '<path d="m4 20 6-16h4l6 16"/><path d="M7 14h10"/>',
+  clear: '<path d="M4 7V4h16v3"/><path d="M5 20h6"/><path d="M13 4 8 20"/><path d="m15 15 5 5"/><path d="m20 15-5 5"/>',
 }
 
 function icon(name: string) {
@@ -30,9 +54,9 @@ function icon(name: string) {
 
 function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | null {
   const sel = state.selection.main
-  if (sel.empty) return null
+  if (sel.empty || state.readOnly) return null
   const count = blocksInRange(state, sel.from, sel.to).length
-  if (!count) return null
+  if (!count && !labels.format) return null
   return {
     pos: sel.head,
     above: sel.head === sel.from,
@@ -42,11 +66,7 @@ function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | 
       const dom = document.createElement('div')
       dom.className = 'cm-sd-layout-toolbar'
       dom.dataset.testid = 'layout-toolbar'
-      const info = document.createElement('span')
-      info.className = 'cm-sd-layout-toolbar-info'
-      info.textContent = labels.selected(count)
-      dom.appendChild(info)
-      const button = (name: string, title: string, run: () => boolean, disabled = false) => {
+      const button = (name: string, title: string, run: () => boolean, disabled = false, parent: HTMLElement = dom) => {
         const b = document.createElement('button')
         b.type = 'button'
         b.innerHTML = icon(name)
@@ -60,8 +80,20 @@ function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | 
           if (!b.disabled) run()
           view.focus()
         })
-        dom.appendChild(b)
+        parent.appendChild(b)
+        return b
       }
+      if (labels.format) formatButtons(view, dom, labels.format, button)
+      if (!count) return { dom }
+      if (labels.format) {
+        const sep = document.createElement('span')
+        sep.className = 'cm-sd-toolbar-sep'
+        dom.appendChild(sep)
+      }
+      const info = document.createElement('span')
+      info.className = 'cm-sd-layout-toolbar-info'
+      info.textContent = labels.selected(count)
+      dom.appendChild(info)
       const { from, to } = view.state.selection.main
       button('block', labels.block, () => wrapRange(view, from, to, 'block'))
       button('left', labels.left, () => wrapRange(view, from, to, 'left'))
@@ -71,6 +103,50 @@ function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | 
       return { dom }
     },
   }
+}
+
+type AddButton = (name: string, title: string, run: () => boolean, disabled?: boolean, parent?: HTMLElement) => HTMLButtonElement
+
+/** 文字格式的按鈕和顏色選單。 */
+function formatButtons(view: EditorView, dom: HTMLElement, labels: FormatToolbarLabels, button: AddButton) {
+  const marks: FormatMark[] = ['bold', 'italic', 'underline', 'strike', 'code', 'highlight']
+  for (const m of marks) button(m, labels.marks[m], () => toggleMark(view, m)).dataset.testid = `format-${m}`
+  // 顏色：按一下打開色盤（放在工具列裡，選了顏色後選取範圍改變，工具列重建，色盤就關了）
+  const wrap = document.createElement('span')
+  wrap.className = 'cm-sd-color-picker'
+  dom.appendChild(wrap)
+  const palette = document.createElement('div')
+  palette.className = 'cm-sd-color-palette'
+  palette.dataset.testid = 'format-palette'
+  palette.hidden = true
+  const toggle = button('color', labels.color, () => {
+    palette.hidden = !palette.hidden
+    toggle.setAttribute('aria-expanded', String(!palette.hidden))
+    return true
+  }, false, wrap)
+  toggle.dataset.testid = 'format-color'
+  toggle.setAttribute('aria-haspopup', 'true')
+  toggle.setAttribute('aria-expanded', 'false')
+  wrap.appendChild(palette)
+  const swatch = (testid: string, title: string, color: string | null) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'cm-sd-swatch'
+    b.title = title
+    b.setAttribute('aria-label', title)
+    b.dataset.testid = testid
+    b.innerHTML = '<span>A</span>'
+    if (color) b.style.color = color
+    b.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      setTextColor(view, color)
+      view.focus()
+    })
+    palette.appendChild(b)
+  }
+  swatch('format-color-default', labels.defaultColor, null)
+  for (const c of TEXT_COLORS) swatch(`format-color-${c.name}`, labels.colors[c.name], c.light)
+  button('clear', labels.clear, () => clearFormat(view)).dataset.testid = 'format-clear'
 }
 
 export function layoutToolbar(labels: LayoutToolbarLabels) {
@@ -95,6 +171,25 @@ export function layoutToolbar(labels: LayoutToolbarLabels) {
       },
       '.cm-tooltip:has(> .cm-sd-layout-toolbar)': { border: 'none', background: 'transparent' },
       '.cm-sd-layout-toolbar-info': { fontSize: '12px', color: 'var(--muted-foreground)', padding: '0 6px' },
+      '.cm-sd-toolbar-sep': { width: '1px', height: '18px', margin: '0 4px', backgroundColor: 'var(--border)' },
+      '.cm-sd-color-picker': { position: 'relative', display: 'flex' },
+      '.cm-sd-color-palette': {
+        position: 'absolute',
+        top: '34px',
+        left: '-6px',
+        zIndex: '10',
+        display: 'grid',
+        gridTemplateColumns: 'repeat(5, 28px)',
+        gap: '2px',
+        padding: '4px',
+        backgroundColor: 'var(--popover)',
+        border: '1px solid var(--border)',
+        borderRadius: '8px',
+        boxShadow: '0 4px 12px rgb(0 0 0 / 0.12)',
+      },
+      '.cm-sd-color-palette[hidden]': { display: 'none' },
+      '.cm-sd-layout-toolbar .cm-sd-swatch': { fontWeight: '650', fontSize: '15px', fontFamily: 'var(--font-sans)' },
+      '.cm-sd-layout-toolbar .cm-sd-swatch[data-testid="format-color-default"]': { textDecoration: 'line-through', color: 'var(--muted-foreground)' },
       '.cm-sd-layout-toolbar button': {
         display: 'flex',
         alignItems: 'center',

@@ -54,6 +54,13 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | A
   italic: { md: '*斜*', hybrid: '.cm-sd-em', preview: 'em' },
   strike: { md: '~~刪~~', hybrid: '.cm-sd-strike', preview: 's' },
   inlineCode: { md: '`code`', hybrid: '.cm-sd-code', preview: 'code' },
+  underline: { md: '<u>底線</u>', hybrid: { selector: '.cm-sd-u', text: '底線' }, preview: 'u' },
+  highlight: { md: '<mark>重點</mark>', hybrid: { selector: '.cm-sd-mark', text: '重點' }, preview: 'mark' },
+  color: {
+    md: '<span style="color: #d44c47">紅字</span>',
+    hybrid: { selector: '.cm-sd-color[data-color="red"][style*="color"]', text: '紅字' },
+    preview: 'span.sd-color[data-color="red"][style="color: #d44c47"]',
+  },
 }
 
 let view: EditorView | null = null

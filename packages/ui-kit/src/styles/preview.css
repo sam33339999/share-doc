@@ -125,3 +125,18 @@
 .sd-block > :first-child { margin-top: 0; }
 .sd-block > :last-child { margin-bottom: 0; }
 .cm-sd-layout .sd-block { outline: 1px dotted color-mix(in oklch, var(--border) 80%, transparent); outline-offset: 4px; border-radius: 4px; }
+
+/* 文字格式：底線、螢光筆、文字顏色（<u>、<mark>、<span style="color">，見 packages/editor/src/inline-html.ts）。
+   混合模式用 .cm-sd-*，預覽用標籤本身。選單上的顏色在深色主題換成比較亮的色碼（inline style 要用 !important 蓋過） */
+.sd-preview u, .cm-sd-u { text-decoration: underline; text-underline-offset: 3px; }
+.sd-preview mark, .cm-sd-mark { background: rgb(250 204 21 / 0.4); color: inherit; border-radius: 2px; padding: 0 1px; }
+.dark .sd-preview mark, .dark .cm-sd-mark { background: rgb(250 204 21 / 0.28); }
+.dark [data-color="gray"] { color: #9b9b9b !important; }
+.dark [data-color="brown"] { color: #ba856f !important; }
+.dark [data-color="orange"] { color: #c77d48 !important; }
+.dark [data-color="yellow"] { color: #ca984d !important; }
+.dark [data-color="green"] { color: #529e72 !important; }
+.dark [data-color="blue"] { color: #5e87c9 !important; }
+.dark [data-color="purple"] { color: #9d68d3 !important; }
+.dark [data-color="pink"] { color: #d15796 !important; }
+.dark [data-color="red"] { color: #df5452 !important; }

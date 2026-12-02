@@ -72,6 +72,13 @@ export const SLASH_COMMANDS = [
   { id: 'bold', section: 'inline', keywords: 'bold strong', syntax: '**', template: '**${}**', block: false },
   { id: 'italic', section: 'inline', keywords: 'italic emphasis', syntax: '*', template: '*${}*', block: false },
   { id: 'strike', section: 'inline', keywords: 'strike strikethrough', syntax: '~~', template: '~~${}~~', block: false },
+  // 底線、螢光筆、文字顏色：Markdown 沒有，用少數幾個 HTML 標籤（見 inline-html.ts）。選取文字後的工具列也能套用
+  { id: 'underline', section: 'inline', keywords: 'underline', syntax: '<u>', template: '<u>${}</u>', block: false },
+  { id: 'highlight', section: 'inline', keywords: 'highlight mark marker', syntax: '<mark>', template: '<mark>${}</mark>', block: false },
+  {
+    id: 'color', section: 'inline', keywords: 'color colour text red', syntax: '<span style="color">',
+    template: '<span style="color: #d44c47">${}</span>', block: false,
+  },
   { id: 'inlineCode', section: 'inline', keywords: 'inline code', syntax: '`', template: '`${}`', block: false },
 ] as const satisfies readonly SlashCommand[]
 
@@ -104,6 +111,9 @@ const ICONS: Record<SlashCommandId, string> = {
   italic: '<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>',
   strike: '<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/>',
   inlineCode: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  underline: '<path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/>',
+  highlight: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
+  color: '<path d="m4 20 6-16h4l6 16"/><path d="M7 14h10"/>',
 }
 
 export interface SlashCommandLabels {

@@ -125,6 +125,17 @@
   - 混合模式的圖片 widget 知道自己在原文的位置；預覽模式的圖片標上段落行號（`data-line`）和「這一行第幾張同網址的圖片」（`data-nth`），
     放開時用 `findImageInSource` 找回原文（`packages/editor/src/image-size.ts`）。
 
+### 3.5.1 文字格式（v0.29）
+- 選取文字後浮出的工具列（跟擺放工具列同一個，`layout-toolbar.ts`）多了：粗體、斜體、底線、刪除線、行內程式碼、螢光筆、文字顏色、清除格式；
+  快捷鍵 Ctrl/⌘ + B / I / U / Shift+X / Shift+H / `。唯讀的編輯器沒有工具列。
+- Markdown 有的用 Markdown（`**`、`*`、`~~`、`` ` ``）；底線、螢光筆、顏色跟 Obsidian、Typora 一樣寫成 HTML：
+  `<u>…</u>`、`<mark>…</mark>`、`<span style="color: #d44c47">…</span>`，存成 .md、推到 GitHub 都還看得懂。
+- 渲染（`inline-html.ts`）：預覽（markdown-it 仍然 `html: false`）和混合模式都只認得這三種標籤，顏色只接受 `#hex` 或英文名稱，
+  而且只認得**同一行裡成對**的；輸出的 HTML 由我們重新產生，不是把原文放進頁面。其他 HTML 照樣跳脫。
+- 顏色選單上的 9 種顏色存淺色主題的色碼，深色主題用 `data-color` 換成比較亮的（`preview.css`，測試檢查兩邊一致）。
+- 套用規則（`inline-format.ts`）：已經有那個格式（標記在選取範圍外面，或選取範圍頭尾就是標記）再按一次是拿掉；
+  選了好幾行時每一行各自包（行內格式不能跨段落）；改顏色會換掉原本的顏色，不會一層包一層。
+
 ### 3.6 HTML 頁面（v0.28）
 - 檔案樹的第四種節點 `kind: "html"`。文件結構跟 Note 一樣（`body: Y.Text` 是 HTML 原始碼），所以同步、共編游標、版本歷史、
   清 blob、分享權限都不用另外處理。搜尋索引的是去掉標籤、`<script>`、`<style>` 後的文字（`HitKind::Html`）。

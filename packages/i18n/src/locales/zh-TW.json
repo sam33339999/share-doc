@@ -501,6 +501,28 @@
     "rowNeedsTwo": "至少要選 2 個區塊才能並排",
     "rowSelection": "並排選取的 {{count}} 個區塊"
   },
+  "format": {
+    "bold": "粗體（Ctrl+B）",
+    "italic": "斜體（Ctrl+I）",
+    "underline": "底線（Ctrl+U）",
+    "strike": "刪除線（Ctrl+Shift+X）",
+    "code": "行內程式碼（Ctrl+`）",
+    "highlight": "螢光筆（Ctrl+Shift+H）",
+    "color": "文字顏色",
+    "defaultColor": "預設顏色（拿掉顏色）",
+    "clear": "清除格式",
+    "colors": {
+      "gray": "灰色",
+      "brown": "棕色",
+      "orange": "橘色",
+      "yellow": "黃色",
+      "green": "綠色",
+      "blue": "藍色",
+      "purple": "紫色",
+      "pink": "粉紅色",
+      "red": "紅色"
+    }
+  },
   "slash": {
     "sections": {
       "basic": "基本",
@@ -532,7 +554,10 @@
       "bold": "粗體",
       "italic": "斜體",
       "strike": "刪除線",
-      "inlineCode": "行內程式碼"
+      "inlineCode": "行內程式碼",
+      "underline": "底線",
+      "highlight": "螢光筆",
+      "color": "文字顏色"
     }
   },
   "e2ee": {

@@ -128,6 +128,9 @@ describe('slash 選單：選了之後', () => {
     italic: '*‸*',
     strike: '~~‸~~',
     inlineCode: '`‸`',
+    underline: '<u>‸</u>',
+    highlight: '<mark>‸</mark>',
+    color: '<span style="color: #d44c47">‸</span>',
   }
 
   /**

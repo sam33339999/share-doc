@@ -67,6 +67,18 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   await expect(page.getByTestId('layout-toolbar'), `${where}：版面工具列`).toContainText(/已選 \d+ 個區塊/)
   await page.keyboard.press('ControlOrMeta+End')
 
+  // 選取文字：格式工具列（粗體、文字顏色）和快捷鍵
+  await page.keyboard.type('\n\n格式文字')
+  await page.keyboard.press('Shift+Home')
+  await page.getByTestId('format-bold').click()
+  await expect(ed, `${where}：格式工具列的粗體`).toContainText('**格式文字**')
+  await page.getByTestId('format-color').click()
+  await page.getByTestId('format-color-red').click()
+  await expect(ed, `${where}：格式工具列的文字顏色`).toContainText('**<span style="color: #d44c47">格式文字</span>**')
+  await page.keyboard.press('ControlOrMeta+u')
+  await expect(ed, `${where}：Ctrl+U 底線`).toContainText('<span style="color: #d44c47"><u>格式文字</u></span>')
+  await page.keyboard.press('ControlOrMeta+End')
+
   // 右鍵：版面選單
   await ed.locator('.cm-line').first().click({ button: 'right' })
   await expect(page.getByTestId('layout-menu'), `${where}：右鍵版面選單`).toBeVisible()

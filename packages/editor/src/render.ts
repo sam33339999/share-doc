@@ -1,9 +1,13 @@
 // 預覽模式（以及混合模式裡的版面容器）用的 Markdown → HTML。
 // markdown-it 關閉原始 HTML（html: false），使用者寫的 HTML 一律跳脫；Mermaid 的 SVG 來自 pele（會過濾危險內容）。
+// 例外是文字格式的幾個行內標籤（<u>、<mark>、<span style="color">，見 inline-html.ts）：認得、而且同一行裡成對的，
+// 由我們重新產生乾淨的 HTML，其他照樣跳脫。
 import MarkdownIt from 'markdown-it'
+import type { Token } from 'markdown-it'
 import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { applyImageSize, attachImageResizer, parseImageAlt, type ImageSize } from './image-size'
+import { inlineTagHtml, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
 import { parseLayoutTree, type LayoutNode } from './layout'
 
 const escapeHtml = (s: string) =>
@@ -76,6 +80,43 @@ function createMd(diagrams: DiagramRenderer) {
     state.pos += m[0].length
     return true
   })
+
+  // 文字格式的行內標籤：先全部認出來，再在每一行裡配對；沒配對到的照原文顯示
+  md.inline.ruler.before('autolink', 'sd_inline_tag', (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x3c /* < */) return false
+    const tag = matchInlineTag(state.src, state.pos)
+    if (!tag) return false
+    if (!silent) {
+      const tok = state.push('sd_tag', '', 0)
+      tok.meta = { tag, paired: false }
+      tok.content = state.src.slice(tag.from, tag.to)
+    }
+    state.pos = tag.to
+    return true
+  })
+  md.core.ruler.after('inline', 'sd_inline_tag_pairs', (state) => {
+    for (const t of state.tokens) {
+      if (t.type !== 'inline' || !t.children) continue
+      let line: Token[] = []
+      const flush = () => {
+        const byTag = new Map<InlineTag, Token>(line.map((x) => [(x.meta as { tag: InlineTag }).tag, x]))
+        for (const p of pairInlineTags([...byTag.keys()])) {
+          for (const tag of [p.open, p.close]) (byTag.get(tag)!.meta as { paired: boolean }).paired = true
+        }
+        line = []
+      }
+      for (const c of t.children) {
+        if (c.type === 'softbreak' || c.type === 'hardbreak') flush()
+        else if (c.type === 'sd_tag') line.push(c)
+      }
+      flush()
+    }
+  })
+  md.renderer.rules.sd_tag = (tokens, idx) => {
+    const t = tokens[idx]!
+    const { tag, paired } = t.meta as { tag: InlineTag; paired: boolean }
+    return paired ? inlineTagHtml(tag) : escapeHtml(t.content)
+  }
 
   // 每個區塊標上它在原文的行號（data-line），給分割模式的捲動同步用
   md.core.ruler.push('source_lines', (state) => {

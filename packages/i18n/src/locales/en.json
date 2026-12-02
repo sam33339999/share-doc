@@ -501,6 +501,28 @@
     "rowNeedsTwo": "Select at least 2 blocks to place side by side",
     "rowSelection": "Place {{count}} selected blocks side by side"
   },
+  "format": {
+    "bold": "Bold (Ctrl+B)",
+    "italic": "Italic (Ctrl+I)",
+    "underline": "Underline (Ctrl+U)",
+    "strike": "Strikethrough (Ctrl+Shift+X)",
+    "code": "Inline code (Ctrl+`)",
+    "highlight": "Highlight (Ctrl+Shift+H)",
+    "color": "Text color",
+    "defaultColor": "Default color (remove color)",
+    "clear": "Clear formatting",
+    "colors": {
+      "gray": "Gray",
+      "brown": "Brown",
+      "orange": "Orange",
+      "yellow": "Yellow",
+      "green": "Green",
+      "blue": "Blue",
+      "purple": "Purple",
+      "pink": "Pink",
+      "red": "Red"
+    }
+  },
   "slash": {
     "sections": {
       "basic": "Basic",
@@ -532,7 +554,10 @@
       "bold": "Bold",
       "italic": "Italic",
       "strike": "Strikethrough",
-      "inlineCode": "Inline code"
+      "inlineCode": "Inline code",
+      "underline": "Underline",
+      "highlight": "Highlight",
+      "color": "Text color"
     }
   },
   "e2ee": {

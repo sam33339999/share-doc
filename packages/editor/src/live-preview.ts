@@ -6,6 +6,7 @@ import type { SyntaxNode } from '@lezer/common'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageSize } from './image-size'
+import { inlineTagMark, pairInlineTags, scanInlineTags } from './inline-html'
 import { scanLayout } from './layout'
 import { setRatios } from './layout-commands'
 import { mountRendered, normalizeImageUrl, renderMarkdown } from './render'
@@ -411,6 +412,24 @@ function buildInline(view: EditorView, opts: LivePreviewOptions): DecorationSet 
         return undefined
       },
     })
+
+    // 文字格式的行內標籤（<u>、<mark>、<span style="color">）：每一行各自配對；游標不在那一行時藏起標籤
+    for (let pos = from; pos <= to; ) {
+      const line = state.doc.lineAt(pos)
+      const tags = line.text.includes('<')
+        ? scanInlineTags(line.text, (i) => isInCode(syntaxTree(state).resolveInner(line.from + i, 1)))
+        : []
+      for (const { open, close } of pairInlineTags(tags)) {
+        const a = line.from + open.to
+        const b = line.from + close.from
+        if (b > a) decos.push(Decoration.mark(inlineTagMark(open)).range(a, b))
+        if (inactive(line.from)) {
+          decos.push(hidden.range(line.from + open.from, a))
+          decos.push(hidden.range(b, line.from + close.to))
+        }
+      }
+      pos = line.to + 1
+    }
 
     // [[wikilink]]：Lezer 的 Markdown 文法沒有這個語法，用正規表達式找。
     const text = state.doc.sliceString(from, to)
