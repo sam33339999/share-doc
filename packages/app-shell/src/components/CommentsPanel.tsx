@@ -11,7 +11,7 @@ import { Button } from '@share-doc/ui-kit/components/button'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import { Check, MessageSquare, MessageSquarePlus, Pencil, RotateCcw, Trash2, X } from 'lucide-react'
-import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type * as Y from 'yjs'
 import { isMine, revealThread, useCommentAuthor, useCommentsUi, useThreads, useWorkspaceMembers } from '../comments'
 import { useCommand } from '../commands'
@@ -89,6 +89,14 @@ function Composer({ placeholder, submitLabel, initial = '', autoFocus, onSubmit,
   const [picked, setPicked] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
+  // 選了成員之後游標要放在插入的 `@名稱 ` 後面。在新的文字套用到 textarea 的同時設（layout effect），
+  // 不能等下一幀：打字快的話下一個字已經打進去了，游標再被拉回來，字的順序就亂了
+  const pendingCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return
+    ref.current?.setSelectionRange(pendingCaret.current, pendingCaret.current)
+    pendingCaret.current = null
+  }, [text])
   useEffect(() => {
     if (autoFocus) ref.current?.focus()
   }, [autoFocus])
@@ -108,7 +116,7 @@ function Composer({ placeholder, submitLabel, initial = '', autoFocus, onSubmit,
     setText(next)
     setCaret(at)
     setPicked(0)
-    requestAnimationFrame(() => ref.current?.setSelectionRange(at, at))
+    pendingCaret.current = at
   }
   const keys = composerKeys(submit, onCancel)
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
