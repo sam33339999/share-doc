@@ -51,7 +51,7 @@ export const SLASH_COMMANDS = [
   },
   { id: 'divider', section: 'basic', keywords: 'divider hr rule line', syntax: '---', template: '---\n${}', block: true, blankBefore: true },
   // 嵌入 HTML 頁面（見 embed.ts）；`|400` 是高度。插入後接著列出 HTML 頁面
-  { id: 'embed', section: 'basic', keywords: 'embed html page iframe sandbox', syntax: '![[ ]]', template: '![[${}]]', block: true, reopen: true },
+  { id: 'embed', section: 'basic', keywords: 'embed html page iframe sandbox', syntax: '![[頁面|高]]', template: '![[${}]]', block: true, reopen: true },
   { id: 'left', section: 'layout', keywords: 'left align', syntax: ':::left', template: ':::left\n${}\n:::', block: true, blankBefore: true },
   { id: 'center', section: 'layout', keywords: 'center align', syntax: ':::center', template: ':::center\n${}\n:::', block: true, blankBefore: true },
   { id: 'right', section: 'layout', keywords: 'right align', syntax: ':::right', template: ':::right\n${}\n:::', block: true, blankBefore: true },

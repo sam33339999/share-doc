@@ -66,6 +66,13 @@
     "nothingOpen": "從左邊選一篇筆記，或按 Ctrl+P 快速切換。",
     "uploadFailed": "上傳檔案失敗：{{message}}"
   },
+  "imageSize": {
+    "hint": "拖曳調整寬度",
+    "small": "小",
+    "medium": "中",
+    "large": "大",
+    "original": "原尺寸"
+  },
   "embed": {
     "missing": "找不到頁面「{{title}}」",
     "notHtml": "「{{title}}」不是 HTML 頁面，目前只能嵌入 HTML 頁面",

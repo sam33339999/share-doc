@@ -7,7 +7,7 @@ import type { Token } from 'markdown-it'
 import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { attachEmbedResizer, EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type Embed, type MountEmbed } from './embed'
-import { applyImageSize, attachImageResizer, parseImageAlt, type ImageSize } from './image-size'
+import { applyImageSize, attachImageResizer, parseImageAlt, type ImageResizeLabels, type ImageSize } from './image-size'
 import { inlineTagHtml, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
 import { parseLayoutTree, type LayoutNode } from './layout'
 
@@ -209,7 +209,9 @@ export interface MountOptions {
    * 拖曳圖片右下角調整寬度：放開時回報圖片所在的段落在渲染的文字裡是第幾行（從 0 開始）、網址、
    * 是那一行裡第幾張同網址的圖片，和新的寬度。原文用 `findImageInSource` 找。沒有提供（唯讀）就沒有把手。
    */
-  onResizeImage?: (line: number, src: string, nth: number, width: number) => void
+  onResizeImage?: (line: number, src: string, nth: number, width: number | null) => void
+  /** 圖片把手的提示和大小選單的文字；沒有就只有把手、沒有大小選單。 */
+  imageResizeLabels?: ImageResizeLabels
   /** 掛上嵌入頁面（`![[頁面]]`）的內容；沒有提供就只有外框。 */
   mountEmbed?: MountEmbed
   /**
@@ -345,8 +347,8 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
     const { onResizeImage } = opts
     if (onResizeImage && m.dataset.line !== undefined) {
       // 行號在放開時才讀：圖片沿用到別的位置時 data-line 會更新
-      const commit = (w: number) => onResizeImage(Number(m.dataset.line), src, Number(m.dataset.nth ?? 0), w)
-      cleanups.push(attachImageResizer(m, () => box.querySelector<HTMLElement>('img, canvas'), commit))
+      const commit = (w: number | null) => onResizeImage(Number(m.dataset.line), src, Number(m.dataset.nth ?? 0), w)
+      cleanups.push(attachImageResizer(m, () => box.querySelector<HTMLElement>('img, canvas'), commit, { labels: opts.imageResizeLabels, size }))
     }
     mediaCleanups.set(m, () => cleanups.forEach((c) => c()))
   }

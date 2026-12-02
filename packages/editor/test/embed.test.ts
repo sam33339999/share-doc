@@ -219,3 +219,24 @@ describe('混合模式', () => {
     expect(v.contentDOM.querySelector('.cm-sd-embed')).toBeNull()
   })
 })
+
+describe('混合模式的圖片大小選單', () => {
+  it('選了大小寫回原文，原尺寸拿掉大小', async () => {
+    const parent = document.createElement('div')
+    document.body.appendChild(parent)
+    const labels = { hint: '拖曳調整寬度', small: '小', medium: '中', large: '大', original: '原尺寸' }
+    const doc = '第一行\n![圖](data:image/png;base64,iVBORw0KGgo=)'
+    const v = new EditorView({
+      parent,
+      state: EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), livePreview({ imageResizeLabels: labels })] }),
+    })
+    ensureSyntaxTree(v.state, v.state.doc.length, 1000)
+    v.dispatch({ effects: setPreviewFocus.of(false) })
+    v.contentDOM.querySelector<HTMLButtonElement>('[data-testid="image-size-large"]')!.click()
+    expect(v.state.doc.toString()).toBe('第一行\n![圖|720](data:image/png;base64,iVBORw0KGgo=)')
+    v.contentDOM.querySelector<HTMLButtonElement>('[data-testid="image-size-original"]')!.click()
+    expect(v.state.doc.toString()).toBe(doc)
+    v.destroy()
+    parent.remove()
+  })
+})

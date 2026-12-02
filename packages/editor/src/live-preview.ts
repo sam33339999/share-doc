@@ -6,7 +6,7 @@ import type { SyntaxNode } from '@lezer/common'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { attachEmbedResizer, EMBED_RE, embedHtml, findEmbedInSource, mountEmbedIn, parseEmbed, resizeEmbedEdit, type MountEmbed } from './embed'
-import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageSize } from './image-size'
+import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageResizeLabels, type ImageSize } from './image-size'
 import { inlineTagMark, pairInlineTags, scanInlineTags } from './inline-html'
 import { scanLayout } from './layout'
 import { setRatios } from './layout-commands'
@@ -28,6 +28,8 @@ export interface LivePreviewOptions {
   mountEmbed?: MountEmbed
   /** 嵌入頁面底部調整高度把手的提示文字。 */
   embedResizeHint?: string
+  /** 圖片把手的提示和大小選單（小、中、大、原尺寸）的文字；沒有就只有把手。 */
+  imageResizeLabels?: ImageResizeLabels
 }
 
 // ── 小工具 ──
@@ -101,8 +103,8 @@ class BulletWidget extends WidgetType {
 
 const mediaCleanups = new WeakMap<HTMLElement, () => void>()
 
-/** 把 `from` 那張圖片的寬度改成 `width`（拖曳把手放開時）。 */
-function resizeImageAt(view: EditorView, from: number, width: number) {
+/** 把 `from` 那張圖片的寬度改成 `width`（拖曳把手放開、選了大小時；null = 原尺寸）。 */
+function resizeImageAt(view: EditorView, from: number, width: number | null) {
   if (view.state.readOnly) return
   const line = view.state.doc.lineAt(from)
   // 只需要那一行（加上後面幾行，說明文字很少跨行）
@@ -121,6 +123,7 @@ class ImageWidget extends WidgetType {
     readonly rawAlt: string,
     readonly resolve?: LivePreviewOptions['resolveImage'],
     readonly mount?: LivePreviewOptions['mountMedia'],
+    readonly labels?: ImageResizeLabels,
   ) {
     super()
     const p = parseImageAlt(rawAlt)
@@ -136,7 +139,7 @@ class ImageWidget extends WidgetType {
   }
   /** 播放器裡的點擊、拖曳交給播放器自己處理，不要讓 CodeMirror 移動游標；調整大小的把手也是。 */
   ignoreEvent(e: Event) {
-    return !!this.mount || !!(e.target as HTMLElement | null)?.closest?.('.sd-resize-handle')
+    return !!this.mount || !!(e.target as HTMLElement | null)?.closest?.('.sd-resize-handle, .sd-image-sizes')
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement('span')
@@ -168,7 +171,10 @@ class ImageWidget extends WidgetType {
     }
     if (!view.state.readOnly) {
       cleanups.push(
-        attachImageResizer(wrap, () => box.querySelector<HTMLElement>('img, canvas'), (w) => resizeImageAt(view, view.posAtDOM(wrap), w)),
+        attachImageResizer(wrap, () => box.querySelector<HTMLElement>('img, canvas'), (w) => resizeImageAt(view, view.posAtDOM(wrap), w), {
+          labels: this.labels,
+          size: this.size,
+        }),
       )
     }
     mediaCleanups.set(wrap, () => cleanups.forEach((c) => c()))
@@ -465,7 +471,7 @@ function buildInline(view: EditorView, opts: LivePreviewOptions): DecorationSet 
               const href = state.doc.sliceString(url.from, url.to)
               const alt = marks.length >= 2 ? state.doc.sliceString(marks[0]!.to, marks[1]!.from) : ''
               decos.push(
-                Decoration.replace({ widget: new ImageWidget(href, alt, opts.resolveImage, opts.mountMedia) }).range(n.from, n.to),
+                Decoration.replace({ widget: new ImageWidget(href, alt, opts.resolveImage, opts.mountMedia, opts.imageResizeLabels) }).range(n.from, n.to),
               )
             }
             return false

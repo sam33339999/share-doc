@@ -1,5 +1,6 @@
 // 圖片和 GIF 的大小：寫在說明文字後面，跟 Obsidian 一樣 —— `![說明|300](網址)`（寬 300px）、`![說明|300x200](網址)`（寬 × 高）。
-// 沒寫就是原本的大小（太寬時縮到跟版面一樣寬）。拖曳右下角的把手調整時只寫寬度，高度照比例。
+// 沒寫就是原本的大小（太寬時縮到跟版面一樣寬）。滑鼠移到圖片上：右邊出現直條把手（拖曳調整寬度），
+// 左上角出現大小選單（小、中、大、原尺寸）。調整時只寫寬度，高度照比例；原尺寸是拿掉大小。
 // 注意：在表格裡 `|` 會被當成分欄，要寫成 `\|`。
 
 export interface ImageSize {
@@ -47,13 +48,14 @@ export function imageAltAt(text: string, from: number): { from: number; to: numb
   return { from: from + 2, to: from + 2 + m[1]!.length, raw: m[1]! }
 }
 
-/** 把說明文字裡的大小換成新的寬度：回傳要改的範圍（給 CodeMirror 或 Y.Text 用）。 */
-export function resizeImageEdit(text: string, from: number, width: number): { from: number; to: number; insert: string } | null {
+/** 把說明文字裡的大小換成新的寬度（null = 拿掉大小，原尺寸）：回傳要改的範圍（給 CodeMirror 或 Y.Text 用）。 */
+export function resizeImageEdit(text: string, from: number, width: number | null): { from: number; to: number; insert: string } | null {
   const alt = imageAltAt(text, from)
   if (!alt) return null
   const inTable = /^\s*\|/.test(text.slice(text.lastIndexOf('\n', from - 1) + 1, from))
   const { alt: plain } = parseImageAlt(alt.raw.replace(/\\\|/g, '|'))
-  const insert = formatImageAlt(inTable ? plain.replace(/\|/g, '\\|') : plain, { width: clampWidth(width), height: null }, inTable)
+  const size = width === null ? null : { width: clampWidth(width), height: null }
+  const insert = formatImageAlt(inTable ? plain.replace(/\|/g, '\\|') : plain, size, inTable)
   return insert === alt.raw ? null : { from: alt.from, to: alt.to, insert }
 }
 
@@ -82,7 +84,7 @@ export function findImageInSource(text: string, line: number, src: string, nth: 
 
 /** 預覽模式拖曳放開時：找到原文裡那張圖片，算出要改的範圍。 */
 export function imageResizeEdit(
-  text: string, line: number, src: string, nth: number, width: number, normalize: (url: string) => string,
+  text: string, line: number, src: string, nth: number, width: number | null, normalize: (url: string) => string,
 ): { from: number; to: number; insert: string } | null {
   const at = findImageInSource(text, line, src, nth, normalize)
   return at === null ? null : resizeImageEdit(text, at, width)
@@ -92,17 +94,48 @@ export function clampWidth(w: number) {
   return Math.max(MIN_IMAGE_WIDTH, Math.min(MAX_IMAGE_SIZE, Math.round(w)))
 }
 
+/** 調整大小的介面文字（介面語言由呼叫端決定）。 */
+export interface ImageResizeLabels {
+  /** 把手的提示。 */
+  hint: string
+  small: string
+  medium: string
+  large: string
+  /** 拿掉大小，回到圖片本來的大小。 */
+  original: string
+}
+
+/** 大小選單的寬度（px）。比版面寬時一樣縮到跟版面一樣寬。 */
+export const IMAGE_SIZE_PRESETS = { small: 240, medium: 480, large: 720 } as const
+type Preset = keyof typeof IMAGE_SIZE_PRESETS | 'original'
+
 /**
- * 在圖片（或 GIF 播放器）外框的右下角加一個拖曳把手。拖曳時即時改變寬度，放開時呼叫 `commit(新寬度)`。
+ * 在圖片（或 GIF 播放器）外框加上調整大小的介面：右邊的直條把手（拖曳時即時改變寬度，放開時呼叫 `commit(新寬度)`），
+ * 有 `labels` 時左上角再加大小選單（`commit(預設寬度)`，原尺寸是 `commit(null)`）。`size` 是目前的大小，標出選單裡哪一個是現在的。
  * `media()` 回傳真正顯示內容的元素（img、canvas），量它的寬度、拖曳時改它的寬度。
  */
-export function attachImageResizer(wrap: HTMLElement, media: () => HTMLElement | null, commit: (width: number) => void): () => void {
+export function attachImageResizer(
+  wrap: HTMLElement,
+  media: () => HTMLElement | null,
+  commit: (width: number | null) => void,
+  opts: { labels?: ImageResizeLabels; size?: ImageSize | null } = {},
+): () => void {
   wrap.classList.add('sd-image-resizable')
   const handle = document.createElement('span')
   handle.className = 'sd-resize-handle'
   handle.dataset.testid = 'image-resize'
   handle.contentEditable = 'false'
+  if (opts.labels) {
+    handle.title = opts.labels.hint
+    handle.setAttribute('aria-label', opts.labels.hint)
+  }
   wrap.appendChild(handle)
+  const menu = opts.labels ? sizeMenu(opts.labels, opts.size ?? null, (w) => {
+    const el = media()
+    if (el) applyImageSize(el, w === null ? null : { width: w, height: null }) // 寫回原文後會重畫；在那之前先變成新的大小
+    commit(w)
+  }) : null
+  if (menu) wrap.appendChild(menu)
   const down = (e: PointerEvent) => {
     const el = media()
     if (!el || e.button !== 0) return
@@ -156,5 +189,36 @@ export function attachImageResizer(wrap: HTMLElement, media: () => HTMLElement |
     handle.removeEventListener('mousedown', stop)
     handle.removeEventListener('click', stop)
     handle.remove()
+    menu?.remove()
   }
+}
+
+/** 左上角的大小選單。 */
+function sizeMenu(labels: ImageResizeLabels, size: ImageSize | null, pick: (width: number | null) => void): HTMLElement {
+  const menu = document.createElement('span')
+  menu.className = 'sd-image-sizes'
+  menu.dataset.testid = 'image-sizes'
+  menu.contentEditable = 'false'
+  menu.setAttribute('role', 'group')
+  const current: Preset | null = !size ? 'original' : size.height ? null
+    : ((Object.keys(IMAGE_SIZE_PRESETS) as (keyof typeof IMAGE_SIZE_PRESETS)[]).find((k) => IMAGE_SIZE_PRESETS[k] === size.width) ?? null)
+  for (const p of ['small', 'medium', 'large', 'original'] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = labels[p]
+    b.dataset.testid = `image-size-${p}`
+    b.setAttribute('aria-pressed', String(p === current))
+    // mousedown 不讓 CodeMirror 移動游標、搶走焦點；選了就寫回原文
+    b.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    b.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (p !== current) pick(p === 'original' ? null : IMAGE_SIZE_PRESETS[p])
+    })
+    menu.appendChild(b)
+  }
+  return menu
 }

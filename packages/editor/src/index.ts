@@ -8,7 +8,9 @@ export { fileDrop, type UploadFile } from './file-drop'
 export { createPeleRenderer, defaultDiagramRenderer, loadDiagramEngine, type DiagramRenderer, type DiagramResult } from './diagram'
 export { ALIGNS, CONTAINER_KINDS, parseLayoutTree, rowOpener, rowRatiosEdit, scanLayout, serialize, type Align, type ContainerKind, type LayoutNode } from './layout'
 export { renderMarkdown, mountRendered, createPreviewMount, normalizeImageUrl, type PreviewMount } from './render'
-export { applyImageSize, findImageInSource, formatImageAlt, imageResizeEdit, parseImageAlt, resizeImageEdit, type ImageSize } from './image-size'
+export {
+  applyImageSize, findImageInSource, formatImageAlt, IMAGE_SIZE_PRESETS, imageResizeEdit, parseImageAlt, resizeImageEdit, type ImageResizeLabels, type ImageSize,
+} from './image-size'
 export { blockAt, blocksInRange, joinWithNext, nextBlock, rowFromRange, rowInfo, setAlign, setRatios, splitRow, wrapRange, type Block } from './layout-commands'
 export { layoutToolbar, type FormatToolbarLabels, type LayoutToolbarLabels } from './layout-toolbar'
 export { clearFormat, FORMAT_MARKS, formatKeymap, setTextColor, toggleMark, type FormatMark } from './inline-format'

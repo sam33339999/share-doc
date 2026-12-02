@@ -92,12 +92,12 @@ function useRowResize(docId: string, text: Y.Text) {
       }
 }
 
-/** 預覽模式（分割模式的右邊也是）拖曳圖片右下角調整寬度，寫回原文的 `![說明|寬度](…)`。 */
+/** 預覽模式（分割模式的右邊也是）拖曳圖片的把手、選大小，寫回原文的 `![說明|寬度](…)`（null = 原尺寸，拿掉大小）。 */
 function useImageResize(docId: string, text: Y.Text) {
   const readOnly = useReadOnly(docId)
   return readOnly
     ? undefined
-    : (line: number, src: string, nth: number, width: number) => {
+    : (line: number, src: string, nth: number, width: number | null) => {
         const e = imageResizeEdit(text.toString(), line, src, nth, width, normalizeImageUrl)
         if (!e) return
         const apply = () => {

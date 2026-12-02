@@ -72,3 +72,47 @@ describe('圖片大小的語法 ![說明|寬](網址)', () => {
     el.remove()
   })
 })
+
+describe('大小選單（小、中、大、原尺寸）', () => {
+  const labels = { hint: '拖曳調整寬度', small: '小', medium: '中', large: '大', original: '原尺寸' }
+  const PNG = 'data:image/png;base64,iVBORw0KGgo='
+
+  it('原尺寸：拿掉說明文字裡的大小', () => {
+    expect(apply('![貓|300](blob:a)', resizeImageEdit('![貓|300](blob:a)', 0, null))).toBe('![貓](blob:a)')
+    expect(apply('![貓|300x200](blob:a)', resizeImageEdit('![貓|300x200](blob:a)', 0, null))).toBe('![貓](blob:a)')
+    expect(resizeImageEdit('![貓](blob:a)', 0, null)).toBeNull()
+    const table = '| a | ![圖\\|70](blob:a) |'
+    expect(apply(table, resizeImageEdit(table, 6, null))).toBe('| a | ![圖](blob:a) |')
+  })
+
+  it('預覽：有文字才有選單，標出現在的大小，選了回報新的寬度（原尺寸是 null）', () => {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    const onResizeImage = vi.fn()
+    let cleanup = mountRendered(el, renderMarkdown(`![圖|480](${PNG})`), { onResizeImage })
+    expect(el.querySelector('[data-testid="image-sizes"]')).toBeNull()
+    expect(el.querySelector('.sd-resize-handle')).not.toBeNull()
+    cleanup()
+
+    cleanup = mountRendered(el, renderMarkdown(`![圖|480](${PNG})`), { onResizeImage, imageResizeLabels: labels })
+    const btn = (p: string) => el.querySelector<HTMLButtonElement>(`[data-testid="image-size-${p}"]`)!
+    expect([...el.querySelectorAll('[data-testid="image-sizes"] button')].map((b) => b.textContent)).toEqual(['小', '中', '大', '原尺寸'])
+    expect(btn('medium').getAttribute('aria-pressed')).toBe('true')
+    expect(btn('small').getAttribute('aria-pressed')).toBe('false')
+    expect(el.querySelector('.sd-resize-handle')!.getAttribute('title')).toBe('拖曳調整寬度')
+    btn('medium').click() // 已經是中，不用改
+    expect(onResizeImage).not.toHaveBeenCalled()
+    btn('small').click()
+    expect(onResizeImage).toHaveBeenLastCalledWith(0, PNG, 0, 240)
+    expect(el.querySelector('img')!.style.width).toBe('240px')
+    btn('original').click()
+    expect(onResizeImage).toHaveBeenLastCalledWith(0, PNG, 0, null)
+    cleanup()
+
+    // 沒寫大小：原尺寸是現在的
+    cleanup = mountRendered(el, renderMarkdown(`![圖](${PNG})`), { onResizeImage, imageResizeLabels: labels })
+    expect(btn('original').getAttribute('aria-pressed')).toBe('true')
+    cleanup()
+    el.remove()
+  })
+})

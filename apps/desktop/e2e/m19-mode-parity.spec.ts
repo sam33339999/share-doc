@@ -134,6 +134,20 @@ async function checkImageResize(page: Page, scope: Locator, where: string) {
   await expect(img(), `${where}：寫回正文後重新渲染`).toHaveAttribute('style', /width: \d+px/)
 }
 
+/** 滑鼠移到圖片上出現大小選單：選「小」寫回 240px，選「原尺寸」拿掉大小。 */
+async function checkImageSizes(scope: Locator, where: string) {
+  const wrap = () => scope.locator('.sd-image-resizable').first()
+  const width = () => scope.locator('.sd-image-resizable img').first().evaluate((el) => (el as HTMLElement).style.width)
+  await wrap().hover()
+  await expect(wrap().getByTestId('image-sizes'), `${where}：大小選單`).toBeVisible()
+  await wrap().getByTestId('image-size-small').click()
+  await expect.poll(width, { message: `${where}：選「小」` }).toBe('240px')
+  await wrap().hover()
+  await expect(wrap().getByTestId('image-size-small'), `${where}：標出現在的大小`).toHaveAttribute('aria-pressed', 'true')
+  await wrap().getByTestId('image-size-original').click()
+  await expect.poll(width, { message: `${where}：選「原尺寸」` }).toBe('')
+}
+
 /**
  * 拖曳嵌入頁面底部的把手調整高度：放開後寫回正文（`![[頁面|高度]]`），重新渲染後是新的高度。
  * 嵌入的頁面不存在也有外框和把手（框裡是說明），不用另外建 HTML 頁面。
@@ -196,6 +210,7 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
         await page.getByTestId('note-title').click() // 游標離開，連結才渲染成可以點的樣子
         await checkResize(page, ed, `${mode} 模式的編輯器`)
         await checkImageResize(page, ed, `${mode} 模式的編輯器`)
+        await checkImageSizes(ed, `${mode} 模式的編輯器`)
         await checkEmbedResize(page, ed, `${mode} 模式的編輯器`)
         await checkLinkOpens(page, ed.locator('.cm-sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的編輯器`, back)
       }
@@ -203,6 +218,7 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
     for (let i = 0; i < nPreviews; i++) {
       await checkResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkImageResize(page, previews.nth(i), `${mode} 模式的預覽`)
+      await checkImageSizes(previews.nth(i), `${mode} 模式的預覽`)
       await checkEmbedResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkLinkOpens(page, previews.nth(i).locator('.sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的預覽`, back)
     }

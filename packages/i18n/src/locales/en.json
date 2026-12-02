@@ -66,6 +66,13 @@
     "nothingOpen": "Pick a note on the left, or press Ctrl+P to switch quickly.",
     "uploadFailed": "Upload failed: {{message}}"
   },
+  "imageSize": {
+    "hint": "Drag to resize",
+    "small": "S",
+    "medium": "M",
+    "large": "L",
+    "original": "Original"
+  },
   "embed": {
     "missing": "Page “{{title}}” not found",
     "notHtml": "“{{title}}” is not an HTML page. Only HTML pages can be embedded for now",

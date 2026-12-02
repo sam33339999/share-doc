@@ -5,7 +5,7 @@
 import type { Extension } from '@codemirror/state'
 import {
   FORMAT_MARKS, fileDrop, formatKeymap, layoutToolbar, livePreview, SLASH_COMMANDS, slashCommands, sourceMode, TEXT_COLORS, wikilinkAutocomplete,
-  type FormatMark, type MountEmbed, type SlashCommandId, type TextColorName, type UploadFile, type WikilinkOptions,
+  type FormatMark, type ImageResizeLabels, type MountEmbed, type SlashCommandId, type TextColorName, type UploadFile, type WikilinkOptions,
 } from '@share-doc/editor'
 import { t as tr, useT } from '@share-doc/i18n'
 import { findByTitle, formatGifFragment, isInTrash } from '@share-doc/model'
@@ -70,6 +70,7 @@ export interface EditorSetup {
     mountMedia: ReturnType<typeof createMediaMounter>
     mountEmbed: MountEmbed
     embedResizeHint: string
+    imageResizeLabels: ImageResizeLabels
     onOpenLink: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
   }
 }
@@ -105,6 +106,13 @@ export function useEditorSetup(): EditorSetup {
     const mountMedia = createMediaMounter(host, resolveBlob, copyGifLink)
     const mountEmbed = createEmbedMounter(hostValue, treeStore)
     const embedResizeHint = tr('embed.resizeHint')
+    const imageResizeLabels: ImageResizeLabels = {
+      hint: tr('imageSize.hint'),
+      small: tr('imageSize.small'),
+      medium: tr('imageSize.medium'),
+      large: tr('imageSize.large'),
+      original: tr('imageSize.original'),
+    }
     const onOpenLink = (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => {
       if (kind === 'url') {
         if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
@@ -149,11 +157,11 @@ export function useEditorSetup(): EditorSetup {
     const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap]
     const display: Record<EditorDisplay, Extension> = {
       source: sourceMode,
-      hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, mountEmbed, embedResizeHint, onOpenLink }),
+      hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, mountEmbed, embedResizeHint, imageResizeLabels, onOpenLink }),
     }
     return {
       extensions: { source: [display.source, editing], hybrid: [display.hybrid, editing] },
-      preview: { mountMedia, mountEmbed, embedResizeHint, onOpenLink },
+      preview: { mountMedia, mountEmbed, embedResizeHint, imageResizeLabels, onOpenLink },
     }
   }, [hostValue, host, registry, treeStore, open, openRow, slash, toolbar])
 }
