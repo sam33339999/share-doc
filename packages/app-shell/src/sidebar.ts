@@ -3,7 +3,8 @@ import { create } from 'zustand'
 
 const KEY = 'sd:sidebar'
 export const SIDEBAR_DEFAULT_WIDTH = 256
-export const SIDEBAR_MIN_WIDTH = 200
+// 最窄要放得下頂端那排按鈕（新增 ×4、搜尋 ×2、我的任務：7 × 28 + 6 × 2 間距 + 16 padding + 1 邊框 = 225px，留一點餘裕）
+export const SIDEBAR_MIN_WIDTH = 232
 export const SIDEBAR_MAX_WIDTH = 480
 
 export const clampSidebarWidth = (w: number) => Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Number.isFinite(w) ? w : SIDEBAR_DEFAULT_WIDTH)))

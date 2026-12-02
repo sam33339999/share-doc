@@ -38,7 +38,7 @@ const ICON = { mention: AtSign, reply: MessageSquare, assign: UserPlus, due: Cal
 
 const time = (at: number) => new Date(at).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-/** 側欄的通知按鈕。沒有帳號（沒同步到 Relay）時不顯示。`compact`：收起來的側欄。 */
+/** 側欄底部（設定旁邊）的通知按鈕。沒有帳號（沒同步到 Relay）時不顯示。`compact`：收起來的側欄。 */
 export function NotificationsButton({ compact = false }: { compact?: boolean }) {
   const t = useT()
   const me = useMe()
@@ -90,8 +90,8 @@ export function NotificationsButton({ compact = false }: { compact?: boolean }) 
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
-          className="relative size-7 text-muted-foreground"
+          size="icon-sm"
+          className="relative"
           aria-label={unread ? t('notifications.titleUnread', { count: unread }) : t('notifications.title')}
           title={t('notifications.title')}
           data-testid="notifications-button"
@@ -107,7 +107,7 @@ export function NotificationsButton({ compact = false }: { compact?: boolean }) 
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent side={compact ? 'right' : 'bottom'} align="start" className="w-80 p-0" data-testid="notifications-panel">
+      <PopoverContent side={compact ? 'right' : 'top'} align="start" className="w-80 p-0" data-testid="notifications-panel">
         <div className="flex items-center gap-2 border-b px-3 py-2">
           <span className="flex-1 text-sm font-medium">{t('notifications.title')}</span>
           {unread > 0 && (

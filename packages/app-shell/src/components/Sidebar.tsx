@@ -110,7 +110,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const paletteLabel = `${t('commands.title')} (${shortcutText('palette')})`
   const shortcutsLabel = `${t('shortcuts.title')} (${shortcutText('shortcuts')})`
 
-  // 收起來：只留一排圖示（展開、新增、搜尋、設定、同步狀態）
+  // 收起來：只留一排圖示。上面是展開、新增、搜尋、我的任務；下面和展開時的底部一樣（指令面板、快捷鍵、通知、設定、同步狀態）
   if (collapsed) {
     return (
       <aside className="flex h-full w-11 shrink-0 flex-col items-center gap-0.5 border-r bg-sidebar py-2 text-sidebar-foreground" data-region="sidebar" data-collapsed="true">
@@ -131,14 +131,14 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks" side="right">
           <ListTodo />
         </IconButton>
+        <div className="flex-1" />
         <IconButton label={paletteLabel} onClick={() => openPalette()} testId="open-palette" side="right">
           <Command />
         </IconButton>
-        <NotificationsButton compact />
-        <div className="flex-1" />
         <IconButton label={shortcutsLabel} onClick={() => openShortcuts()} testId="open-shortcuts" side="right">
           <Keyboard />
         </IconButton>
+        <NotificationsButton compact />
         <SettingsButton />
         <SyncIndicator workspaceId={info.id} workspaceName={info.name} compact />
       </aside>
@@ -153,7 +153,8 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
           <PanelLeftClose />
         </IconButton>
       </div>
-      <div className="flex items-center gap-0.5 px-2 pb-2">
+      {/* 新增 + 找頁面。其他（通知、指令面板、快捷鍵、設定）在底部；這排的寬度決定了 SIDEBAR_MIN_WIDTH，再加按鈕要一起改。真的放不下時換行，不會擠出側欄 */}
+      <div className="flex flex-wrap items-center gap-0.5 px-2 pb-2">
         {!readOnly && (
           <>
             <IconButton label={t('tree.newNote')} onClick={() => create('note')} testId="new-note">
@@ -180,17 +181,17 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks">
           <ListTodo />
         </IconButton>
-        <IconButton label={paletteLabel} onClick={() => openPalette()} testId="open-palette">
-          <Command />
-        </IconButton>
-        <NotificationsButton />
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <TreeView />
       </ScrollArea>
       <TrashSection />
-      <div className="flex items-center gap-1 border-t p-2">
+      <div className="flex flex-wrap items-center gap-1 border-t p-2">
         <SettingsButton />
+        <NotificationsButton />
+        <IconButton label={paletteLabel} onClick={() => openPalette()} testId="open-palette">
+          <Command />
+        </IconButton>
         <IconButton label={shortcutsLabel} onClick={() => openShortcuts()} testId="open-shortcuts">
           <Keyboard />
         </IconButton>
