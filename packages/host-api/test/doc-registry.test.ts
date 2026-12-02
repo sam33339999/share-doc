@@ -32,6 +32,7 @@ function fakeHost() {
     gifThumbnails: async () => ({ meta: { frames: [], thumbWidth: 0, thumbHeight: 0 }, data: new Uint8Array() }),
     search: async () => [],
     backlinks: async () => [],
+    openTasks: async () => [],
     listVersions: async () => [],
     getVersion: async () => null,
     saveVersion: async () => null,

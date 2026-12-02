@@ -5,6 +5,7 @@ import {
   addOption, addPerson, addProp, addRow, children, createNode, DEFAULT_VIEW, findRowByTitle, initDatabase, isInTrash, readPeople,
   readProps, readRow, readTree, readViews, resolveLinkPath, rowLinkPath, rowsMap, rowsOf, setCell, TITLE_PROP, type PropDef, type PropType,
   addReply, addThread, findMentions, participantsOf, readThreads, recordComment, setResolved, type CommentAuthor,
+  accountsOf, personForMember, recordAssignment,
 } from '@share-doc/model'
 import zhTW from '@share-doc/i18n/locales/zh-TW.json'
 import type * as Y from 'yjs'
@@ -238,19 +239,43 @@ export class Tools {
    */
   private async notify(t: Target, docId: string, kind: 'comment' | 'reply', threadId: string, messageId: string, text: string, participants: string[], author: CommentAuthor) {
     if (!author.id || !this.s.canWrite()) return
-    let members: { userId: string; name: string }[] = []
-    try {
-      const c = await this.s.host.getSyncConfig()
-      const r = c ? await this.s.host.relayCall<{ userId: string; name: string }[]>(c.url, 'GET', `/api/rooms/${encodeURIComponent(c.room)}/members`) : null
-      if (r?.ok) members = r.data
-    } catch {
-      /* 拿不到成員就沒有 @ */
-    }
+    const members = await this.members()
     const page = t.kind === 'row' ? rowLinkPath(t.db.title, t.title) : t.node.title.trim()
     recordComment(this.s.workspace, {
       kind, docId, dbId: t.kind === 'row' ? t.db.id : undefined, page, threadId, messageId, author, text,
       mentions: findMentions(text, members).map((m) => m.userId), participants,
     })
+  }
+
+  /** 工作區的成員（`@`、人員欄位用）；沒有同步、拿不到時是空的。 */
+  private async members(): Promise<{ userId: string; name: string; email?: string }[]> {
+    try {
+      const c = await this.s.host.getSyncConfig()
+      const r = c ? await this.s.host.relayCall<{ userId: string; name: string; email?: string }[]>(c.url, 'GET', `/api/rooms/${encodeURIComponent(c.room)}/members`) : null
+      return r?.ok ? r.data : []
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * 人員欄位加了人之後，通知連到帳號的那些人（跟 App 的 useAssignmentNotifications 一樣，model/activity.ts）。
+   * `before`：修改前的列（新增的列是 null）。
+   */
+  private async notifyAssigned(db: TreeNode, doc: Y.Doc, rowId: string, before: Record<string, unknown> | null) {
+    const author = await this.author()
+    if (!author.id || !this.s.canWrite()) return
+    const after = readRow(doc, rowId) ?? {}
+    const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+    const people = readPeople(this.s.workspace)
+    for (const prop of readProps(doc).filter((p) => p.type === 'person')) {
+      const old = new Set(ids(before?.[prop.id]))
+      const added = ids(after[prop.id]).filter((id) => !old.has(id))
+      if (!added.length) continue
+      recordAssignment(this.s.workspace, {
+        docId: rowId, dbId: db.id, page: rowLinkPath(db.title, String(after[TITLE_PROP] ?? '')), prop: prop.name, author, to: accountsOf(added, people),
+      })
+    }
   }
 
   /** read_page 的標頭：有沒解決的留言時提一下。 */
@@ -403,7 +428,9 @@ export class Tools {
     this.writable(db.id)
     const rowId = await this.s.withDoc(db.id, async (doc) => {
       const values = await this.cellValues(doc, db, input.values ?? {})
-      return addRow(doc, values)
+      const id = addRow(doc, values)
+      await this.notifyAssigned(db, doc, id, null)
+      return id
     })
     if (input.content) {
       const { doc, awareness } = await this.s.editing(rowId)
@@ -426,9 +453,11 @@ export class Tools {
     this.writable(t.db.id)
     await this.s.withDoc(t.db.id, async (doc) => {
       const values = await this.cellValues(doc, t.db, input.values)
+      const before = readRow(doc, t.rowId)
       doc.transact(() => {
         for (const [propId, v] of Object.entries(values)) setCell(doc, t.rowId, propId, v)
       })
+      await this.notifyAssigned(t.db, doc, t.rowId, before)
     })
     await this.s.flush()
     return `已更新資料列（id: ${t.rowId}）。\n${await this.rowProps(t.db, t.rowId)}`
@@ -478,8 +507,17 @@ export class Tools {
         return type === 'select' ? ids[0] : ids
       }
       case 'person': {
+        // 人員清單裡的名字 → 工作區成員（名稱或 email，會新增並連到帳號）→ 新增人員
         const people = readPeople(this.s.workspace)
-        return list(raw).map((name) => people.find((p) => p.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())?.id ?? addPerson(this.s.workspace, name))
+        const names = list(raw)
+        const same = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase()
+        const members = names.some((n) => !people.some((p) => same(p.name, n))) ? await this.members() : []
+        return names.map((name) => {
+          const person = people.find((p) => same(p.name, name))
+          if (person) return person.id
+          const m = members.find((x) => same(x.name, name) || (x.email && same(x.email, name)))
+          return m ? personForMember(this.s.workspace, m) : addPerson(this.s.workspace, name)
+        })
       }
       case 'relation': {
         if (!prop.target) return bad('沒有設定連到哪個資料庫。')

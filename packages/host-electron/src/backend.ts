@@ -5,7 +5,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import { unzipSync } from 'fflate'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, relayOrigin, stripCommonRoot, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
+  type Backlink, type OpenTask, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
@@ -890,6 +890,10 @@ export class DesktopBackend {
 
   backlinks(title: string): Backlink[] {
     return JSON.parse(this.ws().backlinks(title)) as Backlink[]
+  }
+
+  openTasks(limit = 500): OpenTask[] {
+    return JSON.parse(this.ws().openTasks(limit)) as OpenTask[]
   }
 
   // ── 版本歷史（存在工作區的 SQLite，見 sd_core::history） ──

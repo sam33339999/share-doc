@@ -250,6 +250,13 @@ impl NativeWorkspace {
         serde_json::to_string(&links).map_err(|e| napi::Error::from_reason(e.to_string()))
     }
 
+    /// 所有正文裡沒完成的待辦（`- [ ]`），回傳 OpenTask[] 的 JSON。
+    #[napi]
+    pub fn open_tasks(&self, limit: u32) -> Result<String> {
+        let tasks = self.ws().open_tasks(limit as usize).map_err(to_napi)?;
+        serde_json::to_string(&tasks).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
     // ── 版本歷史（見 sd_core::history；回傳 JSON，型別見 host-api 的 VersionMeta / Version） ──
 
     /// 某份文件的版本（新的在前），VersionMeta[] 的 JSON。

@@ -24,8 +24,15 @@ export interface DbContextValue {
   people: Person[]
   /** 目前在線的共編者名稱（選人時當成建議）。 */
   onlineNames: () => string[]
+  /** 工作區的成員（Relay 帳號）：選了會連到帳號，指派時通知他。 */
+  members: WorkspaceMember[]
   /** 只能檢視（工作區的 viewer）：不顯示任何會修改資料的操作。 */
   readOnly: boolean
+}
+
+export interface WorkspaceMember {
+  userId: string
+  name: string
 }
 
 export const DbContext = createContext<DbContextValue | null>(null)

@@ -77,10 +77,14 @@
     "title": "Notifications",
     "titleUnread": "Notifications ({{count}} unread)",
     "readAll": "Mark all as read",
-    "empty": "No notifications. They show up here when someone @mentions you in a comment or replies to a discussion you’re in.",
+    "empty": "No notifications. They show up here when someone @mentions you in a comment, replies to a discussion you’re in, assigns a row to you, or a date on a row assigned to you is coming up.",
     "mention": "{{name}} mentioned you in “{{page}}”",
     "reply": "{{name}} replied to a discussion you’re in on “{{page}}”",
-    "untitled": "Untitled"
+    "untitled": "Untitled",
+    "assign": "{{name}} assigned you as “{{prop}}” on “{{page}}”",
+    "dueTomorrow": "“{{prop}}” of “{{page}}” is due tomorrow",
+    "dueToday": "“{{prop}}” of “{{page}}” is due today",
+    "overdue": "“{{prop}}” of “{{page}}” is {{count}} day(s) overdue"
   },
   "comments": {
     "title": "Comments",
@@ -278,7 +282,8 @@
       "remote": "On relay (downloads when opened)",
       "missing": "Not found (may not be uploaded yet)",
       "local": "Only on this device (sync off)"
-    }
+    },
+    "members": "Workspace members"
   },
   "switcher": {
     "title": "Quick switcher",
@@ -690,5 +695,29 @@
       "manual": "Saved",
       "restore": "Before restore"
     }
+  },
+  "tasks": {
+    "title": "My tasks",
+    "iAm": "I am",
+    "nobody": "(not set)",
+    "assigned": "Assigned to me",
+    "pickMe": "Pick which person you are at the top right (when signed in to a Relay it’s linked to your account, so you get notified when someone assigns you). Rows whose person fields include you show up here.",
+    "noneAssigned": "Nothing is assigned to you.",
+    "bucket": {
+      "overdue": "Overdue",
+      "today": "Today",
+      "soon": "Next 7 days",
+      "later": "Later",
+      "none": "No date"
+    },
+    "showDone": "Show completed ({{count}})",
+    "hideDone": "Hide completed ({{count}})",
+    "checklist": "Checklist",
+    "mentioningMe": "Mentioning me",
+    "allOpen": "All",
+    "noChecklist": "No open checklist items (`- [ ]`) in notes or rows.",
+    "noChecklistMine": "No open checklist items mention you. Write `@your name` in an item to list it here.",
+    "markDone": "Mark as done",
+    "noDoneProp": "This database has no checkbox property, so it can’t be marked done here (the first checkbox property counts as “done”)"
   }
 }

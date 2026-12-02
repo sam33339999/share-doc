@@ -145,6 +145,8 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       return backend.e2eeTokenKey(str(args[0], 'url'), str(args[1], 'tokenId'))
     case 'sendAwareness':
       return backend.sendAwareness(bytes(args[0], 'payload'))
+    case 'openTasks':
+      return backend.openTasks(args[0] === undefined || args[0] === null ? 500 : num(args[0], 'limit'))
     case 'backlinks':
       return backend.backlinks(str(args[0], 'title'))
     case 'listVersions':

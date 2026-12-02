@@ -7,7 +7,7 @@ import { BoardView } from './BoardView'
 import { CalendarView } from './CalendarView'
 import { GalleryView } from './GalleryView'
 import { ListView } from './ListView'
-import { DbContext, type DatabaseInfo, type DbContextValue } from './context'
+import { DbContext, type DatabaseInfo, type DbContextValue, type WorkspaceMember } from './context'
 import { useLiveDoc, useLiveDocs, useViewQuery } from './hooks'
 import { RowPage } from './RowPage'
 import { TableView } from './TableView'
@@ -34,6 +34,8 @@ export interface DatabaseViewProps {
   workspace: Y.Doc
   /** 目前在線的共編者名稱。 */
   onlineNames?: () => string[]
+  /** 工作區的成員（有同步到 Relay 時）。 */
+  members?: WorkspaceMember[]
   /** 只能檢視（工作區的 viewer）。 */
   readOnly?: boolean
 }
@@ -51,10 +53,12 @@ function usePeople(workspace: Y.Doc): Person[] {
   return people
 }
 
+const NO_MEMBERS: WorkspaceMember[] = []
+
 const viewKey = (db: string) => `sd:db-view:${db}`
 
 export function DatabaseView({
-  host, registry, dbId, databases, header, footer, renderRowBody, openRow, onOpenRowChange, workspace, onlineNames, readOnly = false,
+  host, registry, dbId, databases, header, footer, renderRowBody, openRow, onOpenRowChange, workspace, onlineNames, members = NO_MEMBERS, readOnly = false,
 }: DatabaseViewProps) {
   const t = useT()
   const { doc, version } = useLiveDoc(registry, dbId)
@@ -97,6 +101,7 @@ export function DatabaseView({
         workspace,
         people,
         onlineNames: onlineNames ?? (() => []),
+        members,
         readOnly,
       }
     : null

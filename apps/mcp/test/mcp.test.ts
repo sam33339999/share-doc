@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { addReply, createNode, notificationsFor, readRow, readThreads, readTree, rowsOf } from '@share-doc/model'
+import { addPerson, addReply, createNode, linkPerson, notificationsFor, readPeople, readRow, readThreads, readTree, rowsOf } from '@share-doc/model'
 import { afterAll, afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import { signUp, type TestAccount } from '../../../packages/sync-client/testing/relay'
 import * as Y from 'yjs'
@@ -346,7 +346,8 @@ describe('MCP server（經過 Relay）', () => {
   it('資料庫：建立、新增列（用名稱填單選、多選、人員、關聯、日期）、讀取、修改', async () => {
     const room = randomUUID()
     const viewer = await app(room)
-    const call = await mcp(await open(room))
+    const session = await open(room)
+    const call = await mcp(session)
 
     expect((await call('create_database', { title: '專案' })).isError).toBe(false)
     expect((await call('add_row', { database: '專案', values: { 名稱: 'share-doc' } })).isError).toBe(false)
@@ -383,10 +384,18 @@ describe('MCP server（經過 Relay）', () => {
     await viewer.withDoc(rowId, async (d) => vi.waitFor(() => expect(d.getText('body').toString()).toBe('先做讀寫筆記')))
 
     expect((await call('update_row', { database: '任務', row: '寫 MCP', values: { 狀態: '完成', 工時: 5 } })).text).toContain('雙倍工時：10')
+
+    // 指派：App 那邊把「小明」連到帳號 other，MCP 加上他 → 他收到通知（本來就在的 Sam 不算）
+    const xiaoming = addPerson(viewer.workspace, '小明')
+    linkPerson(viewer.workspace, xiaoming, 'other')
+    await viewer.registry.flush()
+    await vi.waitFor(() => expect(readPeople(session.workspace).find((p) => p.name === '小明')?.account).toBe('other'))
+    expect((await call('update_row', { database: '任務', row: '寫 MCP', values: { 負責人: ['Sam', '小明'] } })).isError).toBe(false)
+    await vi.waitFor(() => expect(notificationsFor(viewer.workspace, 'other').map((n) => [n.reason, n.page, n.prop, n.dbId])).toEqual([['assign', '任務/寫 MCP', '負責人', db]]))
     // App 那邊也收到新的值（欄位用 propId 存，所以只看值）
     await vi.waitFor(() => expect(Object.values(readRow(dbDoc, rowId) ?? {})).toContain(5))
     const table = (await call('read_database', { database: '任務' })).text
-    expect(table).toMatch(/\| 寫 MCP \| 完成 \| 後端, 同步 \| Sam \| 2026-12-24 \| 5 \| share-doc \| 10 \| .+ \|/)
+    expect(table).toMatch(/\| 寫 MCP \| 完成 \| 後端, 同步 \| Sam, 小明 \| 2026-12-24 \| 5 \| share-doc \| 10 \| .+ \|/)
 
     // 值不對：回報給模型
     expect((await call('update_row', { row: '任務/寫 MCP', values: { 截止: '明天' } })).text).toContain('YYYY-MM-DD')

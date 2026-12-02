@@ -101,6 +101,8 @@ pub struct SearchIndex {
     doc_tokens: HashMap<String, BTreeSet<String>>,
     /// id → (連結目標的正規化標題 → 出現連結的行)，給反向連結用
     links: HashMap<String, HashMap<String, Vec<String>>>,
+    /// id → 沒完成的待辦（整行原文），給「我的任務」用
+    tasks: HashMap<String, Vec<String>>,
 }
 
 impl SearchIndex {
@@ -116,6 +118,12 @@ impl SearchIndex {
         let links = crate::links::group_by_target(crate::links::wikilinks(&e.body));
         if !links.is_empty() {
             self.links.insert(e.id.clone(), links);
+        }
+        if matches!(e.kind, HitKind::Note | HitKind::Row) {
+            let tasks = crate::tasks::open_task_lines(&e.body, e.kind == HitKind::Row);
+            if !tasks.is_empty() {
+                self.tasks.insert(e.id.clone(), tasks);
+            }
         }
         self.entries.insert(e.id.clone(), (e, nt, nb));
     }
@@ -133,6 +141,12 @@ impl SearchIndex {
         }
         self.entries.remove(id);
         self.links.remove(id);
+        self.tasks.remove(id);
+    }
+
+    /// 有沒完成的待辦的項目。
+    pub fn with_tasks(&self) -> impl Iterator<Item = (&Entry, &[String])> + '_ {
+        self.tasks.iter().filter_map(|(id, lines)| Some((&self.entries.get(id)?.0, lines.as_slice())))
     }
 
     /// 正文裡有連到 target（正規化後的標題）的項目，以及出現連結的行。
@@ -319,7 +333,8 @@ pub fn html_text(html: &str) -> String {
 
 /// 存下來的索引格式（含快取的連結解析結果）。解析規則改了也要加一，舊的索引才會重建。
 /// 2：表格裡 `[[標題\|…]]` 跳脫用的 `\` 不算標題（v0.34）。
-const SAVED_VERSION: u32 = 2;
+/// 3：資料列的欄位文字固定一行（待辦從第二行開始找，v0.39）。
+const SAVED_VERSION: u32 = 3;
 
 /// 怎麼判斷一份文件在存了索引之後改過。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -388,7 +403,8 @@ fn row_text(snap: &crate::db::model::DatabaseSnapshot, row: &crate::db::model::R
             parts.push(v.display());
         }
     }
-    parts.join(" ")
+    // 固定一行：正文從第二行開始（待辦、連結的解析靠這個跳過欄位文字）
+    parts.join(" ").replace(['\r', '\n'], " ")
 }
 
 impl crate::Workspace {

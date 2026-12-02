@@ -2,6 +2,7 @@ import type { Backlink } from './generated/Backlink'
 import type { FormulaCheck } from './generated/FormulaCheck'
 import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
+import type { OpenTask } from './generated/OpenTask'
 import type { SearchHit } from './generated/SearchHit'
 import type { Version } from './generated/Version'
 import type { VersionMeta } from './generated/VersionMeta'
@@ -89,6 +90,11 @@ export interface Host {
    * 同名的筆記有好幾篇時，連結實際指向哪一篇由 UI 判斷（findByTitle）。
    */
   backlinks(title: string): Promise<Backlink[]>
+  /**
+   * 所有筆記和資料列正文裡沒完成的待辦（`- [ ]`，「我的任務」用）。垃圾桶裡的不算；依頁面標題排序，同一頁照正文的順序。
+   * 規則見 crates/core/src/tasks.rs。`limit` 預設 500。
+   */
+  openTasks(limit?: number): Promise<OpenTask[]>
 
   // ── 版本歷史（筆記和資料列的正文；每台裝置各自保存、不同步，見 docs/architecture.md 4.4） ──
   /** 某份文件的版本，新的在前（不含內容）。 */

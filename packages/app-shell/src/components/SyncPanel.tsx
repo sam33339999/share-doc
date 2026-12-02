@@ -54,7 +54,11 @@ const RANK: Record<Role, number> = { viewer: 1, editor: 2, owner: 3 }
  * 沒有同步（或還不知道權限）時都可以。
  */
 export function useReadOnly(docId?: string): boolean {
-  const s = useSyncStatus()
+  return isReadOnly(useSyncStatus(), docId)
+}
+
+/** useReadOnly 的判斷（一次要判斷好幾份文件時用）。 */
+export function isReadOnly(s: SyncStatus, docId?: string): boolean {
   if (!s.role && !s.guest) return false
   if (docId === undefined) return !!s.guest || s.role === 'viewer'
   const doc = s.docs?.[docId]

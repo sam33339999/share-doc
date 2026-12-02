@@ -4,13 +4,14 @@ import { isInTrash, rowLinkPath, type TreeNode } from '@share-doc/model'
 import { useMemo } from 'react'
 import { useHost, useYDoc } from '../host-context'
 import { useRowRenameTracking } from '../link-maintenance'
+import { useAssignmentNotifications } from '../tasks'
 import { useDbRows } from '../links'
 import { useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { Backlinks, RowBacklinks } from './Backlinks'
 import { CommentsButton, CommentsPanel } from './CommentsPanel'
-import { useCommentsUi } from '../comments'
+import { useCommentsUi, useWorkspaceMembers } from '../comments'
 import { EditableMarkdown } from './EditorModes'
 import { ShareButton } from './ShareDialog'
 import { HistoryButton } from './VersionHistory'
@@ -54,7 +55,10 @@ export function DatabasePage({ node }: { node: TreeNode }) {
   const { tree, doc: workspace } = useWorkspace()
   const row = useNav((s) => (s.current === node.id ? s.row : null))
   const setRow = useNav((s) => s.setRow)
-  useRowRenameTracking(node.id, useYDoc(node.id))
+  const dbDoc = useYDoc(node.id)
+  useRowRenameTracking(node.id, dbDoc)
+  useAssignmentNotifications(node.id, dbDoc)
+  const members = useWorkspaceMembers()
   const databases = useMemo(
     () =>
       [...tree.values()]
@@ -70,6 +74,7 @@ export function DatabasePage({ node }: { node: TreeNode }) {
       databases={databases}
       workspace={workspace}
       onlineNames={() => presence.onlineUsers().map((u) => u.name)}
+      members={members}
       readOnly={readOnly}
       renderRowBody={(rowId) => <RowBody dbId={node.id} rowId={rowId} />}
       openRow={row}

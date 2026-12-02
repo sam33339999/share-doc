@@ -32,7 +32,7 @@ async function run(f: () => Promise<string> | string): Promise<Result> {
 const page = z.string().describe('頁面的 ID、標題，或「資料庫標題/列標題」')
 const values = z
   .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()]))
-  .describe('欄位名稱 → 值。單選填選項名稱、多選和人員填名稱陣列（沒有的會自動新增）、日期填 YYYY-MM-DD、關聯填對方資料列的標題、null 清空')
+  .describe('欄位名稱 → 值。單選填選項名稱、多選和人員填名稱陣列（沒有的會自動新增；人員也可以填工作區成員的名稱或 email，會連到他的帳號、通知他）、日期填 YYYY-MM-DD、關聯填對方資料列的標題、null 清空')
 
 export function createServer(session: Session, version: string): McpServer {
   const tools = new Tools(session)

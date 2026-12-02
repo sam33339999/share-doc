@@ -77,10 +77,14 @@
     "title": "通知",
     "titleUnread": "通知（{{count}} 則未讀）",
     "readAll": "全部標成已讀",
-    "empty": "沒有通知。有人在留言裡 @ 你、或回覆你參與的討論時會出現在這裡。",
+    "empty": "沒有通知。有人在留言裡 @ 你、回覆你參與的討論、把資料列指派給你，或指派給你的日期快到了，會出現在這裡。",
     "mention": "{{name}} 在「{{page}}」提到你",
     "reply": "{{name}} 回覆了「{{page}}」裡你參與的討論",
-    "untitled": "未命名"
+    "untitled": "未命名",
+    "assign": "{{name}} 在「{{page}}」的「{{prop}}」指派給你",
+    "dueTomorrow": "「{{page}}」的「{{prop}}」明天到期",
+    "dueToday": "「{{page}}」的「{{prop}}」今天到期",
+    "overdue": "「{{page}}」的「{{prop}}」已經過期 {{count}} 天"
   },
   "comments": {
     "title": "留言",
@@ -278,7 +282,8 @@
       "remote": "在 Relay 上（打開時下載）",
       "missing": "找不到（別人可能還沒上傳）",
       "local": "只在這台（沒有同步）"
-    }
+    },
+    "members": "工作區成員"
   },
   "switcher": {
     "title": "快速切換",
@@ -690,5 +695,29 @@
       "manual": "手動",
       "restore": "還原前"
     }
+  },
+  "tasks": {
+    "title": "我的任務",
+    "iAm": "我是",
+    "nobody": "（還沒選）",
+    "assigned": "指派給我的",
+    "pickMe": "在右上角選你是哪一位人員（登入 Relay 時會連到你的帳號，別人指派給你時會通知你），人員欄位有你的資料列就會列在這裡。",
+    "noneAssigned": "沒有指派給你的資料列。",
+    "bucket": {
+      "overdue": "已過期",
+      "today": "今天",
+      "soon": "7 天內",
+      "later": "之後",
+      "none": "沒有日期"
+    },
+    "showDone": "顯示已完成（{{count}}）",
+    "hideDone": "隱藏已完成（{{count}}）",
+    "checklist": "待辦清單",
+    "mentioningMe": "提到我的",
+    "allOpen": "全部",
+    "noChecklist": "筆記和資料列裡沒有未完成的待辦（`- [ ]`）。",
+    "noChecklistMine": "沒有 @ 到你的未完成待辦。在待辦裡寫 `@你的名字` 就會列在這裡。",
+    "markDone": "標成完成",
+    "noDoneProp": "這個資料庫沒有核取方塊欄位，不能在這裡標成完成（第一個核取方塊欄位當作「完成」）"
   }
 }

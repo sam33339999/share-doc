@@ -100,3 +100,54 @@ test('通知：@ 提到成員、回覆參與過的討論；點通知打開那一
   await expect(b.page.getByTestId('notifications-unread')).toHaveCount(0)
   await expect(b.page.getByTestId('notification')).toHaveAttribute('data-read', 'true')
 })
+
+test('指派：人員欄位從成員清單選人，對方收到通知，點了打開那一列；我的任務列出它', async () => {
+  test.setTimeout(120_000)
+  const owner = newAccount('王小明')
+  await createNote(a.page, '其他')
+  await settle(a.page)
+  await startSync(a.page, relay.url, owner)
+  await syncStatus(a.page).click()
+  await a.page.getByTestId('open-members').click()
+  const members = a.page.getByTestId('members-dialog')
+  await members.getByTestId('invite-role').selectOption('editor')
+  await members.getByTestId('invite-create').click()
+  const link = (await members.getByTestId('invite-link').textContent())!
+  await closeDialogs(a.page)
+  await joinWithInvite(b.page, link, newAccount('李大華'))
+
+  // A 建資料庫、人員欄位，從「工作區成員」選李大華（新增人員並連到他的帳號）
+  const page = a.page
+  await page.getByTestId('new-database').click()
+  await page.getByTestId('note-title').fill('任務')
+  await page.getByTestId('add-prop').click()
+  const dlg = page.getByTestId('property-dialog')
+  await dlg.getByTestId('prop-name').fill('負責人')
+  await dlg.getByTestId('prop-type').click()
+  await page.getByRole('option', { name: '人員', exact: true }).click()
+  await dlg.getByTestId('prop-save').click()
+  await page.getByTestId('new-row').click()
+  await page.getByTestId('row-page').getByTestId('row-title').fill('寫報告')
+  await page.keyboard.press('Escape')
+  const row = page.getByTestId('table-row').filter({ has: page.locator('[data-testid="title-input"][value="寫報告"]') })
+  await row.getByRole('cell').nth(1).locator('button').first().click()
+  await expect(page.getByTestId('person-member')).toHaveText(['李大華', '王小明'], { timeout: 15_000 })
+  await page.getByTestId('person-member').filter({ hasText: '李大華' }).click()
+  await page.keyboard.press('Escape')
+  await expect(row.getByTestId('person-name')).toHaveText(['李大華'])
+
+  // B 收到通知；點了打開那一列
+  await expect(b.page.getByTestId('notifications-unread')).toHaveText('1', { timeout: 15_000 })
+  await b.page.getByTestId('notifications-button').click()
+  const n = b.page.getByTestId('notification')
+  await expect(n).toHaveAttribute('data-reason', 'assign')
+  await expect(n).toContainText('王小明 在「任務/寫報告」的「負責人」指派給你')
+  await n.click()
+  await expect(b.page.getByTestId('row-page').getByTestId('row-title')).toHaveValue('寫報告')
+  await b.page.keyboard.press('Escape')
+
+  // B 的我的任務：人員已經連到他的帳號，不用選就列出
+  await b.page.getByTestId('open-my-tasks').click()
+  await expect(b.page.getByTestId('my-task-title')).toHaveText(['寫報告'])
+  await expect(b.page.getByTestId('my-tasks-me').locator('option:checked')).toHaveText('李大華')
+})

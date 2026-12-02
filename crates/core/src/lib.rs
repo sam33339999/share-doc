@@ -14,6 +14,7 @@ pub mod history;
 pub mod links;
 pub mod schema;
 pub mod search;
+pub mod tasks;
 pub mod transfer;
 pub mod notion;
 pub mod obsidian;

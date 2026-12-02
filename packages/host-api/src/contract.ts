@@ -184,6 +184,17 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       await reg.flush()
       expect(await host.backlinks('shopping')).toEqual([{ id: 'n1', kind: 'note', title: '週會紀錄', lines: ['參考 [[Shopping]]'] }])
       expect(await host.backlinks('週會紀錄')).toEqual([])
+
+      // 待辦：n2 在垃圾桶裡，不算；打勾後就不列出
+      ;(await reg.acquire('n1')).getText('body').insert(0, '- [ ] 寫週報 @小明\n- [x] 做完了\n')
+      ;(await reg.acquire('n2')).getText('body').insert(0, '- [ ] 垃圾桶裡的\n')
+      await reg.flush()
+      expect(await host.openTasks()).toEqual([{ id: 'n1', kind: 'note', title: '週會紀錄', line: '- [ ] 寫週報 @小明', text: '寫週報 @小明' }])
+      const body = (await reg.acquire('n1')).getText('body')
+      body.delete(3, 1)
+      body.insert(3, 'x')
+      await reg.flush()
+      expect(await host.openTasks()).toEqual([])
     })
 
     it('版本歷史：手動存、還原前存、改名、刪除；重新打開後第一次修改先存修改前的樣子', async () => {

@@ -2,10 +2,11 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { Database, FileCode, FilePlus, FolderPlus, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { Database, FileCode, FilePlus, FolderPlus, ListTodo, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
+import { TASKS_PAGE } from '../tasks'
 import { useWorkspace } from '../workspace-context'
 import { NotificationsButton } from './Notifications'
 import { SettingsButton } from './SettingsDialog'
@@ -88,6 +89,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const create = useCreateNode()
   const setSwitcherOpen = useNav((s) => s.setSwitcherOpen)
   const setSearchOpen = useNav((s) => s.setSearchOpen)
+  const openPage = useNav((s) => s.open)
   const { info } = useWorkspace()
   const readOnly = useReadOnly()
   const { collapsed, width, toggle } = useSidebar()
@@ -110,6 +112,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         </IconButton>
         <IconButton label={`${t('switcher.title')} (Ctrl+P)`} onClick={() => setSwitcherOpen(true)} testId="open-switcher" side="right">
           <Search />
+        </IconButton>
+        <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks" side="right">
+          <ListTodo />
         </IconButton>
         <NotificationsButton compact />
         <div className="flex-1" />
@@ -150,6 +155,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         </IconButton>
         <IconButton label={`${t('switcher.title')} (Ctrl+P)`} onClick={() => setSwitcherOpen(true)} testId="open-switcher">
           <Search />
+        </IconButton>
+        <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks">
+          <ListTodo />
         </IconButton>
         <NotificationsButton />
       </div>

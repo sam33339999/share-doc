@@ -132,6 +132,12 @@ impl WasmWorkspace {
         serde_json::to_string(&links).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    #[wasm_bindgen(js_name = openTasks)]
+    pub fn open_tasks(&mut self, limit: u32) -> Result<String, JsError> {
+        let tasks = self.inner.open_tasks(limit as usize).map_err(js_err)?;
+        serde_json::to_string(&tasks).map_err(|e| JsError::new(&e.to_string()))
+    }
+
     /// 上次存在 IndexedDB 的搜尋索引：開啟時（hydrate 之後、第一次搜尋之前）交給 Rust。
     #[wasm_bindgen(js_name = searchIndexRestore)]
     pub fn search_index_restore(&mut self, data: &[u8]) {
