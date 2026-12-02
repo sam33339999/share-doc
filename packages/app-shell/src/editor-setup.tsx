@@ -104,7 +104,12 @@ export function useEditorSetup(): EditorSetup {
       )
     }
     const mountMedia = createMediaMounter(host, resolveBlob, copyGifLink)
-    const mountEmbed = createEmbedMounter(hostValue, treeStore, { mountMedia, onOpenLink: (...a) => onOpenLink(...a) })
+    const mountEmbed = createEmbedMounter(hostValue, treeStore, {
+      mountMedia,
+      onOpenLink: (...a) => onOpenLink(...a),
+      workspace: () => latest.current.doc,
+      openRow,
+    })
     const embedResizeLabels: EmbedResizeLabels = {
       hint: tr('embed.resizeHint'),
       height: tr('embed.height'),

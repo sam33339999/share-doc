@@ -1,5 +1,5 @@
 // `[[` 自動完成：打 `[[` 列出筆記和資料庫，選了資料庫（`[[資料庫/`）再列出它的資料列。
-// `![[`（嵌入）只列出能嵌入的筆記和 HTML 頁面。
+// `![[`（嵌入）也一樣：筆記、HTML 頁面、資料庫、資料列都能嵌入。
 import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { EditorState, type Extension } from '@codemirror/state'
 
@@ -33,13 +33,6 @@ function wikilinkCompletion(opts: WikilinkOptions) {
     const closing = after === ']]' || after.startsWith('#')
     const close = (title: string) => (closing ? title : `${title}]]`)
     const query = m.text.slice(2)
-    // ![[：嵌入，筆記和 HTML 頁面能嵌入（資料庫不行）
-    if (m.from > 0 && ctx.state.sliceDoc(m.from - 1, m.from) === '!') {
-      const options = opts.linkCandidates()
-        .filter((c) => c.kind === 'html' || c.kind === 'note')
-        .map((c): Completion => ({ label: c.title, type: 'note', detail: c.kind === 'html' ? opts.linkDetails?.html : undefined, apply: close(c.title) }))
-      return { from: m.from + 2, options, validFor: /^[^[\]\n|#]*$/, filter: true }
-    }
     const candidates = opts.linkCandidates()
 
     if (opts.rowCandidates) {
@@ -74,7 +67,7 @@ function wikilinkCompletion(opts: WikilinkOptions) {
             },
           })
         }
-      } else options.push({ label: c.title, type: 'note', apply: close(c.title) })
+      } else options.push({ label: c.title, type: 'note', detail: c.kind === 'html' ? opts.linkDetails?.html : undefined, apply: close(c.title) })
     }
     // 打了 / 就重新判斷（可能要換成資料列清單）
     return { from: m.from + 2, options, validFor: /^[^[\]\n|#/]*$/, filter: true }

@@ -75,7 +75,7 @@
   },
   "embed": {
     "missing": "Page “{{title}}” not found",
-    "notEmbeddable": "“{{title}}” is a database. Only notes and HTML pages can be embedded for now",
+    "notEmbeddable": "“{{title}}” can’t be embedded",
     "loop": "“{{title}}” is already embedded further out, so it isn’t embedded again here (that would never end)",
     "tooDeep": "Embeds are nested more than {{count}} levels deep, so this one isn’t shown",
     "empty": "This page is empty",

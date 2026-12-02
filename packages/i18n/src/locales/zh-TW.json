@@ -75,7 +75,7 @@
   },
   "embed": {
     "missing": "找不到頁面「{{title}}」",
-    "notEmbeddable": "「{{title}}」是資料庫，目前只能嵌入筆記和 HTML 頁面",
+    "notEmbeddable": "「{{title}}」不能嵌入",
     "loop": "「{{title}}」已經在外層嵌入過了，這裡不再嵌入（避免無限循環）",
     "tooDeep": "嵌入超過 {{count}} 層了，這裡不再嵌入",
     "empty": "這一頁還是空的",

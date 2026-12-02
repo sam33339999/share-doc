@@ -50,8 +50,8 @@ export const SLASH_COMMANDS = [
     template: '| ${} | ${} |\n| --- | --- |\n| ${} | ${} |', block: true, blankBefore: true,
   },
   { id: 'divider', section: 'basic', keywords: 'divider hr rule line', syntax: '---', template: '---\n${}', block: true, blankBefore: true },
-  // 嵌入筆記或 HTML 頁面（見 embed.ts）；`|400` 是高度。插入後接著列出能嵌入的頁面
-  { id: 'embed', section: 'basic', keywords: 'embed note html page iframe sandbox', syntax: '![[頁面|高]]', template: '![[${}]]', block: true, reopen: true },
+  // 嵌入筆記、HTML 頁面、資料庫、資料列（見 embed.ts）；`|400` 是高度。插入後接著列出頁面（跟 [[ 一樣）
+  { id: 'embed', section: 'basic', keywords: 'embed note html page database row iframe sandbox', syntax: '![[頁面|高]]', template: '![[${}]]', block: true, reopen: true },
   { id: 'left', section: 'layout', keywords: 'left align', syntax: ':::left', template: ':::left\n${}\n:::', block: true, blankBefore: true },
   { id: 'center', section: 'layout', keywords: 'center align', syntax: ':::center', template: ':::center\n${}\n:::', block: true, blankBefore: true },
   { id: 'right', section: 'layout', keywords: 'right align', syntax: ':::right', template: ':::right\n${}\n:::', block: true, blankBefore: true },

@@ -60,7 +60,10 @@
 .sd-embed-content:not([style*="height"]) { max-height: 800px; }
 /* 嵌入的筆記：預覽不要閱讀模式的寬度和底部留白 */
 .sd-embed-note > .sd-reading { max-width: none; margin: 0; padding: 12px 16px; }
-.sd-embed[data-kind="note"] > .sd-embed-head::before { content: '¶'; font-family: inherit; font-size: 12px; }
+.sd-embed:is([data-kind="note"], [data-kind="row"]) > .sd-embed-head::before { content: '¶'; font-family: inherit; font-size: 12px; }
+.sd-embed[data-kind="database"] > .sd-embed-head::before { content: '▦'; font-family: inherit; font-size: 12px; }
+/* 嵌入的資料庫：不要整頁的高度 */
+.sd-embed-database > [data-region="database"] { height: auto; }
 /* 標題列右邊的高度選單：顯示現在的高度（自動高度、240px…），點了換 */
 .sd-embed-size {
   margin-left: auto; max-width: 50%; padding: 0 2px; border: none; border-radius: 4px; background: transparent;
