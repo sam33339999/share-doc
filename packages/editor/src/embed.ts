@@ -1,4 +1,5 @@
 // 嵌入頁面：`![[HTML 頁面]]`（高度跟著內容）、`![[HTML 頁面|400]]`（固定高度，px）。
+// 在表格裡 `|` 是分欄，要寫成 `![[HTML 頁面\|400]]`（預覽的表格會把 `\|` 還原成 `|`；這裡的解析也認得）。
 // 這裡產生外框（標題列 + 放內容的盒子）和底部調整高度的把手；內容由呼叫端用 `mountEmbed` 掛上去（app-shell 在沙盒裡顯示那一頁）。
 // 預覽（render.ts）和混合模式（live-preview.ts）用同一份外框，兩邊看起來、用起來都一樣。
 
@@ -30,10 +31,29 @@ const clampHeight = (h: number) => Math.min(MAX_EMBED_HEIGHT, Math.max(MIN_EMBED
 /** 內容回報的高度 → 自動高度的盒子要多高。 */
 export const autoEmbedHeight = (h: number) => Math.min(MAX_AUTO_EMBED_HEIGHT, Math.max(MIN_AUTO_EMBED_HEIGHT, Math.ceil(h)))
 
+/** 表格裡的 `目標\|參數`：目標後面跳脫用的 `\` 不算目標的一部分。 */
+const unescapeTarget = (target: string, param: string | undefined) => (param !== undefined ? target.replace(/\\$/, '') : target)
+
 /** `![[目標|參數]]` 的兩個捕捉群組 → 目標和高度（參數不是數字就是自動高度）。 */
 export function parseEmbed(target: string, param: string | undefined): Embed {
   const height = param && /^\s*\d+\s*$/.test(param) ? clampHeight(Number(param)) : null
-  return { target: target.trim(), height }
+  return { target: unescapeTarget(target, param).trim(), height }
+}
+
+/** 標題列高度選單的預設高度（px）。 */
+export const EMBED_HEIGHT_PRESETS = { small: 240, medium: 400, large: 640 } as const
+
+/** 調整高度的介面文字（介面語言由呼叫端決定）。 */
+export interface EmbedResizeLabels {
+  /** 底部把手的提示。 */
+  hint: string
+  /** 高度選單的名稱。 */
+  height: string
+  /** 自動高度（跟著內容）。 */
+  auto: string
+  small: string
+  medium: string
+  large: string
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
@@ -64,10 +84,11 @@ export function mountEmbedIn(el: HTMLElement, mount: MountEmbed | undefined): ()
 }
 
 /**
- * 在外框底部加一個調整高度的把手（滑鼠移到框上就出現）。拖曳時即時改變高度並顯示數字，
- * 放開時呼叫 `commit(新高度)`；雙擊呼叫 `commit(null)` 回到自動高度。`hint` 是把手的提示文字。
+ * 調整高度的介面：外框底部的把手（拖曳時即時改變高度並顯示數字，放開時呼叫 `commit(新高度)`；
+ * 雙擊呼叫 `commit(null)` 回到自動高度），有 `labels` 時標題列右邊再加高度選單（顯示現在的高度，選了就 commit）。
  */
-export function attachEmbedResizer(el: HTMLElement, commit: (height: number | null) => void, hint?: string): () => void {
+export function attachEmbedResizer(el: HTMLElement, commit: (height: number | null) => void, labels?: EmbedResizeLabels): () => void {
+  const hint = labels?.hint
   const box = el.querySelector<HTMLElement>(':scope > .sd-embed-content')
   if (!box) return () => {}
   el.classList.add('sd-embed-resizable')
@@ -127,7 +148,9 @@ export function attachEmbedResizer(el: HTMLElement, commit: (height: number | nu
   handle.addEventListener('dblclick', reset)
   handle.addEventListener('mousedown', stop)
   handle.addEventListener('click', stop)
+  const menu = labels ? heightMenu(el, labels, commit) : null
   return () => {
+    menu?.remove()
     handle.removeEventListener('pointerdown', down)
     handle.removeEventListener('dblclick', reset)
     handle.removeEventListener('mousedown', stop)
@@ -137,11 +160,46 @@ export function attachEmbedResizer(el: HTMLElement, commit: (height: number | nu
   }
 }
 
-/** 把從 `from` 開始的 `![[…]]` 改成新的高度（null = 拿掉，回到自動）。目標照原文保留。 */
+/**
+ * 標題列右邊的高度選單：自動、小、中、大，現在的高度不是預設值時多一個「420px」。用原生的 select：
+ * 選單不會被外框裁掉，鍵盤也能操作。
+ */
+function heightMenu(el: HTMLElement, labels: EmbedResizeLabels, commit: (height: number | null) => void): HTMLElement | null {
+  const head = el.querySelector<HTMLElement>(':scope > .sd-embed-head')
+  if (!head) return null
+  const current = el.dataset.height ? Number(el.dataset.height) : null
+  const select = document.createElement('select')
+  select.className = 'sd-embed-size'
+  select.dataset.testid = 'embed-size'
+  select.title = labels.height
+  select.setAttribute('aria-label', labels.height)
+  const option = (value: string, text: string) => {
+    const o = document.createElement('option')
+    o.value = value
+    o.textContent = text
+    select.appendChild(o)
+  }
+  option('', labels.auto)
+  for (const k of ['small', 'medium', 'large'] as const) option(String(EMBED_HEIGHT_PRESETS[k]), `${labels[k]} ${EMBED_HEIGHT_PRESETS[k]}px`)
+  if (current !== null && !Object.values(EMBED_HEIGHT_PRESETS).includes(current as never)) option(String(current), `${current}px`)
+  select.value = current === null ? '' : String(current)
+  select.addEventListener('change', () => commit(select.value === '' ? null : Number(select.value)))
+  // 混合模式點框會進入編輯、預覽會處理連結：選單上的點擊不要傳出去（不 preventDefault，不然選單打不開）
+  for (const type of ['mousedown', 'pointerdown', 'click'] as const) select.addEventListener(type, (e) => e.stopPropagation())
+  head.appendChild(select)
+  return select
+}
+
+/**
+ * 把從 `from` 開始的 `![[…]]` 改成新的高度（null = 拿掉，回到自動）。目標照原文保留；
+ * 在表格裡（那一行以 `|` 開頭）寫成 `\|`，不然會被當成分欄。
+ */
 export function resizeEmbedEdit(text: string, from: number, height: number | null): { from: number; to: number; insert: string } | null {
   const m = EMBED_AT.exec(text.slice(from))
   if (!m) return null
-  const insert = `![[${m[1]}${height === null ? '' : `|${clampHeight(height)}`}]]`
+  const inTable = /^\s*\|/.test(text.slice(text.lastIndexOf('\n', from - 1) + 1, from))
+  const target = unescapeTarget(m[1]!, m[2])
+  const insert = `![[${target}${height === null ? '' : `${inTable ? '\\|' : '|'}${clampHeight(height)}`}]]`
   return insert === m[0] ? null : { from, to: from + m[0].length, insert }
 }
 
@@ -158,7 +216,7 @@ export function findEmbedInSource(text: string, line: number, target: string, nt
   }
   let seen = 0
   for (const m of text.slice(start).matchAll(EMBED_RE)) {
-    if (m[1]!.trim() !== target) continue
+    if (parseEmbed(m[1]!, m[2]).target !== target) continue
     if (seen === nth) return start + m.index!
     seen++
   }

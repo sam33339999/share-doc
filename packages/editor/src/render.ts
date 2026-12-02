@@ -6,7 +6,7 @@ import MarkdownIt from 'markdown-it'
 import type { Token } from 'markdown-it'
 import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
-import { attachEmbedResizer, EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type Embed, type MountEmbed } from './embed'
+import { attachEmbedResizer, EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type Embed, type EmbedResizeLabels, type MountEmbed } from './embed'
 import { applyImageSize, attachImageResizer, parseImageAlt, type ImageResizeLabels, type ImageSize } from './image-size'
 import { inlineTagHtml, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
 import { parseLayoutTree, type LayoutNode } from './layout'
@@ -46,9 +46,14 @@ function createMd(diagrams: DiagramRenderer) {
   md.core.ruler.after('inline', 'image_lines', (state) => {
     const offset = (state.env as { lineOffset?: number }).lineOffset ?? 0
     const seen = new Map<string, number>()
+    // 表格儲存格的 inline 沒有行號，用所在那一列（tr）的；同一列的圖片從那一行開始依序找得到
+    let row: number | null = null
     for (const t of state.tokens) {
-      if (t.type !== 'inline' || !t.map) continue
-      const line = t.map[0] + offset
+      if (t.type === 'tr_open') row = t.map ? t.map[0] : null
+      if (t.type !== 'inline') continue
+      const start = t.map ? t.map[0] : row
+      if (start === null) continue
+      const line = start + offset
       for (const c of t.children ?? []) {
         if (c.type !== 'image' && c.type !== 'sd_embed') continue
         const key = c.type === 'image' ? `${line} ${c.attrGet('src') ?? ''}` : `${line} embed ${(c.meta as { embed: Embed }).embed.target}`
@@ -219,8 +224,8 @@ export interface MountOptions {
    * 是那一行裡第幾個同目標的嵌入，和新的高度（null = 雙擊回到自動高度）。原文用 `findEmbedInSource` 找。沒有提供（唯讀）就沒有把手。
    */
   onResizeEmbed?: (line: number, target: string, nth: number, height: number | null) => void
-  /** 調整高度把手的提示文字。 */
-  embedResizeHint?: string
+  /** 嵌入頁面調整高度的介面文字（把手的提示、標題列的高度選單）；沒有就只有把手。 */
+  embedResizeLabels?: EmbedResizeLabels
 }
 
 /** 每一欄最少佔多少（拖曳時）。 */
@@ -359,7 +364,7 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
     if (onResizeEmbed && e.dataset.line !== undefined) {
       // 行號在放開時才讀：區塊沿用到別的位置時 data-line 會更新
       const commit = (h: number | null) => onResizeEmbed(Number(e.dataset.line), e.dataset.embed ?? '', Number(e.dataset.nth ?? 0), h)
-      cleanups.push(attachEmbedResizer(e, commit, opts.embedResizeHint))
+      cleanups.push(attachEmbedResizer(e, commit, opts.embedResizeLabels))
     }
     return () => cleanups.forEach((c) => c())
   }

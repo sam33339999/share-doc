@@ -25,6 +25,11 @@ describe('scanWikiLinks（跟 Rust 的 links.rs 同樣的規則）', () => {
     expect(targets('[[外面]]\n```\n[[程式碼裡]]\n```\n~~~js\n[[也不算]]\n~~~\n[[後面]]')).toEqual(['外面', '後面'])
   })
 
+  it('表格裡的 \\|：跳脫用的 \\ 不算標題（嵌入的 ![[頁面\\|400]] 也是）', () => {
+    expect(targets('| [[目標\\|別名]] | ![[儀表板\\|400]] |')).toEqual(['目標', '儀表板'])
+    expect(targets('[[路徑\\]]')).toEqual(['路徑\\'])
+  })
+
   it('splitTarget：# 後面是片段', () => {
     expect(splitTarget('筆記#t=2.5')).toEqual({ path: '筆記', fragment: 't=2.5' })
     expect(splitTarget('筆記')).toEqual({ path: '筆記', fragment: null })
@@ -42,6 +47,11 @@ describe('linkRewrites（改名時改寫連結）', () => {
     const s = '[[C#]] [[C#t=1]] [[C]]'
     expect(apply(s, linkRewrites(s, 'C#', 'CSharp'))).toBe('[[CSharp]] [[C#t=1]] [[C]]')
     expect(apply(s, linkRewrites(s, 'C', 'D'))).toBe('[[D#]] [[D#t=1]] [[D]]')
+  })
+
+  it('改名時表格裡的 \\| 保留下來', () => {
+    const s = '| ![[儀表板\\|400]] | [[儀表板\\|看這裡]] |'
+    expect(apply(s, linkRewrites(s, '儀表板', '新儀表板'))).toBe('| ![[新儀表板\\|400]] | [[新儀表板\\|看這裡]] |')
   })
 
   it('資料列的路徑；新名稱是空的就不改', () => {

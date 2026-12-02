@@ -56,7 +56,8 @@ export function scanWikiLinks(text: string): WikiLinkMatch[] {
       }
       const inner = line.slice(start, end)
       const bar = inner.indexOf('|')
-      const target = bar === -1 ? inner : inner.slice(0, bar)
+      // 表格裡 `|` 要寫成 `\|`（`[[標題\|顯示文字]]`、`![[頁面\|400]]`）：跳脫用的 `\` 不算標題
+      const target = bar === -1 ? inner : inner.slice(0, bar).replace(/\\$/, '')
       if (target.trim() && bar !== 0) {
         out.push({ from: lineStart + i, to: lineStart + end + 2, targetFrom: lineStart + start, targetTo: lineStart + start + target.length, target })
       }

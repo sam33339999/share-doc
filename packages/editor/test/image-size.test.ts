@@ -173,3 +173,21 @@ describe('把手跟著對齊方式', () => {
     t.done()
   })
 })
+
+it('表格裡的圖片：預覽也有把手，回報那一列的行號（以前表格的儲存格沒有行號）', () => {
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const onResizeImage = vi.fn()
+  const md = '| a | b |\n| --- | --- |\n| ![圖\\|100](data:image/png;base64,iVBORw0KGgo=) | x |'
+  const cleanup = mountRendered(el, renderMarkdown(md), { onResizeImage })
+  const handle = el.querySelector<HTMLElement>('td .sd-resize-handle')!
+  el.querySelector<HTMLImageElement>('img')!.getBoundingClientRect = () => ({ width: 100 }) as DOMRect
+  handle.dispatchEvent(new PointerEvent('pointerdown', { clientX: 0, button: 0, bubbles: true }))
+  // 往內縮（儲存格很窄，往外拉會被限制在儲存格的寬度）
+  handle.dispatchEvent(new PointerEvent('pointermove', { clientX: -20, bubbles: true }))
+  handle.dispatchEvent(new PointerEvent('pointerup', { clientX: -20, bubbles: true }))
+  expect(onResizeImage).toHaveBeenCalledWith(2, 'data:image/png;base64,iVBORw0KGgo=', 0, 80)
+  expect(apply(md, imageResizeEdit(md, 2, 'data:image/png;base64,iVBORw0KGgo=', 0, 80, normalizeImageUrl))).toBe(md.replace('|100', '|80'))
+  cleanup()
+  el.remove()
+})

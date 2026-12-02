@@ -5,7 +5,9 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import type { SyntaxNode } from '@lezer/common'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
-import { attachEmbedResizer, EMBED_RE, embedHtml, findEmbedInSource, mountEmbedIn, parseEmbed, resizeEmbedEdit, type MountEmbed } from './embed'
+import {
+  attachEmbedResizer, EMBED_RE, embedHtml, findEmbedInSource, mountEmbedIn, parseEmbed, resizeEmbedEdit, type EmbedResizeLabels, type MountEmbed,
+} from './embed'
 import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageResizeLabels, type ImageSize } from './image-size'
 import { inlineTagMark, pairInlineTags, scanInlineTags } from './inline-html'
 import { scanLayout } from './layout'
@@ -26,8 +28,8 @@ export interface LivePreviewOptions {
   onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
   /** 掛上嵌入頁面（`![[頁面]]`）的內容；沒有提供就只有外框。 */
   mountEmbed?: MountEmbed
-  /** 嵌入頁面底部調整高度把手的提示文字。 */
-  embedResizeHint?: string
+  /** 嵌入頁面調整高度的介面文字（把手的提示、標題列的高度選單）；沒有就只有把手。 */
+  embedResizeLabels?: EmbedResizeLabels
   /** 圖片把手的提示和大小選單（小、中、大、原尺寸）的文字；沒有就只有把手。 */
   imageResizeLabels?: ImageResizeLabels
 }
@@ -255,7 +257,7 @@ class EmbedWidget extends WidgetType {
     const el = tpl.content.firstElementChild as HTMLElement
     el.classList.add('cm-sd-embed')
     const cleanups = [mountEmbedIn(el, this.opts.mountEmbed)]
-    if (!view.state.readOnly) cleanups.push(attachEmbedResizer(el, (h) => resizeEmbedAt(view, view.posAtDOM(el), h), this.opts.embedResizeHint))
+    if (!view.state.readOnly) cleanups.push(attachEmbedResizer(el, (h) => resizeEmbedAt(view, view.posAtDOM(el), h), this.opts.embedResizeLabels))
     embedCleanups.set(el, () => cleanups.forEach((c) => c()))
     // iframe 裡的點擊不會傳到這裡；把手自己處理。框上其他地方（標題列、「找不到頁面」這類說明）點了都進入編輯
     el.addEventListener('mousedown', (e) => {

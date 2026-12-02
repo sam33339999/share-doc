@@ -55,6 +55,12 @@
 .sd-embed-head a { color: inherit; font-weight: 500; text-decoration: none; cursor: pointer; }
 .sd-embed-head a:hover { color: var(--foreground); text-decoration: underline; }
 .sd-embed-content { display: block; width: 100%; }
+/* 標題列右邊的高度選單：顯示現在的高度（自動高度、240px…），點了換 */
+.sd-embed-size {
+  margin-left: auto; max-width: 50%; padding: 0 2px; border: none; border-radius: 4px; background: transparent;
+  color: var(--muted-foreground); font: inherit; font-size: 12px; cursor: pointer;
+}
+.sd-embed-size:hover, .sd-embed-size:focus-visible { background: var(--background); color: var(--foreground); }
 /* 調整高度：框底部一條細的把手，一直看得到（滑鼠在 iframe 裡時外面的 :hover 不會觸發，只在 hover 時顯示會找不到）。
    放在內容下面、不蓋住頁面；拖曳時右下角顯示高度 */
 .sd-embed-resize {

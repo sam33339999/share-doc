@@ -33,6 +33,18 @@ describe('寫回高度', () => {
     expect(resizeEmbedEdit('![[儀表板]]', 0, 10)?.insert).toBe('![[儀表板|80]]')
   })
 
+  it('表格裡寫成 \\|：解析時 \\ 不算目標，寫回時也跳脫', () => {
+    expect(parseEmbed('儀表板\\', '300')).toEqual({ target: '儀表板', height: 300 })
+    const row = '| a | ![[儀表板]] |'
+    expect(resizeEmbedEdit(row, 6, 300)?.insert).toBe('![[儀表板\\|300]]')
+    const fixed = '| a | ![[儀表板\\|300]] |'
+    expect(resizeEmbedEdit(fixed, 6, 420)?.insert).toBe('![[儀表板\\|420]]')
+    expect(resizeEmbedEdit(fixed, 6, null)?.insert).toBe('![[儀表板]]')
+    // 不在表格裡照樣寫 |
+    expect(resizeEmbedEdit('看 ![[儀表板]]', 2, 300)?.insert).toBe('![[儀表板|300]]')
+    expect(findEmbedInSource('| a | b |\n| - | - |\n| x | ![[儀表板\\|300]] |', 2, '儀表板', 0)).toBe(26)
+  })
+
   it('預覽：從段落的行號、目標、第幾個找回原文', () => {
     const text = '開頭\n\n![[甲]] ![[乙]]\n![[甲|200]]'
     expect(findEmbedInSource(text, 2, '甲', 1)).toBe(text.lastIndexOf('![[甲'))
@@ -88,6 +100,43 @@ describe('預覽', () => {
     // 已經是自動高度的，雙擊不用改
     el.querySelector<HTMLElement>('.sd-embed [data-testid="embed-resize"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     expect(resized).toHaveLength(2)
+  })
+
+  it('表格裡的嵌入：預覽顯示得出來，拖曳回報的位置找得到原文', () => {
+    const { el, show } = setup()
+    const md = '| 頁面 |\n| --- |\n| ![[儀表板\\|200]] |'
+    show(md)
+    const embed = el.querySelector<HTMLElement>('td .sd-embed')!
+    expect(embed.dataset.embed).toBe('儀表板')
+    expect(embed.dataset.height).toBe('200')
+    drag(embed.querySelector<HTMLElement>('[data-testid="embed-resize"]')!, 100)
+    const r = resized.at(-1)!
+    expect(embedResizeEdit(md, r.line, r.target, r.nth, r.height)?.insert).toMatch(/^!\[\[儀表板\\\|\d+\]\]$/)
+  })
+
+  it('標題列的高度選單：顯示現在的高度，選了回報（自動是 null）', () => {
+    const el = document.createElement('div')
+    const resizedHere: (number | null)[] = []
+    const labels = { hint: '拖曳', height: '高度', auto: '自動高度', small: '小', medium: '中', large: '大' }
+    const m = createPreviewMount(el, { onResizeEmbed: (_l, _t, _n, h) => resizedHere.push(h), embedResizeLabels: labels })
+    m.update(renderMarkdown('![[甲]]\n\n![[乙|420]]\n\n![[丙|400]]'))
+    const [a, b, c] = [...el.querySelectorAll<HTMLSelectElement>('[data-testid="embed-size"]')]
+    expect([...a!.options].map((o) => o.textContent)).toEqual(['自動高度', '小 240px', '中 400px', '大 640px'])
+    expect(a!.value).toBe('')
+    // 不是預設值的高度多一個選項
+    expect([...b!.options].map((o) => o.textContent)).toEqual(['自動高度', '小 240px', '中 400px', '大 640px', '420px'])
+    expect(b!.value).toBe('420')
+    expect(c!.value).toBe('400')
+    a!.value = '640'
+    a!.dispatchEvent(new Event('change'))
+    b!.value = ''
+    b!.dispatchEvent(new Event('change'))
+    expect(resizedHere).toEqual([640, null])
+    // 沒有文字就沒有選單（只有把手）
+    const plain = document.createElement('div')
+    createPreviewMount(plain, { onResizeEmbed: () => {} }).update(renderMarkdown('![[甲]]'))
+    expect(plain.querySelector('[data-testid="embed-size"]')).toBeNull()
+    expect(plain.querySelector('[data-testid="embed-resize"]')).not.toBeNull()
   })
 
   it('唯讀（沒有 onResizeEmbed）就沒有把手', () => {
@@ -206,6 +255,20 @@ describe('混合模式', () => {
     expect(Number(m![1])).toBeGreaterThanOrEqual(300)
     handle().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     expect(v.state.doc.toString()).toBe('第一行\n看 ![[儀表板]]')
+  })
+
+  it('標題列的高度選單寫回原文；點選單不會進入編輯', () => {
+    const labels = { hint: '拖曳', height: '高度', auto: '自動高度', small: '小', medium: '中', large: '大' }
+    const v = make('第一行\n![[儀表板]]', { embedResizeLabels: labels }, 0)
+    const select = () => v.contentDOM.querySelector<HTMLSelectElement>('.cm-sd-embed [data-testid="embed-size"]')!
+    select().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    expect(v.state.selection.main.head).toBe(0)
+    select().value = '240'
+    select().dispatchEvent(new Event('change'))
+    expect(v.state.doc.toString()).toBe('第一行\n![[儀表板|240]]')
+    select().value = ''
+    select().dispatchEvent(new Event('change'))
+    expect(v.state.doc.toString()).toBe('第一行\n![[儀表板]]')
   })
 
   it('唯讀的編輯器沒有把手', () => {

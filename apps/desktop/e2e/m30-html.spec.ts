@@ -223,3 +223,42 @@ test('嵌入的 HTML 頁面：預設高度跟著內容，拖曳把手改成固�
   await expect(editor(page)).toContainText('![[長頁]]')
   await expect(editor(page)).not.toContainText('![[長頁|')
 })
+
+test('表格裡的嵌入：高度寫成 \\|，表格不會壞；標題列的高度選單', async () => {
+  const { page } = s
+  await page.getByTestId('new-html').click()
+  await page.getByTestId('note-title').fill('小圖')
+  await page.getByTestId('note-title').press('Enter')
+  await page.keyboard.insertText('<p id="t">表格裡的頁面</p>')
+  await settle(page)
+
+  await createNote(page, '表格')
+  await editor(page).click()
+  await page.keyboard.insertText('開頭\n\n| 名稱 | 內容 |\n| --- | --- |\n| 甲 | ![[小圖]] |\n\n結尾')
+  await page.getByTestId('note-title').click()
+  const cell = page.locator('.cm-sd-table td').nth(1)
+  const embed = cell.locator('[data-testid="embed"][data-embed="小圖"]')
+  await expect(embed.frameLocator('[data-testid="html-sandbox"]').locator('#t')).toHaveText('表格裡的頁面')
+
+  // 高度選單選「大」：寫成 \|640，表格還是兩欄
+  await embed.getByTestId('embed-size').selectOption('640')
+  await page.getByTestId('mode-source').click()
+  await expect(editor(page)).toContainText('| 甲 | ![[小圖\\|640]] |')
+  await page.getByTestId('mode-preview').click()
+  const preview = page.getByTestId('markdown-preview')
+  await expect(preview.locator('tbody tr').first().locator('td')).toHaveCount(2)
+  const pEmbed = preview.locator('td [data-testid="embed"][data-embed="小圖"]')
+  await expect(pEmbed).toHaveAttribute('data-height', '640')
+  await expect(pEmbed.getByTestId('embed-size')).toHaveValue('640')
+
+  // 預覽裡拖曳把手：一樣寫成 \|
+  await pEmbed.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const h = (await pEmbed.getByTestId('embed-resize').boundingBox())!
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 - 200, { steps: 5 })
+  await page.mouse.up()
+  await expect(pEmbed).toHaveAttribute('data-height', /^4\d\d$/)
+  await page.getByTestId('mode-source').click()
+  await expect(editor(page)).toContainText(/\| 甲 \| !\[\[小圖\\\|4\d\d\]\] \|/)
+})

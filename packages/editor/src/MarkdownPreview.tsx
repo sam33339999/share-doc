@@ -14,7 +14,7 @@ export interface MarkdownPreviewProps extends MountOptions {
  * 並排的欄寬、圖片的大小、嵌入頁面的高度，其他都是唯讀。
  */
 export function MarkdownPreview({
-  text, diagrams, className, mountMedia, mountEmbed, embedResizeHint, imageResizeLabels, onOpenLink, onResizeRow, onResizeImage, onResizeEmbed,
+  text, diagrams, className, mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, onOpenLink, onResizeRow, onResizeImage, onResizeEmbed,
 }: MarkdownPreviewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const opts = useRef<MountOptions>({})
@@ -33,7 +33,7 @@ export function MarkdownPreview({
     const m = createPreviewMount(ref.current, {
       mountMedia,
       mountEmbed,
-      embedResizeHint,
+      embedResizeLabels,
       imageResizeLabels,
       onOpenLink: (t, k, from) => opts.current.onOpenLink?.(t, k, from),
       onResizeRow: resizable ? (line, ratios) => opts.current.onResizeRow?.(line, ratios) : undefined,
@@ -46,7 +46,7 @@ export function MarkdownPreview({
       mount.current = null
       m.destroy()
     }
-  }, [mountMedia, mountEmbed, embedResizeHint, imageResizeLabels, resizable, imagesResizable, embedsResizable])
+  }, [mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, resizable, imagesResizable, embedsResizable])
   // 打字時只更新有變的區塊（整片重畫會讓預覽一直閃、圖片重新載入）
   useEffect(() => mount.current?.update(html), [html])
   return <div ref={ref} className={`sd-preview sd-reading ${className ?? ''}`} data-region="preview" data-testid="markdown-preview" />

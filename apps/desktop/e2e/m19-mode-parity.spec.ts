@@ -177,7 +177,7 @@ async function checkImageSizes(scope: Locator, where: string) {
 }
 
 /**
- * 拖曳嵌入頁面底部的把手調整高度：放開後寫回正文（`![[頁面|高度]]`），重新渲染後是新的高度。
+ * 拖曳嵌入頁面底部的把手調整高度：放開後寫回正文（`![[頁面|高度]]`），重新渲染後是新的高度；再用標題列的高度選單選回自動。
  * 嵌入的頁面不存在也有外框和把手（框裡是說明），不用另外建 HTML 頁面。
  */
 async function checkEmbedResize(page: Page, scope: Locator, where: string) {
@@ -197,6 +197,11 @@ async function checkEmbedResize(page: Page, scope: Locator, where: string) {
   await page.mouse.up()
   await expect(embed, `${where}：寫回正文後重新渲染`).toHaveAttribute('data-height', /^\d+$/)
   await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().height), { message: `${where}：拖曳調整高度` }).toBeGreaterThan(before + 80)
+  // 標題列的高度選單：顯示現在的高度，選「自動高度」拿掉
+  const size = embed.getByTestId('embed-size')
+  await expect(size, `${where}：高度選單顯示現在的高度`).toHaveValue(/^\d+$/)
+  await size.selectOption('')
+  await expect(embed, `${where}：高度選單選自動`).not.toHaveAttribute('data-height')
 }
 
 /** 點 [[目標]] 會打開「目標」，再用 back() 回到原本的地方。 */

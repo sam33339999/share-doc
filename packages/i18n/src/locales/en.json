@@ -77,7 +77,9 @@
     "missing": "Page “{{title}}” not found",
     "notHtml": "“{{title}}” is not an HTML page. Only HTML pages can be embedded for now",
     "empty": "This HTML page is empty",
-    "resizeHint": "Drag to resize, double-click for automatic height"
+    "resizeHint": "Drag to resize, double-click for automatic height",
+    "height": "Height",
+    "auto": "Auto height"
   },
   "html": {
     "modeLabel": "Display",

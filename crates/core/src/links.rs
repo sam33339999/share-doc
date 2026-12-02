@@ -66,6 +66,8 @@ pub fn wikilinks(body: &str) -> Vec<WikiLink> {
                 Some(e) => {
                     let inner = &after[..e];
                     let raw = inner.split('|').next().unwrap_or("");
+                    // 表格裡 `|` 要寫成 `\|`（`[[標題\|顯示文字]]`、`![[頁面\|400]]`）：跳脫用的 `\` 不算標題
+                    let raw = if inner.contains('|') { raw.strip_suffix('\\').unwrap_or(raw) } else { raw };
                     let target = normalize_title(raw);
                     if !target.is_empty() && !inner.starts_with('|') {
                         if let Some((path, _)) = raw.split_once('#') {
@@ -178,6 +180,14 @@ mod tests {
     fn fragment_counts_for_path_and_full_target() {
         assert_eq!(targets("[[筆記#t=2.5]] [[C#]] [[#t=1]]"), vec!["筆記", "筆記#t=2.5", "c", "c#", "#t=1"]);
         assert_eq!(targets("[[任務/寫報告#frame=3|看這裡]]"), vec!["任務/寫報告", "任務/寫報告#frame=3"]);
+    }
+
+    #[test]
+    fn escaped_pipe_in_tables() {
+        // 表格裡 `|` 要寫成 `\|`：跳脫用的 `\` 不算標題
+        assert_eq!(targets(r"| [[目標\|別名]] | ![[儀表板\|400]] |"), vec!["目標", "儀表板"]);
+        // 沒有 `|` 時，結尾的 `\` 照樣是標題的一部分
+        assert_eq!(targets(r"[[路徑\]]"), vec![r"路徑\"]);
     }
 
     #[test]
