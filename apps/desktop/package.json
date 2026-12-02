@@ -1,6 +1,6 @@
 {
   "name": "@share-doc/desktop",
-  "version": "0.33.1",
+  "version": "0.34.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "share-doc 桌面版",
