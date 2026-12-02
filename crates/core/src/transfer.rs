@@ -15,7 +15,8 @@
 //! manifest 的版本：1 = 最初的格式；2 = 加上 `people`、person 和 file 欄位（v0.7.0）；
 //! 3 = 加上 HTML 頁面（`kind: "html"`，v0.28.0）。都能匯入；舊版匯入 3 時會略過 HTML 頁面。
 //!
-//! 沒有 manifest 的資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾，.md 變成筆記，.html 變成 HTML 頁面，圖片變成 blob。
+//! 沒有 manifest 的資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾，.md 變成筆記，.html 變成 HTML 頁面，圖片變成 blob；
+//! Obsidian 的語法轉成我們的（見 `obsidian.rs`）。Notion 的匯出先由 `notion.rs` 轉成這個格式再匯入。
 //! 垃圾桶裡的項目不會匯出。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -143,7 +144,7 @@ fn unique(used: &mut HashSet<String>, dir: &str, base: &str, ext: &str) -> Strin
     }
 }
 
-fn frontmatter(fields: &[(String, J)]) -> String {
+pub(crate) fn frontmatter(fields: &[(String, J)]) -> String {
     if fields.is_empty() {
         return String::new();
     }
@@ -155,7 +156,8 @@ fn frontmatter(fields: &[(String, J)]) -> String {
     s
 }
 
-/// 拆出 frontmatter：回傳 (欄位, 正文)。只支援「一行一個 key」的簡單格式（我們自己輸出的就是這種）。
+/// 拆出 frontmatter：回傳 (欄位, 正文)。我們自己輸出的是「一行一個 key、值是 JSON」；
+/// 另外也認得 Obsidian 常見的 YAML：`key: [a, b]`、下一行開始的 `- 項目` 清單、`|` / `>` 多行文字。巢狀的物件略過。
 pub fn parse_frontmatter(text: &str) -> (Vec<(String, J)>, String) {
     let t = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Some(rest) = t.strip_prefix("---\n").or_else(|| t.strip_prefix("---\r\n")) else {
@@ -167,10 +169,14 @@ pub fn parse_frontmatter(text: &str) -> (Vec<(String, J)>, String) {
     body = body.strip_prefix('\r').unwrap_or(body);
     body = body.strip_prefix('\n').unwrap_or(body);
     body = body.strip_prefix('\n').unwrap_or(body);
+    let lines: Vec<&str> = head.lines().map(str::trim_end).collect();
+    let indented = |l: &str| l.starts_with(' ') || l.starts_with('\t');
     let mut out = vec![];
-    for line in head.lines() {
-        let line = line.trim_end();
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        if line.trim().is_empty() || line.trim_start().starts_with('#') || indented(line) || line.starts_with('-') {
             continue;
         }
         let (k, v) = if line.starts_with('"') {
@@ -188,13 +194,52 @@ pub fn parse_frontmatter(text: &str) -> (Vec<(String, J)>, String) {
             }
         };
         let val = if v.is_empty() {
-            J::Null
+            // 下面幾行的 `- 項目`（YAML 清單；可以縮排也可以不縮排）
+            let mut items = vec![];
+            while i < lines.len() {
+                let l = lines[i];
+                let t = l.trim();
+                if let Some(item) = t.strip_prefix("- ").or((t == "-").then_some("")) {
+                    if !item.trim().is_empty() {
+                        items.push(yaml_scalar(item.trim()));
+                    }
+                } else if !(t.is_empty() || indented(l)) {
+                    break;
+                }
+                i += 1;
+            }
+            if items.is_empty() { J::Null } else { J::Array(items) }
+        } else if matches!(v, "|" | "|-" | "|+" | ">" | ">-" | ">+") {
+            let mut parts = vec![];
+            while i < lines.len() && (lines[i].trim().is_empty() || indented(lines[i])) {
+                parts.push(lines[i].trim());
+                i += 1;
+            }
+            let joined = parts.join(if v.starts_with('|') { "\n" } else { " " });
+            J::String(joined.trim_end().to_string())
         } else {
-            serde_json::from_str(v).unwrap_or_else(|_| J::String(v.trim_matches(|c| c == '\'' || c == '"').to_string()))
+            yaml_scalar(v)
         };
         out.push((k, val));
     }
     (out, body.to_string())
+}
+
+/// 一個 YAML 值：先當成 JSON（我們自己輸出的），不行再當成 `[a, b]`、`'單引號'` 或一般文字。
+fn yaml_scalar(v: &str) -> J {
+    if let Ok(j) = serde_json::from_str::<J>(v) {
+        return j;
+    }
+    if let Some(inner) = v.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+        return J::Array(inner.split(',').map(str::trim).filter(|x| !x.is_empty()).map(yaml_scalar).collect());
+    }
+    if v == "~" {
+        return J::Null;
+    }
+    if let Some(inner) = v.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')) {
+        return J::String(inner.replace("''", "'"));
+    }
+    J::String(v.trim_matches('"').to_string())
 }
 
 fn rewrite_blob_links(body: &str, depth: usize, ext_of: &dyn Fn(&str) -> Option<String>, used: &mut BTreeMap<String, String>) -> String {
@@ -466,7 +511,7 @@ fn json_to_any(v: &J) -> Any {
     }
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     // 匯入時產生新 ID：UUID v4 格式（由 fastrand 提供亂數，wasm 也能用）
     let mut b = [0u8; 16];
     for x in b.iter_mut() {
@@ -478,7 +523,7 @@ fn new_id() -> String {
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
-fn order_keys(n: usize) -> Vec<String> {
+pub(crate) fn order_keys(n: usize) -> Vec<String> {
     // 簡單的遞增排序鍵（fractional-indexing 相容：a0, a1, …, a9, aA…）
     const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     (0..n)
@@ -499,11 +544,11 @@ fn body_doc(text: &str) -> Vec<u8> {
     encode_state(&d)
 }
 
-fn dir_of(path: &str) -> &str {
+pub(crate) fn dir_of(path: &str) -> &str {
     path.rfind('/').map(|i| &path[..i]).unwrap_or("")
 }
 
-fn join(dir: &str, rel: &str) -> String {
+pub(crate) fn join(dir: &str, rel: &str) -> String {
     let mut parts: Vec<&str> = if dir.is_empty() { vec![] } else { dir.split('/').collect() };
     for seg in rel.split('/') {
         match seg {
@@ -517,6 +562,29 @@ fn join(dir: &str, rel: &str) -> String {
     parts.join("/")
 }
 
+/// 解開網址的 %XX（UTF-8）；不合法的照原樣留下。
+pub(crate) fn pct_decode(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
 /// 把正文裡指向檔案的連結 `](相對路徑)` 換成 `](blob:<id>)`。
 fn link_blobs(body: &str, dir: &str, blob_of_path: &HashMap<String, String>) -> String {
     let mut out = String::with_capacity(body.len());
@@ -527,7 +595,7 @@ fn link_blobs(body: &str, dir: &str, blob_of_path: &HashMap<String, String>) -> 
         match after.find(')') {
             Some(j) => {
                 let target = &after[..j];
-                let decoded = target.replace("%20", " ");
+                let decoded = pct_decode(target);
                 match blob_of_path.get(&join(dir, &decoded)) {
                     Some(id) => out.push_str(&format!("blob:{id}")),
                     None => out.push_str(target),
@@ -546,12 +614,18 @@ fn link_blobs(body: &str, dir: &str, blob_of_path: &HashMap<String, String>) -> 
 
 /// 依檔案建立匯入計畫（不修改任何 workspace；由 Host 把 docs 和 blobs 寫進新的 workspace）。
 pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
-    let files: Vec<(String, &[u8])> = files
+    let normalized: Vec<(String, &[u8])> = files
         .iter()
         .map(|(p, d)| (p.replace('\\', "/").trim_start_matches("./").to_string(), d.as_slice()))
         .filter(|(p, _)| !p.split('/').any(|s| s == ".." ) && !p.starts_with('/'))
         .collect();
     let mut plan = ImportPlan::default();
+
+    // Notion 的匯出先轉成我們的格式
+    let has_manifest = normalized.iter().any(|(p, _)| p == MANIFEST_PATH);
+    let notion = !has_manifest && crate::notion::is_notion(&normalized.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>());
+    let converted = if notion { crate::notion::convert(&normalized, &mut plan.warnings) } else { vec![] };
+    let files: Vec<(String, &[u8])> = if notion { converted.iter().map(|(p, d)| (p.clone(), d.as_slice())).collect() } else { normalized };
 
     // 1. Blob：所有可以辨識的媒體檔
     let mut blob_of_path: HashMap<String, String> = HashMap::new();
@@ -568,6 +642,13 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
         .find(|(p, _)| p == MANIFEST_PATH)
         .and_then(|(_, d)| serde_json::from_slice(d).ok());
     let text = |p: &str| -> Option<String> { files.iter().find(|(q, _)| q == p).map(|(_, d)| String::from_utf8_lossy(d).into_owned()) };
+    let db_dirs: HashSet<String> = files
+        .iter()
+        .filter(|(p, _)| p.ends_with("/_database.yaml") || p == "_database.yaml")
+        .map(|(p, _)| dir_of(p).to_string())
+        .collect();
+    // 沒有 manifest 的一般資料夾（Obsidian vault）：正文裡的 Obsidian 語法轉成我們的
+    let vault = (manifest.is_none() && !notion).then(|| crate::obsidian::Vault::new(files.iter().map(|(p, _)| p.as_str()), &db_dirs));
 
     // 2. 決定節點：有 manifest 用 manifest；沒有就從資料夾結構推出來
     struct PlanNode {
@@ -599,11 +680,6 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
             });
         }
     } else {
-        let db_dirs: HashSet<String> = files
-            .iter()
-            .filter(|(p, _)| p.ends_with("/_database.yaml") || p == "_database.yaml")
-            .map(|(p, _)| dir_of(p).to_string())
-            .collect();
         let mut dirs: BTreeMap<String, String> = BTreeMap::new(); // path → id
         let ensure_dir = |path: &str, nodes: &mut Vec<PlanNode>, dirs: &mut BTreeMap<String, String>| -> String {
             let mut parent = String::new();
@@ -723,6 +799,10 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                     for (k, v) in &fm {
                         props.insert(&mut txn, k.as_str(), json_to_any(v));
                     }
+                    let body = match &vault {
+                        Some(v) => crate::obsidian::convert(&body, dir_of(&n.path), &n.path, v, &mut plan.warnings),
+                        None => body,
+                    };
                     t.insert(&mut txn, 0, &link_blobs(&body, dir_of(&n.path), &blob_of_path));
                 }
                 plan.docs.push((n.id.clone(), encode_state(&d)));
@@ -738,7 +818,25 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                     .and_then(|s| serde_json::from_str(&s).ok())
                     .unwrap_or_else(|| json!({ "props": [], "views": [] }));
                 let d = new_doc();
-                let props: Vec<J> = schema["props"].as_array().cloned().unwrap_or_default();
+                let mut props: Vec<J> = schema["props"].as_array().cloned().unwrap_or_default();
+                if manifest.is_none() {
+                    // 沒有 manifest 時 ID 都是新產生的：relation 的目標可以寫資料庫的路徑（Notion 匯入用）
+                    for p in props.iter_mut() {
+                        let Some(t) = p["target"].as_str() else { continue };
+                        if let Some(db) = nodes.iter().find(|x| x.kind == NodeKind::Database && x.path == t) {
+                            p["target"] = J::String(db.id.clone());
+                        }
+                    }
+                }
+                // 資料列的順序：`rowOrder`（檔名清單，Notion 匯入用），沒列到的排在後面
+                let mut rows = n.rows.clone();
+                if let Some(order) = schema["rowOrder"].as_array() {
+                    let pos = |f: &str| order.iter().position(|o| o.as_str() == Some(f)).unwrap_or(usize::MAX);
+                    rows.sort_by_key(|r| pos(&r.1));
+                    for (r, k) in rows.iter_mut().zip(order_keys(n.rows.len())) {
+                        r.2 = k;
+                    }
+                }
                 let views: Vec<J> = schema["views"].as_array().cloned().unwrap_or_default();
                 let schema_map = d.get_or_insert_map("schema");
                 let views_map = d.get_or_insert_map("views");
@@ -765,7 +863,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                 }
                 let by_name: HashMap<String, &J> = props.iter().filter_map(|p| Some((p["name"].as_str()?.to_lowercase(), p))).collect();
                 let title_id = props.iter().find(|p| p["type"] == "title").and_then(|p| p["id"].as_str()).unwrap_or("title").to_string();
-                for (rid, file, order) in &n.rows {
+                for (rid, file, order) in &rows {
                     let path = format!("{}/{file}", n.path);
                     let (fm, body) = parse_frontmatter(&text(&path).unwrap_or_default());
                     let mut txn = d.transact_mut();
@@ -884,6 +982,10 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                         }
                     }
                     drop(txn);
+                    let body = match &vault {
+                        Some(v) => crate::obsidian::convert(&body, &n.path, &path, v, &mut plan.warnings),
+                        None => body,
+                    };
                     let body = link_blobs(&body, &n.path, &blob_of_path);
                     if !body.is_empty() {
                         plan.docs.push((rid.clone(), body_doc(&body)));

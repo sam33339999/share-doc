@@ -593,6 +593,9 @@ importers:
       '@share-doc/sync-client':
         specifier: workspace:*
         version: link:../sync-client
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
     devDependencies:
       '@types/node':
         specifier: ^24

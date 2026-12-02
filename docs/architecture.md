@@ -525,6 +525,14 @@ assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
 ### 8.1 匯出和匯入（M5 已實作）
 - Rust：`crates/core/src/transfer.rs`。匯出格式就是上面的格式，另外加上 `.share-doc/manifest.json`（ID 和順序），重新匯入時可以完整還原；有來回轉換測試保證「匯出 → 匯入 → 再匯出」完全相同。
 - 沒有 manifest 的一般 Markdown 資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾、`.md` 變成筆記、圖片變成 blob，連結會改成 `blob:`。
+  Obsidian 的語法在匯入時轉成我們的（`crates/core/src/obsidian.rs`，v0.39）：`![[圖.png|300]]` → `![圖.png|300](路徑)`、
+  `[[資料夾/筆記]]`、`[文字](筆記.md)` → `[[筆記]]`（我們的連結只看標題）、`==螢光筆==` → `<mark>`；圖片路徑跟 Obsidian 一樣依序找相對路徑、vault 根目錄、檔名。
+  frontmatter 也認得 YAML 的清單（`tags:` 下面的 `- 項目`、`[a, b]`）和 `|` 多行文字。callout（`> [!note]`）、`%%註解%%`、`#標籤` 照原樣留著。
+- Notion 的匯出（「Markdown & CSV」，檔名帶 32 位 hex ID）先轉成我們的格式再匯入（`crates/core/src/notion.rs`，v0.39）：
+  檔名去掉 ID、用正文的 `# 標題`；CSV（有 `_all.csv` 就用它）變成資料庫，欄位型別從值推測（Yes/No、數字、日期、網址、關聯、檔案、單選、多選，其餘文字），
+  列的順序跟 CSV 一樣（`_database.yaml` 的 `rowOrder`）；relation 的 `target` 寫資料庫的路徑，匯入時換成新的 ID。
+  資料列底下的子頁面放到資料庫旁邊的「資料庫（子頁面）」資料夾。人員欄位分不出來，會變成多選。
+  大型匯出外層 zip 裡還有 `Part-N.zip`：Host 先展開（`expandZips`）；桌面版在 macOS 可以直接選 zip。
 - 匯入一律建立**新的** workspace，不會覆蓋現有資料。
 - 垃圾桶裡的項目不匯出；formula、rollup 是計算結果，不寫進 frontmatter。
 - manifest 版本 2（v0.7.0）：多了 `people`（保留人員 ID 和顏色）；person 欄位寫人員名稱（匯入時不在清單裡的名稱會新增），

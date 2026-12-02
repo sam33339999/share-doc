@@ -2,8 +2,9 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
+import { unzipSync } from 'fflate'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, relayOrigin, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, relayOrigin, stripCommonRoot, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
   type Backlink, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
   type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
@@ -941,6 +942,11 @@ export class DesktopBackend {
 
   /** 讀出資料夾裡的所有檔案（略過 .git、node_modules；總量上限 1GB）。 */
   static readDir(dir: string): ExportedFile[] {
+    // 選的是 zip 檔（macOS 可以直接選 Notion 的匯出）：解開，去掉共同的最上層資料夾
+    if (statSync(dir).isFile()) {
+      if (statSync(dir).size > 1024 ** 3) throw new Error('檔案太大（超過 1GB）')
+      return stripCommonRoot(expandZips([{ path: basename(dir), data: new Uint8Array(readFileSync(dir)) }], (data) => unzipSync(data)))
+    }
     const out: ExportedFile[] = []
     let total = 0
     const walk = (d: string) => {
@@ -957,7 +963,8 @@ export class DesktopBackend {
       }
     }
     walk(dir)
-    return out
+    // Notion 的大型匯出：外層 zip 解開後是一個個 Part-N.zip
+    return expandZips(out, (data) => unzipSync(data))
   }
 
   /** 匯入成新的 workspace，並打開它。 */
@@ -971,7 +978,7 @@ export class DesktopBackend {
   }
 
   static folderName(dir: string) {
-    return basename(dir)
+    return basename(dir).replace(/\.zip$/i, '')
   }
 
   /** 之後的同步或匯入用：通知 UI 有外部 update。 */

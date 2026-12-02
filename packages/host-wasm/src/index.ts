@@ -5,7 +5,7 @@ import {
   type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
 } from '@share-doc/sync-client'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, parseRoute, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type RelayResult, type RelaySharedNode, type SearchHit, type Version, type VersionMeta, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
@@ -440,14 +440,6 @@ class OpenWorkspace {
       },
     }
   }
-}
-
-/** zip 裡如果所有檔案都在同一個最上層資料夾，把它去掉。 */
-function stripCommonRoot(files: ExportedFile[]): ExportedFile[] {
-  const tops = new Set(files.map((f) => (f.path.includes('/') ? f.path.split('/')[0] : '')))
-  if (tops.size !== 1 || tops.has('')) return files
-  const root = [...tops][0]!.length + 1
-  return files.map((f) => ({ path: f.path.slice(root), data: f.data }))
 }
 
 function pickZip(): Promise<File | null> {
@@ -1175,9 +1167,12 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
         name = file.name.replace(/\.zip$/i, '')
         const { unzipSync } = await import('fflate')
         const entries = unzipSync(new Uint8Array(await file.arrayBuffer()))
-        files = Object.entries(entries)
-          .filter(([p]) => !p.endsWith('/'))
-          .map(([path, data]) => ({ path, data }))
+        files = expandZips(
+          Object.entries(entries)
+            .filter(([p]) => !p.endsWith('/') && !p.startsWith('__MACOSX/'))
+            .map(([path, data]) => ({ path, data })),
+          (data) => unzipSync(data),
+        )
       }
       files = stripCommonRoot(files)
       const [docs, blobs, report] = planImport(files.map((f) => [f.path, f.data])) as [[string, Uint8Array][], [string, Uint8Array][], string]

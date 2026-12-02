@@ -375,7 +375,7 @@
   },
   "transfer": {
     "export": "匯出工作區…",
-    "import": "匯入成新工作區…",
+    "import": "匯入成新工作區（Markdown、Obsidian、Notion）…",
     "exported": "已匯出 {{files}} 個檔案到 {{location}}",
     "imported": "已匯入：{{notes}} 篇筆記、{{databases}} 個資料庫、{{rows}} 筆資料",
     "failed": "失敗：{{message}}",

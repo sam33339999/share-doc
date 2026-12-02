@@ -113,7 +113,13 @@ const dialogs: Dialogs = {
   },
   async pickImportDir() {
     if (process.env.SD_TEST_IMPORT_DIR) return process.env.SD_TEST_IMPORT_DIR
-    const r = await dialog.showOpenDialog(mainWindow!, { title: '選擇要匯入的資料夾', properties: ['openDirectory'] })
+    // macOS 的對話框可以同時選資料夾和檔案：Notion 的匯出（zip）可以直接選；其他平台要先解壓縮
+    const mac = process.platform === 'darwin'
+    const r = await dialog.showOpenDialog(mainWindow!, {
+      title: mac ? '選擇要匯入的資料夾或 zip（Markdown、Obsidian vault、Notion 匯出）' : '選擇要匯入的資料夾（Markdown、Obsidian vault、解壓縮後的 Notion 匯出）',
+      properties: mac ? ['openDirectory', 'openFile'] : ['openDirectory'],
+      ...(mac ? { filters: [{ name: 'zip', extensions: ['zip'] }] } : {}),
+    })
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },
   openWindow(hash) {

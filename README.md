@@ -13,7 +13,7 @@
 - **全文搜尋**（Ctrl+Shift+F）：中英文都能搜，涵蓋筆記、資料庫與資料列
 - **GitHub**：把工作區推成 GitHub repo 的 commit（手動或停止編輯後自動推送）、從 GitHub 匯入成新的工作區
 - **鏡像資料夾**（桌面版）：持續把工作區寫成唯讀的 Markdown 資料夾，給其他編輯器、git、grep 用
-- **匯出與匯入**：Markdown + frontmatter + assets 的資料夾（Web 版是 zip），可以完整還原，也能匯入一般的 Markdown 資料夾
+- **匯出與匯入**：Markdown + frontmatter + assets 的資料夾（Web 版是 zip），可以完整還原，也能匯入一般的 Markdown 資料夾、Obsidian vault 和 Notion 的匯出（Markdown & CSV，資料庫會轉成資料庫）
 - 介面：繁體中文（i18n 架構已就緒）、深色與淺色主題
 - **反向連結**：筆記底部列出連到這篇的筆記和資料列
 - **同步（最小版本）**：透過自己架的 Relay 即時同步多台裝置（桌面版、Web 版都可以）；離線時照常編輯，重新連線後自動合併

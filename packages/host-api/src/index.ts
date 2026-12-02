@@ -4,3 +4,4 @@ export * from './doc-registry'
 
 export * from './presence'
 export * from './route'
+export * from './import-files'

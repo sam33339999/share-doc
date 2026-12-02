@@ -375,7 +375,7 @@
   },
   "transfer": {
     "export": "Export workspace…",
-    "import": "Import as new workspace…",
+    "import": "Import as new workspace (Markdown, Obsidian, Notion)…",
     "exported": "Exported {{files}} files to {{location}}",
     "imported": "Imported {{notes}} notes, {{databases}} databases, {{rows}} rows",
     "failed": "Failed: {{message}}",

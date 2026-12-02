@@ -18,7 +18,8 @@
     "@share-doc/host-api": "workspace:*",
     "@share-doc/native": "workspace:*",
     "@share-doc/sync-client": "workspace:*",
-    "@share-doc/github-bridge": "workspace:*"
+    "@share-doc/github-bridge": "workspace:*",
+    "fflate": "0.8.3"
   },
   "devDependencies": {
     "@types/node": "^24",
