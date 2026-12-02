@@ -4,17 +4,41 @@ import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_EMBED_HEIGHT, parseEmbed } from '../src/embed'
+import { autoEmbedHeight, embedResizeEdit, findEmbedInSource, MAX_AUTO_EMBED_HEIGHT, parseEmbed, resizeEmbedEdit } from '../src/embed'
 import { livePreview, setPreviewFocus, type LivePreviewOptions } from '../src/live-preview'
 import { createPreviewMount, renderMarkdown } from '../src/render'
 
 describe('parseEmbed', () => {
-  it('`|數字` 是高度，有上下限；不是數字就用預設高度', () => {
-    expect(parseEmbed(' 儀表板 ', undefined)).toEqual({ target: '儀表板', height: DEFAULT_EMBED_HEIGHT })
+  it('`|數字` 是固定高度，有上下限；沒寫或不是數字是自動高度（null）', () => {
+    expect(parseEmbed(' 儀表板 ', undefined)).toEqual({ target: '儀表板', height: null })
     expect(parseEmbed('儀表板', '500')).toEqual({ target: '儀表板', height: 500 })
     expect(parseEmbed('儀表板', '5')).toEqual({ target: '儀表板', height: 80 })
     expect(parseEmbed('儀表板', '99999')).toEqual({ target: '儀表板', height: 4000 })
-    expect(parseEmbed('儀表板', '別名')).toEqual({ target: '儀表板', height: DEFAULT_EMBED_HEIGHT })
+    expect(parseEmbed('儀表板', '別名')).toEqual({ target: '儀表板', height: null })
+  })
+
+  it('自動高度有上限：內容更長就在框裡捲動', () => {
+    expect(autoEmbedHeight(123.4)).toBe(124)
+    expect(autoEmbedHeight(5000)).toBe(MAX_AUTO_EMBED_HEIGHT)
+    expect(autoEmbedHeight(0)).toBeGreaterThan(0)
+  })
+})
+
+describe('寫回高度', () => {
+  it('設定、改變、拿掉高度；目標照原文保留', () => {
+    expect(resizeEmbedEdit('看 ![[ 儀表板 ]]', 2, 300)).toEqual({ from: 2, to: 12, insert: '![[ 儀表板 |300]]' })
+    expect(resizeEmbedEdit('![[儀表板|300]]', 0, 420)).toEqual({ from: 0, to: 12, insert: '![[儀表板|420]]' })
+    expect(resizeEmbedEdit('![[儀表板|300]]', 0, null)).toEqual({ from: 0, to: 12, insert: '![[儀表板]]' })
+    expect(resizeEmbedEdit('![[儀表板]]', 0, null)).toBeNull()
+    expect(resizeEmbedEdit('![[儀表板]]', 0, 10)?.insert).toBe('![[儀表板|80]]')
+  })
+
+  it('預覽：從段落的行號、目標、第幾個找回原文', () => {
+    const text = '開頭\n\n![[甲]] ![[乙]]\n![[甲|200]]'
+    expect(findEmbedInSource(text, 2, '甲', 1)).toBe(text.lastIndexOf('![[甲'))
+    expect(findEmbedInSource(text, 2, '乙', 0)).toBe(text.indexOf('![[乙'))
+    expect(findEmbedInSource(text, 2, '丙', 0)).toBeNull()
+    expect(embedResizeEdit(text, 2, '甲', 1, null)?.insert).toBe('![[甲]]')
   })
 })
 
@@ -25,15 +49,52 @@ describe('預覽', () => {
     const released: string[] = []
     const opened: string[] = []
     const m = createPreviewMount(el, {
-      mountEmbed: (box, target) => {
+      mountEmbed: (box, { target }) => {
         mounted.push(target)
         box.textContent = `<${target}>`
         return () => released.push(target)
       },
       onOpenLink: (t, kind) => opened.push(`${kind}:${t}`),
+      onResizeEmbed: (line, target, nth, height) => resized.push({ line, target, nth, height }),
     })
-    return { el, show: (src: string) => m.update(renderMarkdown(src)), mounted, released, opened, destroy: m.destroy }
+    return { el, show: (src: string) => m.update(renderMarkdown(src)), mounted, released, opened, resized, destroy: m.destroy }
   }
+  const resized: { line: number; target: string; nth: number; height: number | null }[] = []
+  afterEach(() => void resized.splice(0))
+  const drag = (handle: HTMLElement, dy: number) => {
+    handle.dispatchEvent(new PointerEvent('pointerdown', { clientY: 100, button: 0, bubbles: true }))
+    handle.dispatchEvent(new PointerEvent('pointermove', { clientY: 100 + dy }))
+    handle.dispatchEvent(new PointerEvent('pointerup', { clientY: 100 + dy }))
+  }
+
+  it('沒寫高度是自動高度：盒子不設高度，交給內容', () => {
+    const { el, show } = setup()
+    show('![[儀表板]]')
+    const embed = el.querySelector<HTMLElement>('.sd-embed')!
+    expect(embed.dataset.height).toBeUndefined()
+    expect(embed.querySelector<HTMLElement>('.sd-embed-content')!.style.height).toBe('')
+  })
+
+  it('拖曳底部的把手：回報段落的行號、目標、第幾個、新的高度；雙擊回到自動', () => {
+    const { el, show } = setup()
+    show('開頭\n\n![[甲]] ![[甲|200]]')
+    const second = el.querySelectorAll<HTMLElement>('.sd-embed')[1]!
+    const handle = second.querySelector<HTMLElement>('[data-testid="embed-resize"]')!
+    drag(handle, 100) // 測試環境量不到高度（0），拉 100 → 100px
+    expect(resized).toEqual([{ line: 2, target: '甲', nth: 1, height: 100 }])
+    expect(second.querySelector<HTMLElement>('.sd-embed-content')!.style.height).toBe('100px')
+    handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(resized[1]).toEqual({ line: 2, target: '甲', nth: 1, height: null })
+    // 已經是自動高度的，雙擊不用改
+    el.querySelector<HTMLElement>('.sd-embed [data-testid="embed-resize"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(resized).toHaveLength(2)
+  })
+
+  it('唯讀（沒有 onResizeEmbed）就沒有把手', () => {
+    const el = document.createElement('div')
+    createPreviewMount(el, {}).update(renderMarkdown('![[儀表板]]'))
+    expect(el.querySelector('[data-testid="embed-resize"]')).toBeNull()
+  })
 
   it('畫出外框，內容交給 mountEmbed；不再是「! + 連結」', () => {
     const { el, show, mounted } = setup()
@@ -103,7 +164,7 @@ describe('混合模式', () => {
   }
 
   it('游標不在那一行時顯示嵌入的頁面，移進去顯示原文', () => {
-    const mountEmbed = vi.fn((box: HTMLElement, target: string) => {
+    const mountEmbed = vi.fn((box: HTMLElement, { target }: { target: string }) => {
       box.textContent = `<${target}>`
       return () => {}
     })
@@ -111,7 +172,7 @@ describe('混合模式', () => {
     const embed = v.contentDOM.querySelector<HTMLElement>('.cm-sd-embed')!
     expect(embed.dataset.embed).toBe('儀表板')
     expect(embed.querySelector<HTMLElement>('.sd-embed-content')!.style.height).toBe('240px')
-    expect(mountEmbed).toHaveBeenCalledWith(expect.any(HTMLElement), '儀表板')
+    expect(mountEmbed).toHaveBeenCalledWith(expect.any(HTMLElement), { target: '儀表板', height: 240 })
     v.dispatch({ selection: { anchor: v.state.doc.length } })
     expect(v.contentDOM.querySelector('.cm-sd-embed')).toBeNull()
     expect(v.contentDOM.querySelectorAll('.cm-line')[1]!.textContent).toBe('![[儀表板|240]]')
@@ -125,6 +186,31 @@ describe('混合模式', () => {
     expect(onOpenLink).toHaveBeenCalledWith('儀表板', 'wikilink', expect.any(HTMLElement))
     embed.querySelector('.sd-embed-head')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
     expect(v.state.selection.main.head).toBe(v.state.doc.length)
+  })
+
+  it('拖曳底部的把手寫回 `|高度`，雙擊拿掉', () => {
+    const v = make('第一行\n看 ![[儀表板]]', {}, 0)
+    const handle = () => v.contentDOM.querySelector<HTMLElement>('.cm-sd-embed [data-testid="embed-resize"]')!
+    handle().dispatchEvent(new PointerEvent('pointerdown', { clientY: 100, button: 0, bubbles: true }))
+    handle().dispatchEvent(new PointerEvent('pointermove', { clientY: 400 }))
+    handle().dispatchEvent(new PointerEvent('pointerup', { clientY: 400 }))
+    // 從框原本的高度往下拉 300px
+    const m = /^第一行\n看 !\[\[儀表板\|(\d+)\]\]$/.exec(v.state.doc.toString())
+    expect(m, v.state.doc.toString()).not.toBeNull()
+    expect(Number(m![1])).toBeGreaterThanOrEqual(300)
+    handle().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(v.state.doc.toString()).toBe('第一行\n看 ![[儀表板]]')
+  })
+
+  it('唯讀的編輯器沒有把手', () => {
+    const parent = document.createElement('div')
+    document.body.appendChild(parent)
+    view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: '![[儀表板]]\n', extensions: [markdown({ base: markdownLanguage }), livePreview(), EditorState.readOnly.of(true)] }),
+    })
+    expect(view.contentDOM.querySelector('.cm-sd-embed')).not.toBeNull()
+    expect(view.contentDOM.querySelector('[data-testid="embed-resize"]')).toBeNull()
   })
 
   it('程式碼裡的 ![[…]] 不嵌入', () => {

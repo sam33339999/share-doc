@@ -20,9 +20,14 @@ export type SandboxNetwork = keyof typeof SANDBOX_FILES
 /** iframe 的 sandbox 屬性。不要加 allow-same-origin（加了就跟 App 同一個來源，沙盒就沒用了）和 allow-top-navigation。 */
 export const SANDBOX_FLAGS = 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox'
 
-/** 外殼送給 App 的「準備好了」訊息，App 回 `{ type: SANDBOX_RENDER, html }`。 */
+/**
+ * 外殼送給 App 的「準備好了」訊息，App 回 `{ type: SANDBOX_RENDER, html, measure? }`。
+ * `measure` 為 true 時（嵌入在筆記裡、高度跟著內容），外殼寫入內容後持續回報內容的高度 `{ type: SANDBOX_HEIGHT, height }`。
+ * 高度是頁面自己（不受信任）回報的數字，App 只拿來設定框的高度，而且有上下限。
+ */
 export const SANDBOX_READY = 'sd-sandbox-ready'
 export const SANDBOX_RENDER = 'sd-sandbox-render'
+export const SANDBOX_HEIGHT = 'sd-sandbox-height'
 
 const INLINE = "'unsafe-inline' 'unsafe-eval'"
 
@@ -59,7 +64,23 @@ addEventListener('message', function onMessage(e) {
   document.open()
   document.write(e.data.html)
   document.close()
+  if (e.data.measure) measure()
 })
+// 內容的高度：<html> 的高度跟視窗無關（scrollHeight 至少是視窗高度，框就縮不回來）。
+// document.open 之後 window 還是同一個，ResizeObserver 不是事件監聽，不會被清掉
+function measure() {
+  var last = -1
+  function report() {
+    var h = Math.ceil(document.documentElement.getBoundingClientRect().height)
+    if (h === last) return
+    last = h
+    parent.postMessage({ type: '${SANDBOX_HEIGHT}', height: h }, '*')
+  }
+  var ro = new ResizeObserver(report)
+  ro.observe(document.documentElement)
+  if (document.body) ro.observe(document.body)
+  report()
+}
 parent.postMessage({ type: '${SANDBOX_READY}' }, '*')
 </script>
 </head>

@@ -1,5 +1,5 @@
 import {
-  blockAt, blocksInRange, imageResizeEdit, joinWithNext, MarkdownEditor, MarkdownPreview, normalizeImageUrl, rowFromRange, rowInfo, rowRatiosEdit, setAlign, setRatios,
+  blockAt, blocksInRange, embedResizeEdit, imageResizeEdit, joinWithNext, MarkdownEditor, MarkdownPreview, normalizeImageUrl, rowFromRange, rowInfo, rowRatiosEdit, setAlign, setRatios,
   splitRow, wrapRange,
 } from '@share-doc/editor'
 import { useT } from '@share-doc/i18n'
@@ -99,6 +99,23 @@ function useImageResize(docId: string, text: Y.Text) {
     ? undefined
     : (line: number, src: string, nth: number, width: number) => {
         const e = imageResizeEdit(text.toString(), line, src, nth, width, normalizeImageUrl)
+        if (!e) return
+        const apply = () => {
+          text.delete(e.from, e.to - e.from)
+          text.insert(e.from, e.insert)
+        }
+        if (text.doc) text.doc.transact(apply)
+        else apply()
+      }
+}
+
+/** 預覽模式（分割模式的右邊也是）拖曳嵌入頁面底部的把手調整高度，寫回原文的 `![[頁面|高度]]`（null = 拿掉高度，回到自動）。 */
+function useEmbedResize(docId: string, text: Y.Text) {
+  const readOnly = useReadOnly(docId)
+  return readOnly
+    ? undefined
+    : (line: number, target: string, nth: number, height: number | null) => {
+        const e = embedResizeEdit(text.toString(), line, target, nth, height)
         if (!e) return
         const apply = () => {
           text.delete(e.from, e.to - e.from)
@@ -211,6 +228,7 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
   const { preview: previewOpts } = useEditorSetup()
   const resizeRow = useRowResize(docId, text)
   const resizeImage = useImageResize(docId, text)
+  const resizeEmbed = useEmbedResize(docId, text)
   const value = useText(text)
   const [view, setView] = useState<EditorView | null>(null)
   const preview = useRef<HTMLDivElement>(null)
@@ -299,7 +317,7 @@ export function SplitEditor({ docId, text, awareness, placeholder }: { docId: st
         data-testid="split-divider"
       />
       <div ref={preview} className="min-w-0 flex-1 overflow-auto" data-testid="split-preview">
-        <MarkdownPreview text={value} {...previewOpts} onResizeRow={resizeRow} onResizeImage={resizeImage} />
+        <MarkdownPreview text={value} {...previewOpts} onResizeRow={resizeRow} onResizeImage={resizeImage} onResizeEmbed={resizeEmbed} />
       </div>
     </div>
   )
@@ -364,7 +382,8 @@ export function ModalEditor({ docId, text, awareness, mode, placeholder, editorR
   const value = useText(text)
   const resizeRow = useRowResize(docId, text)
   const resizeImage = useImageResize(docId, text)
+  const resizeEmbed = useEmbedResize(docId, text)
   const display = MODE_EDITOR[mode]
-  if (!display) return <MarkdownPreview text={value} {...preview} onResizeRow={resizeRow} onResizeImage={resizeImage} />
+  if (!display) return <MarkdownPreview text={value} {...preview} onResizeRow={resizeRow} onResizeImage={resizeImage} onResizeEmbed={resizeEmbed} />
   return <EditableMarkdown docId={docId} text={text} awareness={awareness} display={display} placeholder={placeholder} editorRef={editorRef} />
 }

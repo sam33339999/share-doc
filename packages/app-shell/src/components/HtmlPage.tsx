@@ -1,6 +1,6 @@
 // HTML 頁面：正文（`body`）是 HTML 原始碼，預覽放在沙盒（iframe）裡執行。
 // 沙盒怎麼做、為什麼這樣做，見 packages/editor/src/html-sandbox.ts。
-import { htmlLanguage, MarkdownEditor, SANDBOX_FLAGS, SANDBOX_READY, SANDBOX_RENDER, sandboxUrl, type SandboxNetwork } from '@share-doc/editor'
+import { htmlLanguage, MarkdownEditor, SANDBOX_FLAGS, SANDBOX_HEIGHT, SANDBOX_READY, SANDBOX_RENDER, sandboxUrl, type SandboxNetwork } from '@share-doc/editor'
 import { useT } from '@share-doc/i18n'
 import type { TreeNode } from '@share-doc/model'
 import { cn } from '@share-doc/ui-kit/lib/utils'
@@ -72,21 +72,35 @@ function hash(s: string): string {
 /**
  * 在沙盒裡顯示一段 HTML。內容或連網設定改變時重建 iframe（document.write 之後外殼就不再收訊息了）。
  * 外殼載入後會送 ready，這邊才把 HTML 傳過去，所以不會在外殼還沒準備好時送出。
+ * 有 `onContentHeight` 時請外殼持續回報內容的高度（頁面自己回報的數字，呼叫端要限制範圍）。
  */
-export function HtmlSandbox({ html, network = 'offline', className }: { html: string; network?: SandboxNetwork; className?: string }) {
+export function HtmlSandbox({ html, network = 'offline', className, onContentHeight }: {
+  html: string
+  network?: SandboxNetwork
+  className?: string
+  onContentHeight?: (height: number) => void
+}) {
   const t = useT()
   const frame = useRef<HTMLIFrameElement>(null)
   const latest = useRef(html)
   latest.current = html
+  const onHeight = useRef(onContentHeight)
+  onHeight.current = onContentHeight
   const src = useMemo(() => sandboxUrl(network, location.href), [network])
   // 內容改變就換一個新的 iframe（key 不同）
   const key = useMemo(() => `${network}:${html.length}:${hash(html)}`, [html, network])
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const win = frame.current?.contentWindow
-      if (!win || e.source !== win || (e.data as { type?: string } | null)?.type !== SANDBOX_READY) return
+      if (!win || e.source !== win) return
+      const data = e.data as { type?: string; height?: unknown } | null
+      if (data?.type === SANDBOX_HEIGHT) {
+        if (typeof data.height === 'number' && Number.isFinite(data.height)) onHeight.current?.(data.height)
+        return
+      }
+      if (data?.type !== SANDBOX_READY) return
       // 外殼是不透明來源（opaque origin），只能用 '*'；收訊的對象已經用 e.source 確認過了
-      win.postMessage({ type: SANDBOX_RENDER, html: latest.current }, '*')
+      win.postMessage({ type: SANDBOX_RENDER, html: latest.current, measure: !!onHeight.current }, '*')
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)

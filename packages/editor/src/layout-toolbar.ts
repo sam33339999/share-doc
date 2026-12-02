@@ -121,6 +121,12 @@ function formatButtons(view: EditorView, dom: HTMLElement, labels: FormatToolbar
   palette.hidden = true
   const toggle = button('color', labels.color, () => {
     palette.hidden = !palette.hidden
+    // 下面放不下（選取的文字在視窗底部）就往上開，不然色盤在視窗外面點不到
+    palette.classList.remove('cm-sd-color-palette-up')
+    if (!palette.hidden) {
+      const r = palette.getBoundingClientRect()
+      if (r.bottom > window.innerHeight && wrap.getBoundingClientRect().top - r.height - 8 >= 0) palette.classList.add('cm-sd-color-palette-up')
+    }
     toggle.setAttribute('aria-expanded', String(!palette.hidden))
     return true
   }, false, wrap)
@@ -188,6 +194,7 @@ export function layoutToolbar(labels: LayoutToolbarLabels) {
         boxShadow: '0 4px 12px rgb(0 0 0 / 0.12)',
       },
       '.cm-sd-color-palette[hidden]': { display: 'none' },
+      '.cm-sd-color-palette.cm-sd-color-palette-up': { top: 'auto', bottom: '34px' },
       '.cm-sd-layout-toolbar .cm-sd-swatch': { fontWeight: '650', fontSize: '15px', fontFamily: 'var(--font-sans)' },
       '.cm-sd-layout-toolbar .cm-sd-swatch[data-testid="format-color-default"]': { textDecoration: 'line-through', color: 'var(--muted-foreground)' },
       '.cm-sd-layout-toolbar button': {

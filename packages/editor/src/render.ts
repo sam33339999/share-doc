@@ -6,7 +6,7 @@ import MarkdownIt from 'markdown-it'
 import type { Token } from 'markdown-it'
 import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
-import { EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type MountEmbed } from './embed'
+import { attachEmbedResizer, EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type Embed, type MountEmbed } from './embed'
 import { applyImageSize, attachImageResizer, parseImageAlt, type ImageSize } from './image-size'
 import { inlineTagHtml, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
 import { parseLayoutTree, type LayoutNode } from './layout'
@@ -50,8 +50,8 @@ function createMd(diagrams: DiagramRenderer) {
       if (t.type !== 'inline' || !t.map) continue
       const line = t.map[0] + offset
       for (const c of t.children ?? []) {
-        if (c.type !== 'image') continue
-        const key = `${line} ${c.attrGet('src') ?? ''}`
+        if (c.type !== 'image' && c.type !== 'sd_embed') continue
+        const key = c.type === 'image' ? `${line} ${c.attrGet('src') ?? ''}` : `${line} embed ${(c.meta as { embed: Embed }).embed.target}`
         const nth = seen.get(key) ?? 0
         seen.set(key, nth + 1)
         c.attrSet('data-line', String(line))
@@ -73,13 +73,16 @@ function createMd(diagrams: DiagramRenderer) {
     if (state.src.charCodeAt(state.pos) !== 0x21 /* ! */) return false
     const m = EMBED_AT.exec(state.src.slice(state.pos))
     if (!m || !m[1]!.trim()) return false
-    if (!silent) {
-      const tok = state.push('html_inline', '', 0)
-      tok.content = embedHtml(parseEmbed(m[1]!, m[2]))
-    }
+    if (!silent) state.push('sd_embed', '', 0).meta = { embed: parseEmbed(m[1]!, m[2]) }
     state.pos += m[0].length
     return true
   })
+  // data-line、data-nth 讓拖曳調整高度時找得到原文裡是哪一個（image_lines 會標上）
+  md.renderer.rules.sd_embed = (tokens, idx) => {
+    const t = tokens[idx]!
+    const pos = t.attrGet('data-line') !== null ? ` data-line="${t.attrGet('data-line')}" data-nth="${t.attrGet('data-nth')}"` : ''
+    return embedHtml((t.meta as { embed: Embed }).embed, pos)
+  }
 
   // [[wikilink]] 與 [[目標|別名]]
   md.inline.ruler.before('link', 'wikilink', (state, silent) => {
@@ -209,6 +212,13 @@ export interface MountOptions {
   onResizeImage?: (line: number, src: string, nth: number, width: number) => void
   /** 掛上嵌入頁面（`![[頁面]]`）的內容；沒有提供就只有外框。 */
   mountEmbed?: MountEmbed
+  /**
+   * 拖曳嵌入頁面底部的把手調整高度：放開時回報它所在的段落在渲染的文字裡是第幾行（從 0 開始）、目標、
+   * 是那一行裡第幾個同目標的嵌入，和新的高度（null = 雙擊回到自動高度）。原文用 `findEmbedInSource` 找。沒有提供（唯讀）就沒有把手。
+   */
+  onResizeEmbed?: (line: number, target: string, nth: number, height: number | null) => void
+  /** 調整高度把手的提示文字。 */
+  embedResizeHint?: string
 }
 
 /** 每一欄最少佔多少（拖曳時）。 */
@@ -341,6 +351,17 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
     mediaCleanups.set(m, () => cleanups.forEach((c) => c()))
   }
 
+  const mountEmbed = (e: HTMLElement) => {
+    const cleanups = [mountEmbedIn(e, opts.mountEmbed)]
+    const { onResizeEmbed } = opts
+    if (onResizeEmbed && e.dataset.line !== undefined) {
+      // 行號在放開時才讀：區塊沿用到別的位置時 data-line 會更新
+      const commit = (h: number | null) => onResizeEmbed(Number(e.dataset.line), e.dataset.embed ?? '', Number(e.dataset.nth ?? 0), h)
+      cleanups.push(attachEmbedResizer(e, commit, opts.embedResizeHint))
+    }
+    return () => cleanups.forEach((c) => c())
+  }
+
   const releaseMedia = (m: HTMLElement) => {
     mediaCleanups.get(m)?.()
     mediaCleanups.delete(m)
@@ -406,7 +427,7 @@ export function createPreviewMount(el: HTMLElement, opts: MountOptions): Preview
         } else mountMedia(m)
       }
       // 嵌入的頁面在 iframe 裡，搬動位置也會重新載入，所以不像圖片那樣沿用，直接重新掛
-      for (const e of withSelf(n, '.sd-embed')) embedCleanups.set(e, mountEmbedIn(e, opts.mountEmbed))
+      for (const e of withSelf(n, '.sd-embed')) embedCleanups.set(e, mountEmbed(e))
       if (opts.onResizeRow) blockCleanups.set(n, addRowResizers(n, opts.onResizeRow))
     }
     removed.forEach(releaseBlock)

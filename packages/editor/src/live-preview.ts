@@ -5,7 +5,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import type { SyntaxNode } from '@lezer/common'
 import { lazyRefresh, lazyRefreshPlugin, lazyVersion } from './lazy'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
-import { EMBED_RE, embedHtml, mountEmbedIn, parseEmbed, type MountEmbed } from './embed'
+import { attachEmbedResizer, EMBED_RE, embedHtml, findEmbedInSource, mountEmbedIn, parseEmbed, resizeEmbedEdit, type MountEmbed } from './embed'
 import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageSize } from './image-size'
 import { inlineTagMark, pairInlineTags, scanInlineTags } from './inline-html'
 import { scanLayout } from './layout'
@@ -26,6 +26,8 @@ export interface LivePreviewOptions {
   onOpenLink?: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
   /** 掛上嵌入頁面（`![[頁面]]`）的內容；沒有提供就只有外框。 */
   mountEmbed?: MountEmbed
+  /** 嵌入頁面底部調整高度把手的提示文字。 */
+  embedResizeHint?: string
 }
 
 // ── 小工具 ──
@@ -214,13 +216,24 @@ class MermaidWidget extends WidgetType {
   }
 }
 
-/** 嵌入的頁面（`![[頁面]]`）：外框和預覽一樣（embed.ts），點標題打開那一頁，點標題列其他地方進入編輯。 */
+/** 把 `from` 開始的那個 `![[…]]` 的高度改成 `height`（null = 自動）。 */
+function resizeEmbedAt(view: EditorView, from: number, height: number | null) {
+  if (view.state.readOnly) return
+  const line = view.state.doc.lineAt(from)
+  const e = resizeEmbedEdit(line.text, from - line.from, height)
+  if (e) view.dispatch({ changes: { from: line.from + e.from, to: line.from + e.to, insert: e.insert } })
+}
+
+/**
+ * 嵌入的頁面（`![[頁面]]`）：外框和預覽一樣（embed.ts），點標題打開那一頁，點標題列其他地方進入編輯，
+ * 拖曳底部的把手調整高度（寫回 `|高度`），雙擊把手回到自動高度。
+ */
 const embedCleanups = new WeakMap<HTMLElement, () => void>()
 
 class EmbedWidget extends WidgetType {
   constructor(
     readonly target: string,
-    readonly height: number,
+    readonly height: number | null,
     /** 原文的長度（點標題列時游標移到原文最後面）。 */
     readonly length: number,
     readonly opts: LivePreviewOptions,
@@ -235,7 +248,9 @@ class EmbedWidget extends WidgetType {
     tpl.innerHTML = embedHtml({ target: this.target, height: this.height })
     const el = tpl.content.firstElementChild as HTMLElement
     el.classList.add('cm-sd-embed')
-    embedCleanups.set(el, mountEmbedIn(el, this.opts.mountEmbed))
+    const cleanups = [mountEmbedIn(el, this.opts.mountEmbed)]
+    if (!view.state.readOnly) cleanups.push(attachEmbedResizer(el, (h) => resizeEmbedAt(view, view.posAtDOM(el), h), this.opts.embedResizeHint))
+    embedCleanups.set(el, () => cleanups.forEach((c) => c()))
     el.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return
       const target = e.target as HTMLElement
@@ -305,6 +320,14 @@ class RenderedBlockWidget extends WidgetType {
               const text = view.state.doc.sliceString(first.from)
               const at = findImageInSource(text, line, src, nth, normalizeImageUrl)
               if (at !== null) resizeImageAt(view, first.from + at, width)
+            },
+        // 版面容器裡的嵌入頁面：一樣從這個區塊的第一行開始找原文
+        onResizeEmbed: view.state.readOnly
+          ? undefined
+          : (line, target, nth, height) => {
+              const first = view.state.doc.lineAt(view.posAtDOM(box))
+              const at = findEmbedInSource(view.state.doc.sliceString(first.from), line, target, nth)
+              if (at !== null) resizeEmbedAt(view, first.from + at, height)
             },
       }),
     )

@@ -69,6 +69,7 @@ export interface EditorSetup {
   preview: {
     mountMedia: ReturnType<typeof createMediaMounter>
     mountEmbed: MountEmbed
+    embedResizeHint: string
     onOpenLink: (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => void
   }
 }
@@ -103,6 +104,7 @@ export function useEditorSetup(): EditorSetup {
     }
     const mountMedia = createMediaMounter(host, resolveBlob, copyGifLink)
     const mountEmbed = createEmbedMounter(hostValue, treeStore)
+    const embedResizeHint = tr('embed.resizeHint')
     const onOpenLink = (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => {
       if (kind === 'url') {
         if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
@@ -147,11 +149,11 @@ export function useEditorSetup(): EditorSetup {
     const editing: Extension = [fileDrop(uploadFile), wikilinkAutocomplete(links), slash, toolbar, formatKeymap]
     const display: Record<EditorDisplay, Extension> = {
       source: sourceMode,
-      hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, mountEmbed, onOpenLink }),
+      hybrid: livePreview({ resolveImage: async (url) => (await resolveBlob(url))?.url ?? null, mountMedia, mountEmbed, embedResizeHint, onOpenLink }),
     }
     return {
       extensions: { source: [display.source, editing], hybrid: [display.hybrid, editing] },
-      preview: { mountMedia, mountEmbed, onOpenLink },
+      preview: { mountMedia, mountEmbed, embedResizeHint, onOpenLink },
     }
   }, [hostValue, host, registry, treeStore, open, openRow, slash, toolbar])
 }

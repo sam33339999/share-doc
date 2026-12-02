@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SANDBOX_FLAGS, SANDBOX_READY, SANDBOX_RENDER, sandboxCsp, sandboxShell, sandboxUrl } from '../src/html-sandbox'
+import { SANDBOX_FLAGS, SANDBOX_HEIGHT, SANDBOX_READY, SANDBOX_RENDER, sandboxCsp, sandboxShell, sandboxUrl } from '../src/html-sandbox'
 
 describe('HTML 頁面的沙盒', () => {
   it('不能跟 App 同一個來源，也不能導覽最上層的視窗', () => {
@@ -30,6 +30,13 @@ describe('HTML 頁面的沙盒', () => {
     expect(html).toContain(SANDBOX_READY)
     expect(html).toContain(`e.source !== parent`)
     expect(html).toContain(SANDBOX_RENDER)
+  })
+
+  it('外殼：要求時回報內容高度（嵌入在筆記裡、高度跟著內容）', () => {
+    const html = sandboxShell('offline')
+    expect(html).toContain('e.data.measure')
+    expect(html).toContain(SANDBOX_HEIGHT)
+    expect(html).toContain('ResizeObserver')
   })
 
   it('外殼的網址在 index.html 旁邊（路由在 hash 裡）', () => {

@@ -134,6 +134,28 @@ async function checkImageResize(page: Page, scope: Locator, where: string) {
   await expect(img(), `${where}：寫回正文後重新渲染`).toHaveAttribute('style', /width: \d+px/)
 }
 
+/**
+ * 拖曳嵌入頁面底部的把手調整高度：放開後寫回正文（`![[頁面|高度]]`），重新渲染後是新的高度。
+ * 嵌入的頁面不存在也有外框和把手（框裡是說明），不用另外建 HTML 頁面。
+ */
+async function checkEmbedResize(page: Page, scope: Locator, where: string) {
+  const embed = scope.locator('[data-testid="embed"][data-embed="外部頁"]')
+  await expect(embed, `${where}：嵌入的頁面`).toBeVisible()
+  await expect(embed, `${where}：沒寫高度是自動高度`).not.toHaveAttribute('data-height')
+  const box = embed.locator('.sd-embed-content')
+  const before = await box.evaluate((el) => el.getBoundingClientRect().height)
+  await embed.hover()
+  const handle = embed.getByTestId('embed-resize')
+  await expect(handle, `${where}：調整高度的把手`).toBeVisible()
+  const h = (await handle.boundingBox())!
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 + 120, { steps: 5 })
+  await page.mouse.up()
+  await expect(embed, `${where}：寫回正文後重新渲染`).toHaveAttribute('data-height', /^\d+$/)
+  await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().height), { message: `${where}：拖曳調整高度` }).toBeGreaterThan(before + 80)
+}
+
 /** 點 [[目標]] 會打開「目標」，再用 back() 回到原本的地方。 */
 async function checkLinkOpens(page: Page, link: Locator, where: string, back: () => Promise<void>) {
   await link.click()
@@ -152,7 +174,7 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
 
   for (const mode of modes) {
     const title = `模式-${mode}`
-    await createNote(page, title, `開頭 [[目標]]\n\n![圖](data:image/png;base64,${PNG})\n\n:::row\n左\n|||\n右\n:::\n`)
+    await createNote(page, title, `開頭 [[目標]]\n\n![圖](data:image/png;base64,${PNG})\n\n:::row\n左\n|||\n右\n:::\n\n![[外部頁]]\n`)
     await page.keyboard.press('Escape')
     await page.getByTestId(`mode-${mode}`).click()
     const back = async () => {
@@ -174,12 +196,14 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
         await page.getByTestId('note-title').click() // 游標離開，連結才渲染成可以點的樣子
         await checkResize(page, ed, `${mode} 模式的編輯器`)
         await checkImageResize(page, ed, `${mode} 模式的編輯器`)
+        await checkEmbedResize(page, ed, `${mode} 模式的編輯器`)
         await checkLinkOpens(page, ed.locator('.cm-sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的編輯器`, back)
       }
     }
     for (let i = 0; i < nPreviews; i++) {
       await checkResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkImageResize(page, previews.nth(i), `${mode} 模式的預覽`)
+      await checkEmbedResize(page, previews.nth(i), `${mode} 模式的預覽`)
       await checkLinkOpens(page, previews.nth(i).locator('.sd-wikilink', { hasText: '目標' }).first(), `${mode} 模式的預覽`, back)
     }
   }

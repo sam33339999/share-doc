@@ -69,7 +69,8 @@
   "embed": {
     "missing": "找不到頁面「{{title}}」",
     "notHtml": "「{{title}}」不是 HTML 頁面，目前只能嵌入 HTML 頁面",
-    "empty": "這個 HTML 頁面還是空的"
+    "empty": "這個 HTML 頁面還是空的",
+    "resizeHint": "拖曳調整高度，雙擊恢復自動高度"
   },
   "html": {
     "modeLabel": "顯示方式",

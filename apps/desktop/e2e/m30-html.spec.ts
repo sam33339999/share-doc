@@ -161,3 +161,65 @@ test('HTML 頁面嵌入筆記：/ 選單插入 ![[頁面]]，混合、分割、�
   await page.getByTestId('note-title').click()
   await expect(page.locator('[data-embed="週報"] [data-testid="embed-notice"]')).toContainText('不是 HTML 頁面')
 })
+
+test('嵌入的 HTML 頁面：預設高度跟著內容，拖曳把手改成固定高度，雙擊回到自動', async () => {
+  const { page } = s
+  await page.getByTestId('new-html').click()
+  await page.getByTestId('note-title').fill('長頁')
+  await page.getByTestId('note-title').press('Enter')
+  await page.keyboard.insertText('<div id="t" style="height: 500px; background: #eef">高的內容</div>')
+  await settle(page)
+
+  await createNote(page, '週報')
+  await editor(page).click()
+  await page.keyboard.insertText('開頭\n\n![[長頁]]\n\n結尾')
+  await page.getByTestId('note-title').click()
+  await page.getByTestId('mode-preview').click()
+  const preview = page.getByTestId('markdown-preview')
+  const embed = preview.locator('[data-testid="embed"][data-embed="長頁"]')
+  const box = embed.locator('.sd-embed-content')
+  const height = () => box.evaluate((el) => el.getBoundingClientRect().height)
+  await expect(embed.frameLocator('[data-testid="html-sandbox"]').locator('#t')).toHaveText('高的內容')
+
+  // 自動高度：整個內容都看得到（500px 加上 body 的 margin），不是固定的預設高度
+  await expect.poll(height, { message: '高度跟著內容' }).toBeGreaterThanOrEqual(500)
+  expect(await height()).toBeLessThan(560)
+
+  // 內容變短，框跟著變矮
+  await embed.locator('.sd-embed-head a').click()
+  await page.getByTestId('html-mode-source').click()
+  await page.locator('[data-testid="html-source"] .cm-content').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('<div id="t" style="height: 120px">短的內容</div>')
+  await settle(page)
+  await treeItem(page, '週報').click()
+  await expect(embed.frameLocator('[data-testid="html-sandbox"]').locator('#t')).toHaveText('短的內容')
+  await expect.poll(height, { message: '內容變短，框跟著變矮' }).toBeLessThan(200)
+
+  // 拖曳底部的把手：寫回固定高度，拖曳時顯示數字
+  await embed.hover()
+  const handle = embed.getByTestId('embed-resize')
+  await expect(handle).toBeVisible()
+  await expect(handle).toHaveAttribute('title', /拖曳調整高度/)
+  const h = (await handle.boundingBox())!
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 + 150, { steps: 5 })
+  await expect(embed).toHaveAttribute('data-resize-height', /^\d+$/)
+  await page.mouse.up()
+  await expect(embed).toHaveAttribute('data-height', /^\d+$/)
+  const fixed = Number(await embed.getAttribute('data-height'))
+  expect(fixed).toBeGreaterThan(220)
+  await page.getByTestId('mode-source').click()
+  await expect(editor(page)).toContainText(`![[長頁|${fixed}]]`)
+
+  // 雙擊把手：拿掉高度，回到自動
+  await page.getByTestId('mode-preview').click()
+  await embed.hover()
+  await embed.getByTestId('embed-resize').dblclick()
+  await expect(embed).not.toHaveAttribute('data-height')
+  await expect.poll(height).toBeLessThan(200)
+  await page.getByTestId('mode-source').click()
+  await expect(editor(page)).toContainText('![[長頁]]')
+  await expect(editor(page)).not.toContainText('![[長頁|')
+})
