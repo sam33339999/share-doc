@@ -140,3 +140,23 @@ describe('工作區的分類設定', () => {
     expect(readClassifySettings(doc)).toEqual({ enabled: true, threshold: 1 })
   })
 })
+
+describe('同時貼標籤', () => {
+  it('兩個人同時幫同一篇第一次貼標籤：合併後兩邊的都在', () => {
+    const { doc: a, note, work, life } = setup()
+    const b = new Y.Doc()
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    addNodeLabel(a, note, work)
+    applyClassification(b, note, { choice: life, confidence: 0.99 }, { threshold: 0.8, mark })
+    removeNodeLabel(b, note, work) // b 還沒看到 a 貼的「工作」，但拿掉的紀錄也要留下
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a))
+    for (const d of [a, b]) {
+      const l = readNodeLabels(d, note)
+      // a 貼的「工作」和 b 自動貼的「生活」都在（以前用巢狀 Y.Map 時只會留下一邊的）
+      expect(l.labels.get(work)).toBe('user')
+      expect(l.labels.get(life)).toBe('auto')
+      expect(l.dismissed.has(work)).toBe(true)
+    }
+  })
+})

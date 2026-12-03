@@ -214,10 +214,12 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       return backend.gifFrame(str(args[0], 'blobId'), num(args[1], 'index'))
     case 'gifThumbnails':
       return backend.gifThumbnails(str(args[0], 'blobId'), num(args[1], 'max'), num(args[2], 'height'))
-    case 'aiHasKey':
-      return backend.aiHasKey(slot(args[0]))
-    case 'aiSetKey':
-      return backend.aiSetKey(slot(args[0]), args[1] === null ? null : str(args[1], 'key'))
+    case 'aiConnection':
+      return backend.aiConnection(slot(args[0]))
+    case 'aiSaveConnection':
+      return backend.aiSaveConnection(slot(args[0]), str(args[1], 'baseUrl'), args[2] === null ? null : str(args[2], 'key'))
+    case 'aiForget':
+      return backend.aiForget(slot(args[0]))
     case 'aiRequest':
       return backend.aiRequest(validateAiRequest(args[0]))
     case 'checkFormula':

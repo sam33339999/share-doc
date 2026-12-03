@@ -9,8 +9,9 @@ function fakeHost() {
   const host: Host = {
     platform: 'web',
     openWindow: async () => {},
-    aiHasKey: async () => false,
-    aiSetKey: async () => {},
+    aiConnection: async () => null,
+    aiSaveConnection: async () => ({ origin: '', hasKey: false }),
+    aiForget: async () => {},
     aiRequest: async () => ({ status: 0, body: '' }),
     listWorkspaces: async () => [],
     createWorkspace: async (name) => ({ id: 'w', name, createdAt: 0 }),

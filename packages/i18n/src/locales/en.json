@@ -889,8 +889,6 @@
     "keyPlaceholder": "Paste an API key",
     "keyOptional": "Paste an API key (leave empty for local servers that don’t need one)",
     "keySaved": "Saved (typing a new one replaces it)",
-    "keySavedStatus": "A key is saved on this device",
-    "keyNotSaved": "No key saved on this device",
     "keyDelete": "Delete key",
     "keyStoredDesktop": "The key stays on this device (encrypted with the system keychain). It is never synced to other members or exported.",
     "keyStoredWeb": "The key stays in this browser (encrypted in site data). It is never synced to other members or exported.",
@@ -907,13 +905,18 @@
     "provider": "Service",
     "jev": "Jev (TypeSafe)",
     "pinHint": "Pin a version (for example jev-1.14.0) rather than jev-latest: the auto-apply threshold is tuned for one version and may need retuning after a change.",
-    "advanced": "Advanced"
+    "advanced": "Advanced",
+    "saveConnection": "Save connection",
+    "connNone": "No saved connection. Fill in the Base URL (and key), then Save connection",
+    "connStale": "The Base URL changed; the saved connection is {{origin}}. Save connection to use the new address (on a different domain, enter the key again — the old key is never sent to a new address)",
+    "connReady": "Connection saved: {{origin}} (key saved, only sent to this address)",
+    "connReadyNoKey": "Connection saved: {{origin}} (no key)"
   },
   "classify": {
     "title": "Automatic labeling",
     "enable": "Label notes automatically",
     "enableHint": "When you pause after editing a note, a decision model picks the label it belongs to. Only notes you edit are labeled, and notes are never moved. The setting is shared by the workspace; the devices that have a decision model key do the work.",
-    "noKey": "This device has no decision model (Jev) key, so it won’t label automatically. Manual labels still work.",
+    "noKey": "This device has no decision model (Jev) connection and key, so it won’t label automatically. Manual labels still work.",
     "openAi": "Set it up in AI › Decision model",
     "threshold": "Auto-apply threshold",
     "thresholdHint": "Above this confidence the label is applied; below it is shown as a suggestion you can accept.",
@@ -934,6 +937,8 @@
     "suggested": "Suggested “{{name}}” ({{confidence}}% confidence). Accept or dismiss it under the title",
     "noMatch": "No label fits",
     "failed": "Labeling failed: {{message}}",
-    "busy": "This note is being labeled. Try again in a moment"
+    "busy": "This note is being labeled. Try again in a moment",
+    "checking": "Checking: {{checked}} / {{total}} notes",
+    "cancel": "Stop"
   }
 }

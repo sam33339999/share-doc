@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/compo
 import { Check, Loader2, Plus, Settings2, Sparkles, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { classifyNote } from '../ai/classify'
-import { useAiKey } from '../ai/hooks'
+import { useDecisionReady } from '../ai/hooks'
 import { useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
 import { useState } from 'react'
@@ -162,7 +162,7 @@ function ClassifyNow({ nodeId, onDone }: { nodeId: string; onDone: () => void })
   const t = useT()
   const { host, registry } = useHost()
   const { doc } = useWorkspace()
-  const { has } = useAiKey('decision')
+  const has = useDecisionReady()
   const decision = useAiSettings((s) => s.decision)
   const labels = useLabels(doc)
   const [busy, setBusy] = useState(false)

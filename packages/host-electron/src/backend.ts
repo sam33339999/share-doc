@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, relayOrigin, stripCommonRoot, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
   type Backlink, type OpenTask, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
-  type ViewResult, type WorkspaceInfo, aiKeyName, performAiRequest, type AiRequest, type AiResponse, type AiSlot,
+  type ViewResult, type WorkspaceInfo, aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, type AiConnectionInfo, type AiRequest, type AiResponse, type AiSlot,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import {
@@ -281,16 +281,26 @@ export class DesktopBackend {
 
   // ── AI 連線（key 存在 SecretStore） ──
 
-  aiHasKey(slot: AiSlot): boolean {
-    return !!this.secrets.get(aiKeyName(slot))
+  private aiStored(slot: AiSlot) {
+    return decodeAiConnection(this.secrets.get(aiKeyName(slot)))
   }
 
-  aiSetKey(slot: AiSlot, key: string | null) {
-    this.secrets.set(aiKeyName(slot), key?.trim() ? key.trim() : null)
+  aiConnection(slot: AiSlot): AiConnectionInfo | null {
+    return aiConnectionInfo(this.aiStored(slot))
+  }
+
+  aiSaveConnection(slot: AiSlot, baseUrl: string, key: string | null): AiConnectionInfo {
+    const next = nextAiConnection(this.aiStored(slot), baseUrl, key)
+    this.secrets.set(aiKeyName(slot), JSON.stringify(next))
+    return aiConnectionInfo(next)!
+  }
+
+  aiForget(slot: AiSlot) {
+    this.secrets.set(aiKeyName(slot), null)
   }
 
   aiRequest(req: AiRequest): Promise<AiResponse> {
-    return performAiRequest(req, this.secrets.get(aiKeyName(req.slot)), this.opts.fetch)
+    return performAiRequest(req, this.aiStored(req.slot), this.opts.fetch)
   }
 
   // ── GitHub ──

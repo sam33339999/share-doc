@@ -5,7 +5,7 @@ import {
   type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
 } from '@share-doc/sync-client'
 import {
-  aiKeyName, performAiRequest, BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type OpenTask, type RelayResult, type RelaySharedNode, type SearchHit, type Version, type VersionMeta, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
@@ -905,11 +905,16 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
 
   const host: Host = {
     platform: 'web',
-    aiHasKey: async (slot) => !!(await keys.get(aiKeyName(slot))),
-    aiSetKey: async (slot, key) => {
-      await keys.set(aiKeyName(slot), key?.trim() ? key.trim() : null)
+    aiConnection: async (slot) => aiConnectionInfo(decodeAiConnection(await keys.get(aiKeyName(slot)))),
+    aiSaveConnection: async (slot, baseUrl, key) => {
+      const next = nextAiConnection(decodeAiConnection(await keys.get(aiKeyName(slot))), baseUrl, key)
+      await keys.set(aiKeyName(slot), JSON.stringify(next))
+      return aiConnectionInfo(next)!
     },
-    aiRequest: async (req) => performAiRequest(req, await keys.get(aiKeyName(req.slot))),
+    aiForget: async (slot) => {
+      await keys.set(aiKeyName(slot), null)
+    },
+    aiRequest: async (req) => performAiRequest(req, decodeAiConnection(await keys.get(aiKeyName(req.slot)))),
     openWindow: async (hash) => {
       if (!parseRoute(hash)) throw new Error(`不是路由：${hash}`)
       window.open(`${location.origin}${location.pathname}${location.search}${hash}`, '_blank', 'noopener')

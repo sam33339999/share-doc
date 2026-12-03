@@ -9,10 +9,10 @@ import {
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import { Loader2, Wand2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { estimateTokens, JEV_USD_PER_MTOK, planBatch, runBatch, type BatchPlan } from '../ai/classify'
-import { useAiKey } from '../ai/hooks'
+import { useDecisionReady } from '../ai/hooks'
 import { useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
 import { useClassifySettings, useLabels } from '../labels'
@@ -30,28 +30,43 @@ export function ClassifySettings() {
   const settings = useClassifySettings(doc)
   const labels = useLabels(doc)
   const decision = useAiSettings((s) => s.decision)
-  const { has } = useAiKey('decision')
+  const has = useDecisionReady()
   const [consent, setConsent] = useState(false)
   const [plan, setPlan] = useState<(BatchPlan & { force: boolean }) | null>(null)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
-  const [planning, setPlanning] = useState(false)
+  const [planning, setPlanning] = useState<{ checked: number; total: number } | null>(null)
+  // 進行中的估算或分類：按「停止」、關掉設定都會停下來
+  const job = useRef<{ cancelled: boolean } | null>(null)
+  useEffect(
+    () => () => {
+      if (job.current) job.current.cancelled = true
+    },
+    [],
+  )
   const autoCount = labels.filter((l) => l.auto).length
   const missingDescriptions = labels.filter((l) => l.auto && !l.description.trim()).length
 
   const prepare = async (force: boolean) => {
-    setPlanning(true)
+    const signal = (job.current = { cancelled: false })
+    setPlanning({ checked: 0, total: 0 })
     try {
-      setPlan({ ...(await planBatch(registry, doc, decision.model, force)), force })
+      const p = await planBatch(registry, doc, decision.model, force, { signal, onProgress: (checked, total) => !signal.cancelled && setPlanning({ checked, total }) })
+      if (!signal.cancelled) setPlan({ ...p, force })
     } finally {
-      setPlanning(false)
+      if (!signal.cancelled) setPlanning(null)
+      if (job.current === signal) job.current = null
     }
   }
   const run = async (p: BatchPlan & { force: boolean }) => {
+    const signal = (job.current = { cancelled: false })
     setProgress({ done: 0, total: p.ids.length })
     const r = await runBatch(host, registry, doc, p.ids, decision, {
       force: p.force,
-      onProgress: (done, failed) => setProgress({ done: done + failed, total: p.ids.length }),
+      signal,
+      onProgress: (done, failed) => !signal.cancelled && setProgress({ done: done + failed, total: p.ids.length }),
     })
+    if (job.current === signal) job.current = null
+    if (signal.cancelled) return
     setProgress(null)
     if (r.failed) toast.error(t('classify.batchFailed', { done: r.done, failed: r.failed, message: r.errors[0] ?? '' }))
     else toast.success(t('classify.batchDone', { count: r.done }))
@@ -104,17 +119,33 @@ export function ClassifySettings() {
       {autoCount > 0 && missingDescriptions > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">{t('classify.missingDescriptions', { count: missingDescriptions })}</p>}
       {has && !readOnly && autoCount > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" disabled={planning || !!progress} onClick={() => void prepare(false)} data-testid="classify-batch">
+          <Button size="sm" variant="outline" disabled={!!planning || !!progress} onClick={() => void prepare(false)} data-testid="classify-batch">
             {planning ? <Loader2 className="animate-spin" /> : <Wand2 />}
             {t('classify.batch')}
           </Button>
-          <Button size="sm" variant="ghost" disabled={planning || !!progress} onClick={() => void prepare(true)} data-testid="classify-batch-all">
+          <Button size="sm" variant="ghost" disabled={!!planning || !!progress} onClick={() => void prepare(true)} data-testid="classify-batch-all">
             {t('classify.batchAll')}
           </Button>
+          {planning && planning.total > 0 && <span className="text-xs text-muted-foreground">{t('classify.checking', planning)}</span>}
           {progress && (
             <span className="text-xs text-muted-foreground" data-testid="classify-progress">
               {t('classify.progress', progress)}
             </span>
+          )}
+          {(planning || progress) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                if (job.current) job.current.cancelled = true
+                job.current = null
+                setPlanning(null)
+                setProgress(null)
+              }}
+              data-testid="classify-cancel"
+            >
+              {t('classify.cancel')}
+            </Button>
           )}
         </div>
       )}

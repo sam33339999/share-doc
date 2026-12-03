@@ -1,6 +1,6 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
-  AiResponse, Backlink, OpenTask, Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
+  AiConnectionInfo, AiResponse, Backlink, OpenTask, Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
   RelayResult, RelaySharedNode, RelayUser, SearchHit, SyncConfig, SyncStatus, Version, VersionMeta, ViewResult, WorkspaceInfo,
 } from '@share-doc/host-api'
 
@@ -97,8 +97,9 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     e2eeRestore: (url, code) => call<RelayResult<null>>('e2eeRestore', url, code),
     e2eeEnable: () => call<RelayResult<null>>('e2eeEnable'),
     e2eeTokenKey: (url, tokenId) => call<RelayResult<string>>('e2eeTokenKey', url, tokenId),
-    aiHasKey: (slot) => call<boolean>('aiHasKey', slot),
-    aiSetKey: (slot, key) => call<void>('aiSetKey', slot, key),
+    aiConnection: (slot) => call<AiConnectionInfo | null>('aiConnection', slot),
+    aiSaveConnection: (slot, baseUrl, key) => call<AiConnectionInfo>('aiSaveConnection', slot, baseUrl, key),
+    aiForget: (slot) => call<void>('aiForget', slot),
     aiRequest: (req) => call<AiResponse>('aiRequest', req),
     exportFiles: () => call<ExportedFile[]>('exportFiles'),
     exportWorkspace: () => call<{ location: string; files: number } | null>('exportWorkspace'),

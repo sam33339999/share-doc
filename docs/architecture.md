@@ -269,12 +269,15 @@
 規格：[settings-and-ai-spec.md](settings-and-ai-spec.md)。
 
 - **標籤**：清單在 Workspace Doc 的 `labels`（`name`、`description`、`color`、`order`、`auto`）；筆記貼了哪些放在檔案樹節點上
-  （`labels: Y.Map<標籤 ID, 'user' | 'auto'>`，另有 `suggested`、`dismissed`、`classified`），不用打開筆記本身的文件就讀得到。
-  刪掉的標籤在讀取時忽略（跟人員一樣）。匯出放在 manifest（第 5 版）；`suggested`、`dismissed`、`classified` 不匯出。
+  （`label:<標籤 ID>` = `'user' | 'auto'`，另有 `suggest:<ID>`、`dismiss:<ID>`、`classified`），不用打開筆記本身的文件就讀得到。
+  用扁平的鍵、不用巢狀的 Y.Map：兩個人同時第一次幫同一篇貼標籤時，各自建立的巢狀 Y.Map 只會留下一個。
+  刪掉的標籤在讀取時忽略（跟人員一樣）。匯出放在 manifest（第 5 版）；`suggest:`、`dismiss:`、`classified` 不匯出。
   TS 在 `packages/model/src/labels.ts`，Rust 在 `crates/core/src/labels.rs`。
 - **AI 連線**：設定（協定、Base URL、模型）存在這台裝置的 localStorage（`sd:ai`），key 由 Host 保管
-  （`Host.aiSetKey` / `aiHasKey` / `aiRequest`；桌面版放在 SecretStore、從 main process 送出，Web 版用 WebCrypto 加密放 IndexedDB、從瀏覽器送出）。
-  UI 只說「打哪個網址、key 怎麼放（Bearer／x-api-key）」，Host 放進標頭，所以 renderer 拿不到 key。
+  （`Host.aiSaveConnection` / `aiConnection` / `aiForget` / `aiRequest`；桌面版放在 SecretStore、從 main process 送出，
+  Web 版用 WebCrypto 加密放 IndexedDB、從瀏覽器送出）。UI 只說「打哪個網址、key 怎麼放（Bearer／x-api-key）」，Host 放進標頭，所以 renderer 拿不到 key。
+  每組連線綁定儲存時 Base URL 的來源：請求只能送到那個來源（不然桌面版的 main process 會變成能打任意網址的代理、key 也可能被送到別處），
+  不跟隨轉址；換到別的來源時舊的 key 會被丟掉。
   三種協定的格式在 `packages/app-shell/src/ai/protocols.ts`。
 - **自動分類**：`packages/app-shell/src/ai/classify.ts`。開關和門檻在 Workspace Doc 的 `classify`（所有成員共用）。
   筆記頁聽正文的**本地**交易，停止輸入 30 秒後送一題單選題給 Jev（每個參加的標籤一項＋「都不符合」），

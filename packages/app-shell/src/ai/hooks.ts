@@ -1,6 +1,6 @@
 // AI 的 React hooks：key 有沒有存、筆記的自動分類。
-import type { AiSlot } from '@share-doc/host-api'
-import { readClassifySettings, readLabels } from '@share-doc/model'
+import { aiOrigin, type AiConnectionInfo, type AiSlot } from '@share-doc/host-api'
+import { nodesMap, readClassifySettings, readLabels } from '@share-doc/model'
 import { useCallback, useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import type * as Y from 'yjs'
@@ -8,19 +8,41 @@ import { useHost } from '../host-context'
 import { AUTO_DELAY_MS, classifyNote } from './classify'
 import { useAiSettings } from './settings'
 
-/** 每組 key 有沒有存（所有元件共用一份，存了或刪了之後大家一起更新）。 */
-const useKeyState = create<{ has: Partial<Record<AiSlot, boolean>>; set(slot: AiSlot, v: boolean): void }>((set) => ({
-  has: {},
-  set: (slot, v) => set((s) => ({ has: { ...s.has, [slot]: v } })),
+/** 每組儲存的連線（所有元件共用一份，儲存或刪掉之後大家一起更新）。undefined = 還沒讀到。 */
+const useConnState = create<{ conn: Partial<Record<AiSlot, AiConnectionInfo | null>>; set(slot: AiSlot, v: AiConnectionInfo | null): void }>((set) => ({
+  conn: {},
+  set: (slot, v) => set((s) => ({ conn: { ...s.conn, [slot]: v } })),
 }))
 
-export function useAiKey(slot: AiSlot) {
+export function useAiConnection(slot: AiSlot) {
   const { host } = useHost()
-  const has = useKeyState((s) => s.has[slot] ?? null)
-  const setHas = useKeyState((s) => s.set)
-  const refresh = useCallback(() => void host.aiHasKey(slot).then((v) => setHas(slot, v), () => setHas(slot, false)), [host, slot, setHas])
+  const conn = useConnState((s) => s.conn[slot])
+  const setConn = useConnState((s) => s.set)
+  const refresh = useCallback(() => void host.aiConnection(slot).then((v) => setConn(slot, v), () => setConn(slot, null)), [host, slot, setConn])
   useEffect(refresh, [refresh])
-  return { has, refresh }
+  return { conn, refresh, setConn: (v: AiConnectionInfo | null) => setConn(slot, v) }
+}
+
+const originOf = (baseUrl: string) => {
+  try {
+    return aiOrigin(baseUrl)
+  } catch {
+    return ''
+  }
+}
+
+/** 連線的狀態：`none` 還沒儲存、`stale` Base URL 換了來源（要重新儲存）、`ready` 可以用。 */
+export function connectionState(conn: AiConnectionInfo | null | undefined, baseUrl: string): 'none' | 'stale' | 'ready' {
+  if (!conn) return 'none'
+  return conn.origin === originOf(baseUrl) ? 'ready' : 'stale'
+}
+
+/** 決策模型能不能用（儲存了目前 Base URL 的連線、有 key）。null = 還沒讀到。 */
+export function useDecisionReady(): boolean | null {
+  const { conn } = useAiConnection('decision')
+  const baseUrl = useAiSettings((s) => s.decision.baseUrl)
+  if (conn === undefined) return null
+  return connectionState(conn, baseUrl) === 'ready' && !!conn?.hasKey
 }
 
 /** 自動分類停止輸入多久後觸發（E2E 用 localStorage 的 `sd:classify-delay-ms` 縮短）。 */
@@ -35,7 +57,7 @@ function autoDelay(): number {
  */
 export function useAutoClassify(ws: Y.Doc, nodeId: string, noteDoc: Y.Doc | null, readOnly: boolean) {
   const { host } = useHost()
-  const { has } = useAiKey('decision')
+  const has = useDecisionReady()
   const decision = useAiSettings((s) => s.decision)
   const latest = useRef(decision)
   latest.current = decision
@@ -53,16 +75,30 @@ export function useAutoClassify(ws: Y.Doc, nodeId: string, noteDoc: Y.Doc | null
         (e) => console.warn('[classify] 自動分類失敗', e),
       )
     }
-    const onChange = (_e: Y.YTextEvent, tr: Y.Transaction) => {
-      if (!tr.local) return
+    const schedule = () => {
       if (timer) clearTimeout(timer)
       timer = setTimeout(run, autoDelay())
     }
+    const onChange = (_e: Y.YTextEvent, tr: Y.Transaction) => {
+      if (tr.local) schedule()
+    }
+    // 標題也算內容（送出的是標題＋正文）
+    const node = nodesMap(ws).get(nodeId)
+    const onNode = (e: Y.YMapEvent<unknown>, tr: Y.Transaction) => {
+      if (tr.local && e.keysChanged.has('title')) schedule()
+    }
     text.observe(onChange)
+    node?.observe(onNode)
     return () => {
       alive = false
       text.unobserve(onChange)
-      if (timer) clearTimeout(timer)
+      node?.unobserve(onNode)
+      // 還在等（剛編輯完就換到別篇、關掉頁面）：馬上送，不然這次的編輯就不會被分類。
+      // classifyNote 在送出之前就把內容讀好了，之後文件被釋放也沒關係
+      if (timer) {
+        clearTimeout(timer)
+        run()
+      }
     }
   }, [host, ws, nodeId, noteDoc, readOnly, has])
 }

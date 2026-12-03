@@ -889,8 +889,6 @@
     "keyPlaceholder": "貼上 API key",
     "keyOptional": "貼上 API key（本機自架不需要可以留空）",
     "keySaved": "已儲存（輸入新的會取代）",
-    "keySavedStatus": "這台裝置已經存了 key",
-    "keyNotSaved": "這台裝置還沒有存 key",
     "keyDelete": "刪除 key",
     "keyStoredDesktop": "key 只存在這台裝置（系統鑰匙圈加密），不會同步給其他成員，也不會進匯出。",
     "keyStoredWeb": "key 只存在這個瀏覽器（加密後放在網站資料裡），不會同步給其他成員，也不會進匯出。",
@@ -907,13 +905,18 @@
     "provider": "服務",
     "jev": "Jev（TypeSafe）",
     "pinHint": "建議釘住版本（例如 jev-1.14.0），不要用 jev-latest：自動套用的門檻是對著某一版調的，換版本後可能要重新調。",
-    "advanced": "進階"
+    "advanced": "進階",
+    "saveConnection": "儲存連線",
+    "connNone": "還沒儲存連線：填好 Base URL（和 key）後按「儲存連線」",
+    "connStale": "Base URL 換了，目前儲存的是 {{origin}}：按「儲存連線」改用新的位址（換到別的網域時 key 要重新輸入，舊的 key 不會被送到新的位址）",
+    "connReady": "已儲存連線：{{origin}}（有 key，只會送到這個位址）",
+    "connReadyNoKey": "已儲存連線：{{origin}}（沒有 key）"
   },
   "classify": {
     "title": "自動分類",
     "enable": "自動分類筆記",
     "enableHint": "寫完筆記停下來一會兒，用決策模型判斷它屬於哪個標籤。只分類自己編輯的筆記，不會搬動筆記。整個工作區共用這個設定，實際送出的是有設定決策模型 key 的裝置。",
-    "noKey": "這台裝置還沒有設定決策模型（Jev）的 key，不會自動分類；手動貼標籤照常能用。",
+    "noKey": "這台裝置還沒有設定決策模型（Jev）的連線和 key，不會自動分類；手動貼標籤照常能用。",
     "openAi": "到「AI › 決策模型」設定",
     "threshold": "自動套用門檻",
     "thresholdHint": "信心高於這個值直接貼上標籤，低於只顯示成建議，點一下才接受。",
@@ -934,6 +937,8 @@
     "suggested": "建議「{{name}}」（信心 {{confidence}}%），在標題下方接受或關掉",
     "noMatch": "沒有符合的標籤",
     "failed": "分類失敗：{{message}}",
-    "busy": "這篇正在分類，稍後再試"
+    "busy": "這篇正在分類，稍後再試",
+    "checking": "檢查中：{{checked}} / {{total}} 篇",
+    "cancel": "停止"
   }
 }
