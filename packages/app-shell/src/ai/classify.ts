@@ -1,0 +1,155 @@
+// 筆記自動分類：把筆記（標題＋正文）和參加自動分類的標籤送給決策模型（Jev）問一題單選題，
+// 結果用 model 的 applyClassification 寫回工作區文件（門檻以上直接貼、以下當建議）。規格見 docs/settings-and-ai-spec.md §3.3–§3.6。
+//
+// - 只有設了決策模型 key、開著 App、可以編輯的裝置會跑；結果寫在工作區文件，其他成員照樣看得到。
+// - 送之前看節點上的 `classified`：正文雜湊、模型版本、標籤清單版本都一樣就跳過，兩個成員都有 key 時不會重複送。
+// - 自動觸發只對「自己剛編輯過的筆記」（useAutoClassify 只聽本機的編輯）。
+import type { DocRegistry, Host } from '@share-doc/host-api'
+import {
+  applyClassification, contentHash, labelsRevision, needsClassification, NONE_CHOICE, readClassifySettings, readLabels, readNodeLabels, readTree,
+  type ClassificationOutcome, type Label,
+} from '@share-doc/model'
+import type * as Y from 'yjs'
+import { decideChoice } from './client'
+import { MAX_CHOICES, type ChoiceQuestion, type DecisionTarget } from './protocols'
+
+/** 正文太短不跑（字元數，不含空白）。 */
+export const MIN_CONTENT_CHARS = 50
+/** 送出的內容最多幾個字元：Jev 預設每次請求上限 64k tokens，中文大約一字一 token，留空間給選項說明。 */
+export const MAX_STATE_CHARS = 30_000
+/** 停止輸入多久之後自動分類（毫秒）。 */
+export const AUTO_DELAY_MS = 30_000
+/** Jev 的價格（每百萬輸入 tokens 的美元；輸出免費）。只用來估算，以官方價格為準。 */
+export const JEV_USD_PER_MTOK = 0.042
+
+export function autoLabels(labels: readonly Label[]): Label[] {
+  return labels.filter((l) => l.auto).slice(0, MAX_CHOICES - 1)
+}
+
+/** 要送的內容：標題＋正文，太長就截斷。 */
+export function noteContent(title: string, body: string): { text: string; truncated: boolean } {
+  const full = title.trim() ? `# ${title.trim()}\n\n${body}` : body
+  return full.length > MAX_STATE_CHARS ? { text: full.slice(0, MAX_STATE_CHARS), truncated: true } : { text: full, truncated: false }
+}
+
+export function longEnough(body: string): boolean {
+  return body.replace(/\s+/g, '').length >= MIN_CONTENT_CHARS
+}
+
+/** 單選題：每個參加自動分類的標籤一項（鍵是標籤 ID，說明是「名稱：說明」），再加上固定的「都不符合」。 */
+export function buildQuestion(content: string, labels: readonly Label[]): ChoiceQuestion | null {
+  const choices: Record<string, string> = {}
+  for (const l of autoLabels(labels)) choices[l.id] = l.description.trim() ? `${l.name}: ${l.description.trim()}` : l.name
+  if (!Object.keys(choices).length) return null
+  choices[NONE_CHOICE] = 'None of the above: the note does not clearly belong to any of the other labels'
+  return { state: content, instructions: 'Which label best describes this note? Pick "none" unless one label clearly fits.', choices }
+}
+
+/** 估算 tokens（中文大約一字一 token、英文大約四個字元一 token，取保守的一字一 token）。 */
+export const estimateTokens = (chars: number) => chars
+
+/** `busy`：這篇正在分類（上一次還沒回來），呼叫端晚一點再試，不然最新的內容會漏掉。 */
+export type ClassifyResult = { outcome: ClassificationOutcome | 'unchanged' | 'too-short' | 'no-labels' | 'busy'; label?: string; confidence?: number }
+
+const inFlight = new Set<string>()
+
+/**
+ * 分類一篇筆記。`force` = 內容沒變也重新送（手動的「重新分類」）。
+ * 失敗時丟出錯誤（訊息給使用者看）。
+ */
+export async function classifyNote(
+  host: Host,
+  ws: Y.Doc,
+  nodeId: string,
+  noteDoc: Y.Doc,
+  decision: DecisionTarget,
+  opts: { force?: boolean } = {},
+): Promise<ClassifyResult> {
+  const node = readTree(ws).get(nodeId)
+  if (!node || node.kind !== 'note') return { outcome: 'skipped' }
+  const body = noteDoc.getText('body').toString()
+  if (!longEnough(body)) return { outcome: 'too-short' }
+  const labels = readLabels(ws)
+  const { text } = noteContent(node.title, body)
+  const question = buildQuestion(text, labels)
+  if (!question) return { outcome: 'no-labels' }
+  const hash = contentHash(text)
+  const rev = labelsRevision(labels)
+  const mark = readNodeLabels(ws, nodeId).classified
+  if (!opts.force && !needsClassification(mark, hash, decision.model, rev)) return { outcome: 'unchanged' }
+  if (inFlight.has(nodeId)) return { outcome: 'busy' }
+  inFlight.add(nodeId)
+  try {
+    const answer = await decideChoice(host, decision, question)
+    // 送出去的期間標籤清單可能被改了：applyClassification 會忽略已經不在的標籤
+    const outcome = applyClassification(ws, nodeId, answer, { threshold: readClassifySettings(ws).threshold, mark: { hash, model: decision.model, rev } })
+    return { outcome, label: labels.find((l) => l.id === answer.choice)?.name, confidence: answer.confidence }
+  } finally {
+    inFlight.delete(nodeId)
+  }
+}
+
+export interface BatchPlan {
+  /** 要送的筆記 ID。 */
+  ids: string[]
+  /** 估計的輸入字元數。 */
+  chars: number
+}
+
+/** 「分類需要分類的筆記」：找出內容、模型、標籤清單跟上次不一樣的筆記（`force` = 全部重新分類），估計 tokens。 */
+export async function planBatch(registry: DocRegistry, ws: Y.Doc, model: string, force: boolean): Promise<BatchPlan> {
+  const labels = readLabels(ws)
+  const rev = labelsRevision(labels)
+  const extra = Object.values(buildQuestion('', labels)?.choices ?? {}).join('').length
+  const tree = readTree(ws)
+  const plan: BatchPlan = { ids: [], chars: 0 }
+  for (const n of tree.values()) {
+    if (n.kind !== 'note' || n.trashed) continue
+    const doc = await registry.acquire(n.id)
+    try {
+      const body = doc.getText('body').toString()
+      if (!longEnough(body)) continue
+      const { text } = noteContent(n.title, body)
+      if (!force && !needsClassification(readNodeLabels(ws, n.id).classified, contentHash(text), model, rev)) continue
+      plan.ids.push(n.id)
+      plan.chars += text.length + extra
+    } finally {
+      registry.release(n.id)
+    }
+  }
+  return plan
+}
+
+/** 依序分類（同時最多 `concurrency` 篇）；每篇做完呼叫 onProgress。單篇失敗不會中斷整批，最後回傳失敗的訊息。 */
+export async function runBatch(
+  host: Host,
+  registry: DocRegistry,
+  ws: Y.Doc,
+  ids: readonly string[],
+  decision: DecisionTarget,
+  opts: { force?: boolean; concurrency?: number; onProgress?: (done: number, failed: number) => void; signal?: { cancelled: boolean } } = {},
+): Promise<{ done: number; failed: number; errors: string[] }> {
+  let next = 0
+  let done = 0
+  let failed = 0
+  const errors: string[] = []
+  const worker = async () => {
+    while (next < ids.length && !opts.signal?.cancelled) {
+      const id = ids[next++]!
+      const doc = await registry.acquire(id)
+      try {
+        // 正在自動分類的那篇：等它回來再送（批次的內容可能比較新）
+        while ((await classifyNote(host, ws, id, doc, decision, { force: opts.force })).outcome === 'busy') await new Promise((r) => setTimeout(r, 500))
+        done++
+      } catch (e) {
+        failed++
+        if (errors.length < 5) errors.push(e instanceof Error ? e.message : String(e))
+      } finally {
+        registry.release(id)
+        opts.onProgress?.(done, failed)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? 2) }, worker))
+  return { done, failed, errors }
+}

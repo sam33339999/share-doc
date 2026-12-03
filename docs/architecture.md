@@ -264,6 +264,24 @@
   「我的任務」預設只列 `@` 到我的名字（人員名稱、帳號名稱）的；打勾時打開那份文件，用整行內容找回那一行改成 `[x]`（先找整行一樣的，再找內容一樣的）。
 - 「我的任務」頁的網址是 `#/<工作區>/:tasks`（`:` 不會出現在節點 ID 裡）。
 
+## 4.7 標籤、AI 連線、自動分類（2026-12-04）
+
+規格：[settings-and-ai-spec.md](settings-and-ai-spec.md)。
+
+- **標籤**：清單在 Workspace Doc 的 `labels`（`name`、`description`、`color`、`order`、`auto`）；筆記貼了哪些放在檔案樹節點上
+  （`labels: Y.Map<標籤 ID, 'user' | 'auto'>`，另有 `suggested`、`dismissed`、`classified`），不用打開筆記本身的文件就讀得到。
+  刪掉的標籤在讀取時忽略（跟人員一樣）。匯出放在 manifest（第 5 版）；`suggested`、`dismissed`、`classified` 不匯出。
+  TS 在 `packages/model/src/labels.ts`，Rust 在 `crates/core/src/labels.rs`。
+- **AI 連線**：設定（協定、Base URL、模型）存在這台裝置的 localStorage（`sd:ai`），key 由 Host 保管
+  （`Host.aiSetKey` / `aiHasKey` / `aiRequest`；桌面版放在 SecretStore、從 main process 送出，Web 版用 WebCrypto 加密放 IndexedDB、從瀏覽器送出）。
+  UI 只說「打哪個網址、key 怎麼放（Bearer／x-api-key）」，Host 放進標頭，所以 renderer 拿不到 key。
+  三種協定的格式在 `packages/app-shell/src/ai/protocols.ts`。
+- **自動分類**：`packages/app-shell/src/ai/classify.ts`。開關和門檻在 Workspace Doc 的 `classify`（所有成員共用）。
+  筆記頁聽正文的**本地**交易，停止輸入 30 秒後送一題單選題給 Jev（每個參加的標籤一項＋「都不符合」），
+  結果用 `applyClassification` 寫回：信心 ≥ 門檻直接貼、低於當建議；拿掉過的不再貼。
+  送之前比對 `classified` 的正文雜湊、模型版本、標籤清單版本，一樣就不送（多個成員都有 key 時不重複送）；
+  同一篇正在送時回報 `busy`，呼叫端稍後再試，最新的內容才不會漏掉。
+
 ## 5. 同步
 
 - 協定：以 y-sync 為基礎（用 state vector 算出差異），走 WebSocket，另有 awareness（游標、在線狀態）。
