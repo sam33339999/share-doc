@@ -61,6 +61,9 @@ export function useAutoClassify(ws: Y.Doc, nodeId: string, noteDoc: Y.Doc | null
   const decision = useAiSettings((s) => s.decision)
   const latest = useRef(decision)
   latest.current = decision
+  // 清理函式在輸入改變時也會執行：用最新的值判斷還能不能送（例如權限剛被改成唯讀、key 剛被刪掉就不送）
+  const allowed = useRef(false)
+  allowed.current = !readOnly && !!has
   useEffect(() => {
     if (!noteDoc || readOnly || !has) return
     const text = noteDoc.getText('body')
@@ -97,7 +100,7 @@ export function useAutoClassify(ws: Y.Doc, nodeId: string, noteDoc: Y.Doc | null
       // classifyNote 在送出之前就把內容讀好了，之後文件被釋放也沒關係
       if (timer) {
         clearTimeout(timer)
-        run()
+        if (allowed.current) run()
       }
     }
   }, [host, ws, nodeId, noteDoc, readOnly, has])
