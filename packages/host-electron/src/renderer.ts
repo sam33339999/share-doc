@@ -1,6 +1,6 @@
 // renderer 端的 Host 實作：所有呼叫都經過 preload 的 sdBridge。
 import type {
-  Backlink, OpenTask, Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
+  AiResponse, Backlink, OpenTask, Blob, BlobGcReport, BlobRef, BlobStatus, E2eeAccountStatus, ExportedFile, FormulaCheck, GifInfo, GifThumbsMeta, GitHubConfig, GitHubPushResult, Host, ImportReport,
   RelayResult, RelaySharedNode, RelayUser, SearchHit, SyncConfig, SyncStatus, Version, VersionMeta, ViewResult, WorkspaceInfo,
 } from '@share-doc/host-api'
 
@@ -97,6 +97,9 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     e2eeRestore: (url, code) => call<RelayResult<null>>('e2eeRestore', url, code),
     e2eeEnable: () => call<RelayResult<null>>('e2eeEnable'),
     e2eeTokenKey: (url, tokenId) => call<RelayResult<string>>('e2eeTokenKey', url, tokenId),
+    aiHasKey: (slot) => call<boolean>('aiHasKey', slot),
+    aiSetKey: (slot, key) => call<void>('aiSetKey', slot, key),
+    aiRequest: (req) => call<AiResponse>('aiRequest', req),
     exportFiles: () => call<ExportedFile[]>('exportFiles'),
     exportWorkspace: () => call<{ location: string; files: number } | null>('exportWorkspace'),
     importWorkspace: (input) => call<{ workspace: WorkspaceInfo; report: ImportReport } | null>('importWorkspace', input),

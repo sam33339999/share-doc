@@ -1,5 +1,5 @@
 // main process 端的 IPC 分派：只允許白名單裡的方法，參數型別在這裡檢查。
-import { parseRoute, type ExportedFile } from '@share-doc/host-api'
+import { isAiSlot, parseRoute, validateAiRequest, type AiSlot, type ExportedFile } from '@share-doc/host-api'
 import { DesktopBackend } from './backend'
 
 /** 需要使用者互動的部分（選資料夾）。Electron 用 dialog，測試時直接給路徑。 */
@@ -30,6 +30,11 @@ function num(v: unknown, name: string): number {
 
 function bytes(v: unknown, name: string): Uint8Array {
   if (!(v instanceof Uint8Array)) throw new TypeError(`${name} 必須是 Uint8Array`)
+  return v
+}
+
+function slot(v: unknown): AiSlot {
+  if (!isAiSlot(v)) throw new TypeError('slot 不對')
   return v
 }
 
@@ -209,6 +214,12 @@ export async function dispatch(backend: DesktopBackend, method: string, args: un
       return backend.gifFrame(str(args[0], 'blobId'), num(args[1], 'index'))
     case 'gifThumbnails':
       return backend.gifThumbnails(str(args[0], 'blobId'), num(args[1], 'max'), num(args[2], 'height'))
+    case 'aiHasKey':
+      return backend.aiHasKey(slot(args[0]))
+    case 'aiSetKey':
+      return backend.aiSetKey(slot(args[0]), args[1] === null ? null : str(args[1], 'key'))
+    case 'aiRequest':
+      return backend.aiRequest(validateAiRequest(args[0]))
     case 'checkFormula':
       return backend.checkFormula(str(args[0], 'dbId'), str(args[1], 'expression'))
     default:

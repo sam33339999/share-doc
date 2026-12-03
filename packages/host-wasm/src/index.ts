@@ -5,7 +5,7 @@ import {
   type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
 } from '@share-doc/sync-client'
 import {
-  BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  aiKeyName, performAiRequest, BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type OpenTask, type RelayResult, type RelaySharedNode, type SearchHit, type Version, type VersionMeta, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
@@ -515,7 +515,9 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
   })
   /** 測試（沒有 localStorage）時待處理的分享連結放這裡。 */
   const memLinks = new Map<string, string>()
-  const e2eeAccounts = new E2eeAccounts(accounts, wasmCrypto, opts.keys ?? webCryptoKeyStore(prefix))
+  // 機密（E2EE 私鑰、AI 的 API key）：WebCrypto 加密後放 IndexedDB
+  const keys = opts.keys ?? webCryptoKeyStore(prefix)
+  const e2eeAccounts = new E2eeAccounts(accounts, wasmCrypto, keys)
   let e2ee: E2eeSession | null = null
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   const persistE2ee = () => {
@@ -903,6 +905,11 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
 
   const host: Host = {
     platform: 'web',
+    aiHasKey: async (slot) => !!(await keys.get(aiKeyName(slot))),
+    aiSetKey: async (slot, key) => {
+      await keys.set(aiKeyName(slot), key?.trim() ? key.trim() : null)
+    },
+    aiRequest: async (req) => performAiRequest(req, await keys.get(aiKeyName(req.slot))),
     openWindow: async (hash) => {
       if (!parseRoute(hash)) throw new Error(`不是路由：${hash}`)
       window.open(`${location.origin}${location.pathname}${location.search}${hash}`, '_blank', 'noopener')
