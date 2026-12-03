@@ -112,6 +112,7 @@ test('人員欄位、list 函式、篩選；設定頁改名和刪除人員', asy
 
   // 設定頁：改名、刪除人員
   await page.getByTestId('open-settings').click()
+  await page.getByTestId('settings-nav-workspace').click()
   const names = page.getByTestId('people-name')
   await expect(names).toHaveCount(2)
   await names.nth(1).fill('小明明') // 依名稱排序：Amy、小明

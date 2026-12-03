@@ -302,7 +302,7 @@
   },
   "settings": {
     "title": "設定",
-    "description": "外觀、共編和 App 資訊",
+    "description": "個人化、帳號、工作區和 App 資訊",
     "appearance": "外觀",
     "collab": "共編",
     "displayName": "顯示名稱",
@@ -319,7 +319,26 @@
     "peopleHint": "資料庫的「人員」欄位從這裡選人。改名會套用到所有資料列；刪除後，資料列裡的這個人會消失。",
     "noPeopleYet": "還沒有人員。在資料庫的人員欄位裡打名字就會新增。",
     "deletePerson": "刪除",
-    "personName": "名稱"
+    "personName": "名稱",
+    "groups": {
+      "device": "這台裝置",
+      "account": "帳號",
+      "workspace": "工作區"
+    },
+    "sections": {
+      "personal": "個人化",
+      "account": "帳號",
+      "workspace": "工作區",
+      "about": "關於"
+    },
+    "tabs": {
+      "appearance": "外觀",
+      "identity": "共編身分",
+      "profile": "登入資訊",
+      "tokens": "存取 token",
+      "invite": "註冊邀請",
+      "people": "人員"
+    }
   },
   "presence": {
     "guest": "訪客 {{tag}}",

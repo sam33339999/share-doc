@@ -32,8 +32,12 @@ test('設定頁：版本號、平台、切換主題', async ({ page }) => {
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
   await page.getByTestId('open-settings').click()
   const dialog = page.getByTestId('settings-dialog')
+  await dialog.getByTestId('settings-nav-about').click()
   await expect(dialog.getByTestId('app-version')).toHaveText(`v${version}`)
   await expect(dialog.getByTestId('app-platform')).toHaveText('Web 版')
+  // 左側大項目、右側 tab：換到「個人化 › 外觀」
+  await dialog.getByTestId('settings-nav-personal').click()
+  await dialog.getByTestId('settings-tab-appearance').click()
   await dialog.getByTestId('settings-theme-dark').click()
   await expect(page.locator('html')).toHaveClass(/\bdark\b/)
   await expect(dialog.getByTestId('settings-theme-dark')).toHaveAttribute('aria-checked', 'true')

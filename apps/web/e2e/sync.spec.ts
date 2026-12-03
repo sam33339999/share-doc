@@ -141,6 +141,8 @@ test('共編游標：兩個瀏覽器打開同一篇，看得到對方的頭像�
   await b.goto('/')
 
   await a.getByTestId('open-settings').click()
+  await a.getByTestId('settings-nav-personal').click()
+  await a.getByTestId('settings-tab-identity').click()
   await a.getByTestId('settings-display-name').fill('Alice')
   await a.keyboard.press('Escape')
   await a.getByTestId('new-note').click()

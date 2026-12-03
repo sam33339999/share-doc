@@ -302,7 +302,7 @@
   },
   "settings": {
     "title": "Settings",
-    "description": "Appearance, collaboration and app info",
+    "description": "Personalization, account, workspace and app info",
     "appearance": "Appearance",
     "collab": "Collaboration",
     "displayName": "Display name",
@@ -319,7 +319,26 @@
     "peopleHint": "Person properties pick from this list. Renaming applies to every row; deleting removes the person from rows.",
     "noPeopleYet": "No people yet. Type a name in a person property to add one.",
     "deletePerson": "Delete",
-    "personName": "Name"
+    "personName": "Name",
+    "groups": {
+      "device": "This device",
+      "account": "Account",
+      "workspace": "Workspace"
+    },
+    "sections": {
+      "personal": "Personal",
+      "account": "Account",
+      "workspace": "Workspace",
+      "about": "About"
+    },
+    "tabs": {
+      "appearance": "Appearance",
+      "identity": "Collaboration",
+      "profile": "Sign-in",
+      "tokens": "Access tokens",
+      "invite": "Invites",
+      "people": "People"
+    }
   },
   "presence": {
     "guest": "Guest {{tag}}",

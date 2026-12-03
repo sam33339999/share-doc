@@ -105,7 +105,10 @@ test('設定頁：建立和撤銷個人存取 token；登出後要重新登入�
 
   await a.page.getByTestId('open-settings').click()
   const settings = a.page.getByTestId('settings-dialog')
+  await settings.getByTestId('settings-nav-account').click()
+  await settings.getByTestId('settings-tab-profile').click()
   await expect(settings.getByTestId('account-email')).toHaveText(me.email)
+  await settings.getByTestId('settings-tab-tokens').click()
   await settings.getByTestId('token-label').fill('Claude MCP')
   await settings.getByTestId('token-create').click()
   await expect(settings.getByTestId('token-value')).toHaveText(/^sd_/)
@@ -114,6 +117,7 @@ test('設定頁：建立和撤銷個人存取 token；登出後要重新登入�
   await expect(settings.getByTestId('token-row')).toHaveCount(0)
 
   // 登出：同步停下來，同步對話框要求登入；登入後自動恢復
+  await settings.getByTestId('settings-tab-profile').click()
   await settings.getByTestId('account-logout').click()
   await expect(syncStatus(a.page)).toHaveAttribute('data-state', 'error')
   await a.page.keyboard.press('Escape')

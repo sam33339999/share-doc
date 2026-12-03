@@ -45,6 +45,8 @@ test('文字格式：選取後用工具列和快捷鍵改粗體、顏色、螢�
 
   // 深色主題：選單上的顏色換成比較亮的
   await page.getByTestId('open-settings').click()
+  await page.getByTestId('settings-nav-personal').click()
+  await page.getByTestId('settings-tab-appearance').click()
   await page.getByTestId('settings-theme-dark').click()
   await page.keyboard.press('Escape')
   expect(await preview.locator('span.sd-color').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(223, 84, 82)')

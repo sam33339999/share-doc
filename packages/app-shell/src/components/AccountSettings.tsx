@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
 import { AuthForm, inviteLink, relayApi, useRelayUser } from './RelayAccount'
+import { SettingsTabs } from './SettingsTabs'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -37,23 +38,37 @@ export function AccountSettings() {
   if (config === undefined || user === undefined) return null
   if (!config) return <p className="text-sm text-muted-foreground">{t('account.notSynced')}</p>
   if (!user) return <AuthForm url={config.url} onDone={refresh} />
+  // 註冊邀請只有管理員看得到
+  const tabs: ('profile' | 'tokens' | 'invite')[] = user.isAdmin ? ['profile', 'tokens', 'invite'] : ['profile', 'tokens']
   return (
     <div className="flex flex-col gap-4 text-sm" data-testid="account-settings">
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="truncate">{user.name}</div>
-          <div className="truncate text-xs text-muted-foreground" data-testid="account-email">
-            {user.email}
-          </div>
-        </div>
-        <Button size="sm" variant="ghost" onClick={() => void host.relayLogout(config.url).then(refresh)} data-testid="account-logout">
-          <LogOut />
-          {t('account.logout')}
-        </Button>
-      </div>
-      <Tokens url={config.url} />
-      <ChangePassword url={config.url} />
-      {user.isAdmin && <AdminInvite url={config.url} />}
+      <SettingsTabs tabs={tabs}>
+        {(tab) =>
+          tab === 'profile' ? (
+            <>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate">{user.name}</div>
+                  <div className="truncate text-xs text-muted-foreground" data-testid="account-email">
+                    {user.email}
+                  </div>
+                </div>
+              </div>
+              <ChangePassword url={config.url} />
+              <div className="border-t pt-3">
+                <Button size="sm" variant="ghost" onClick={() => void host.relayLogout(config.url).then(refresh)} data-testid="account-logout">
+                  <LogOut />
+                  {t('account.logout')}
+                </Button>
+              </div>
+            </>
+          ) : tab === 'tokens' ? (
+            <Tokens url={config.url} />
+          ) : (
+            <AdminInvite url={config.url} />
+          )
+        }
+      </SettingsTabs>
     </div>
   )
 }
