@@ -69,8 +69,16 @@ test('AI 設定：生成模型的 key、抓模型清單、測試連線（OpenAI 
 
   // OpenAI 相容（預設）：換成假的伺服器
   await panel.getByTestId('ai-generative-base-url').fill(`${base}/v1`)
-  await expect(panel.getByTestId('ai-generative-key-status')).toHaveAttribute('data-saved', 'false')
-  // 沒有 key：伺服器拒絕，顯示它的錯誤
+  const status = panel.getByTestId('ai-generative-key-status')
+  await expect(status).toHaveAttribute('data-state', 'none')
+  // 還沒儲存連線：Host 不送出
+  await panel.getByTestId('ai-generative-models').click()
+  await expect(panel).toContainText('還沒儲存連線')
+  expect(seen).toHaveLength(0)
+  // 儲存連線但沒有 key：伺服器拒絕，顯示它的錯誤
+  await panel.getByTestId('ai-generative-key-save').click()
+  await expect(status).toHaveAttribute('data-state', 'ready')
+  await expect(status).toHaveAttribute('data-saved', 'false')
   await panel.getByTestId('ai-generative-models').click()
   await expect(panel).toContainText('HTTP 401：invalid api key')
 
@@ -102,6 +110,18 @@ test('AI 設定：生成模型的 key、抓模型清單、測試連線（OpenAI 
   // renderer 拿不到 key：頁面上沒有任何地方有它
   expect(await page.content()).not.toContain('sk-good')
 
+  // Base URL 換到別的來源：還沒重新儲存前不會送出，key 不會被帶過去
+  const other = base.replace('127.0.0.1', 'localhost')
+  await panel.getByTestId('ai-generative-base-url').fill(other)
+  await expect(status).toHaveAttribute('data-state', 'stale')
+  const before = seen.length
+  await panel.getByTestId('ai-generative-test').click()
+  await expect(panel.getByTestId('ai-generative-test-result')).toHaveAttribute('data-ok', 'false')
+  await expect(panel.getByTestId('ai-generative-test-result')).toContainText('還沒儲存連線')
+  expect(seen).toHaveLength(before)
+  await panel.getByTestId('ai-generative-base-url').fill(base)
+  await expect(status).toHaveAttribute('data-saved', 'true')
+
   // 設定存在這台裝置：關掉再打開還在
   await page.keyboard.press('Escape')
   await page.getByTestId('open-settings').click()
@@ -110,5 +130,5 @@ test('AI 設定：生成模型的 key、抓模型清單、測試連線（OpenAI 
 
   // 刪掉 key
   await settings.getByTestId('ai-generative-key-delete').click()
-  await expect(settings.getByTestId('ai-generative-key-status')).toHaveAttribute('data-saved', 'false')
+  await expect(settings.getByTestId('ai-generative-key-status')).toHaveAttribute('data-state', 'none')
 })

@@ -1,4 +1,4 @@
-import type { AiRequest, AiResponse, AiSlot } from './ai'
+import type { AiConnectionInfo, AiRequest, AiResponse, AiSlot } from './ai'
 import type { Backlink } from './generated/Backlink'
 import type { FormulaCheck } from './generated/FormulaCheck'
 import type { GifInfo } from './generated/GifInfo'
@@ -192,11 +192,16 @@ export interface Host {
   importFromGitHub(input: { repo: string; branch?: string; token?: string }): Promise<{ workspace: WorkspaceInfo; report: ImportReport }>
 
   // ── AI 連線（API key 只放在 Host 端，UI 拿不到；見 ai.ts） ──
-  /** 這台裝置有沒有存這一組的 key。 */
-  aiHasKey(slot: AiSlot): Promise<boolean>
-  /** 存（或用 null 刪掉）這一組的 key。桌面版用系統鑰匙圈加密，Web 版加密後放 IndexedDB。 */
-  aiSetKey(slot: AiSlot, key: string | null): Promise<void>
-  /** 送出請求：Host 把這一組的 key 放進標頭。連不上時 status 是 0（不會丟出錯誤）。 */
+  /** 這一組儲存的連線（授權的來源、有沒有 key）；沒有儲存時是 null。 */
+  aiConnection(slot: AiSlot): Promise<AiConnectionInfo | null>
+  /**
+   * 儲存連線：授權 `baseUrl` 的來源，`key` 有值就換成新的；沒給時同一個來源保留原本的 key，換了來源就不帶 key（見 ai.ts）。
+   * 桌面版用系統鑰匙圈加密，Web 版加密後放 IndexedDB。
+   */
+  aiSaveConnection(slot: AiSlot, baseUrl: string, key: string | null): Promise<AiConnectionInfo>
+  /** 刪掉這一組的連線和 key。 */
+  aiForget(slot: AiSlot): Promise<void>
+  /** 送出請求：只能送到儲存的來源，Host 把 key 放進標頭。連不上、沒授權時 status 是 0（不會丟出錯誤）。 */
   aiRequest(req: AiRequest): Promise<AiResponse>
 
   // ── 匯出、匯入 ──

@@ -2,10 +2,11 @@
 // 筆記貼了哪些標籤放在檔案樹的節點上（`nodes.<id>`），不用打開筆記本身的文件就讀得到（側欄、分類都用得到）。
 // 規格見 docs/settings-and-ai-spec.md §3；Rust 端讀取在 crates/core/src/labels.rs（匯出、匯入）。
 //
-// 節點上的欄位：
-// - `labels: Y.Map<labelId, 'user' | 'auto'>`：貼著的標籤和來源（手動／自動分類貼的）
-// - `suggested: Y.Map<labelId, number>`：自動分類的建議（信心低於門檻），等使用者接受或關掉
-// - `dismissed: Y.Map<labelId, true>`：使用者拿掉或關掉過的標籤，自動分類不會再貼回來
+// 節點上的欄位（直接放在節點的 Y.Map，用前綴區分；不用巢狀的 Y.Map：兩個人同時第一次貼標籤時，
+// 各自建立的巢狀 Y.Map 只會留下一個，另一邊貼的就不見了）：
+// - `label:<labelId>`：`'user' | 'auto'`，貼著的標籤和來源（手動／自動分類貼的）
+// - `suggest:<labelId>`：信心值，自動分類的建議（信心低於門檻），等使用者接受或關掉
+// - `dismiss:<labelId>`：`true`，使用者拿掉或關掉過的標籤，自動分類不會再貼回來
 // - `classified: { hash, model, rev, at }`：上次自動分類的紀錄（正文雜湊、模型版本、標籤清單版本、時間），一樣就不再送
 import * as Y from 'yjs'
 import { OPTION_COLORS } from './database'
@@ -119,15 +120,9 @@ function nodeMap(doc: Y.Doc, nodeId: string): Y.Map<unknown> | null {
   return m instanceof Y.Map ? m : null
 }
 
-/** 節點上某個子 Y.Map；沒有就建立。 */
-function sub<T>(node: Y.Map<unknown>, key: string): Y.Map<T> {
-  let m = node.get(key)
-  if (!(m instanceof Y.Map)) {
-    m = new Y.Map<T>()
-    node.set(key, m)
-  }
-  return m as Y.Map<T>
-}
+export const LABEL_KEY = 'label:'
+export const SUGGEST_KEY = 'suggest:'
+export const DISMISS_KEY = 'dismiss:'
 
 /** 筆記上的標籤（已刪除的標籤會被忽略；`known` 不給就不過濾）。 */
 export function readNodeLabels(doc: Y.Doc, nodeId: string, known?: ReadonlySet<string>): NodeLabels {
@@ -135,12 +130,17 @@ export function readNodeLabels(doc: Y.Doc, nodeId: string, known?: ReadonlySet<s
   const node = nodeMap(doc, nodeId)
   if (!node) return out
   const keep = (id: string) => !known || known.has(id)
-  const labels = node.get('labels')
-  if (labels instanceof Y.Map) labels.forEach((v, id) => keep(id) && out.labels.set(id, v === 'auto' ? 'auto' : 'user'))
-  const suggested = node.get('suggested')
-  if (suggested instanceof Y.Map) suggested.forEach((v, id) => keep(id) && typeof v === 'number' && !out.labels.has(id) && out.suggested.set(id, v))
-  const dismissed = node.get('dismissed')
-  if (dismissed instanceof Y.Map) dismissed.forEach((_v, id) => out.dismissed.add(id))
+  const suggested: [string, number][] = []
+  node.forEach((v, k) => {
+    if (k.startsWith(LABEL_KEY)) {
+      const id = k.slice(LABEL_KEY.length)
+      if (keep(id)) out.labels.set(id, v === 'auto' ? 'auto' : 'user')
+    } else if (k.startsWith(SUGGEST_KEY)) {
+      const id = k.slice(SUGGEST_KEY.length)
+      if (keep(id) && typeof v === 'number') suggested.push([id, v])
+    } else if (k.startsWith(DISMISS_KEY)) out.dismissed.add(k.slice(DISMISS_KEY.length))
+  })
+  for (const [id, v] of suggested) if (!out.labels.has(id)) out.suggested.set(id, v)
   const c = node.get('classified') as Partial<ClassifiedMark> | undefined
   if (c && typeof c === 'object' && typeof c.hash === 'string')
     out.classified = { hash: c.hash, model: String(c.model ?? ''), rev: String(c.rev ?? ''), at: Number(c.at ?? 0) }
@@ -152,9 +152,9 @@ export function addNodeLabel(doc: Y.Doc, nodeId: string, labelId: string, source
   const node = nodeMap(doc, nodeId)
   if (!node) return
   doc.transact(() => {
-    sub<LabelSource>(node, 'labels').set(labelId, source)
-    ;(node.get('suggested') as Y.Map<number> | undefined)?.delete?.(labelId)
-    if (source === 'user') (node.get('dismissed') as Y.Map<true> | undefined)?.delete?.(labelId)
+    node.set(LABEL_KEY + labelId, source)
+    node.delete(SUGGEST_KEY + labelId)
+    if (source === 'user') node.delete(DISMISS_KEY + labelId)
   })
 }
 
@@ -163,9 +163,9 @@ export function removeNodeLabel(doc: Y.Doc, nodeId: string, labelId: string) {
   const node = nodeMap(doc, nodeId)
   if (!node) return
   doc.transact(() => {
-    ;(node.get('labels') as Y.Map<LabelSource> | undefined)?.delete?.(labelId)
-    ;(node.get('suggested') as Y.Map<number> | undefined)?.delete?.(labelId)
-    sub<true>(node, 'dismissed').set(labelId, true)
+    node.delete(LABEL_KEY + labelId)
+    node.delete(SUGGEST_KEY + labelId)
+    node.set(DISMISS_KEY + labelId, true)
   })
 }
 
@@ -183,8 +183,7 @@ export function dismissSuggestion(doc: Y.Doc, nodeId: string, labelId: string) {
 export function nodesWithLabel(doc: Y.Doc, labelId: string): string[] {
   const out: string[] = []
   nodesMap(doc).forEach((m, id) => {
-    const labels = m instanceof Y.Map ? m.get('labels') : null
-    if (labels instanceof Y.Map && labels.has(labelId)) out.push(id)
+    if (m instanceof Y.Map && m.has(LABEL_KEY + labelId)) out.push(id)
   })
   return out
 }
@@ -251,11 +250,11 @@ export function applyClassification(
       return
     }
     if (result.confidence >= opts.threshold) {
-      sub<LabelSource>(node, 'labels').set(id, 'auto')
-      ;(node.get('suggested') as Y.Map<number> | undefined)?.delete?.(id)
+      node.set(LABEL_KEY + id, 'auto')
+      node.delete(SUGGEST_KEY + id)
       outcome = 'applied'
     } else {
-      sub<number>(node, 'suggested').set(id, result.confidence)
+      node.set(SUGGEST_KEY + id, result.confidence)
       outcome = 'suggested'
     }
   })

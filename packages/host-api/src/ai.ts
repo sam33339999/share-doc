@@ -1,7 +1,13 @@
 // AI 連線的請求（生成模型、決策模型）。API key 只放在 Host 端：UI 送出「要打哪個網址、怎麼認證」，
 // Host 自己把 key 放進標頭再送出，UI 永遠拿不到 key。規格見 docs/settings-and-ai-spec.md §2.3。
 //
-// 桌面版在 main process 送（沒有跨來源的問題），Web 版從瀏覽器直接送（伺服器要允許跨來源）。
+// 每一組連線在 Host 端記著「授權的來源」（儲存連線時的 Base URL 的 origin）和 key：
+// - 請求只能送到授權的來源，key 也只會送到那裡。換了 Base URL 要重新儲存連線；換到別的來源時舊的 key 會被丟掉，
+//   不會被帶到新的伺服器（使用者換成第三方代理、或 renderer 被注入程式碼，都拿不到原本的 key）。
+// - 不跟隨轉址（redirect: 'error'），key 不會被轉到別的地方。
+// - 桌面版在 main process 送（沒有跨來源的限制），所以不能讓它變成能打任意網址的代理：沒授權的來源一律拒絕。
+//
+// Web 版從瀏覽器直接送（伺服器要允許跨來源）。
 
 /** 哪一組連線的 key：生成模型（OpenAI／Anthropic 相容）或決策模型（Jev）。 */
 export type AiSlot = 'generative' | 'decision'
@@ -24,18 +30,69 @@ export interface AiRequest {
   timeoutMs?: number
 }
 
-/** `status` 是 0 代表根本沒連上（網路、跨來源、逾時），`body` 是錯誤訊息。 */
+/** `status` 是 0 代表根本沒連上（網路、跨來源、逾時、來源沒授權），`body` 是錯誤訊息。 */
 export interface AiResponse {
   status: number
   body: string
 }
 
-/** 機密存放裡的 key 名稱。 */
+/** 給 UI 看的連線資訊（不含 key）。 */
+export interface AiConnectionInfo {
+  /** 授權的來源（例如 `https://api.typesafe.ai`）。 */
+  origin: string
+  hasKey: boolean
+}
+
+/** Host 端存的連線（機密存放裡是 JSON）。 */
+export interface StoredAiConnection {
+  origin: string
+  key: string
+}
+
+/** 機密存放裡的名稱。 */
 export const aiKeyName = (slot: AiSlot) => `ai-key:${slot}`
+
+/** Base URL 的來源（只接受 http、https）；不合法時丟出錯誤。 */
+export function aiOrigin(baseUrl: string): string {
+  let u: URL
+  try {
+    u = new URL(baseUrl.trim())
+  } catch {
+    throw new TypeError(`不是網址：${baseUrl}`)
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new TypeError('網址要以 http:// 或 https:// 開頭')
+  return u.origin
+}
+
+export function decodeAiConnection(raw: string | null): StoredAiConnection | null {
+  if (!raw) return null
+  try {
+    const j = JSON.parse(raw) as Partial<StoredAiConnection>
+    return typeof j.origin === 'string' && typeof j.key === 'string' ? { origin: j.origin, key: j.key } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 儲存連線：`key` 有值就換成新的；沒給（null 或空白）時，同一個來源保留原本的 key，換了來源就不帶 key
+ * （舊的 key 不能被送到新的伺服器）。
+ */
+export function nextAiConnection(prev: StoredAiConnection | null, baseUrl: string, key: string | null): StoredAiConnection {
+  const origin = aiOrigin(baseUrl)
+  const k = key?.trim() ?? ''
+  if (k) return { origin, key: k }
+  return { origin, key: prev && prev.origin === origin ? prev.key : '' }
+}
+
+export const aiConnectionInfo = (c: StoredAiConnection | null): AiConnectionInfo | null => (c ? { origin: c.origin, hasKey: !!c.key } : null)
 
 export function isAiSlot(v: unknown): v is AiSlot {
   return v === 'generative' || v === 'decision'
 }
+
+/** 請求的來源跟儲存的連線不一樣（UI 依這個字串提示「先儲存連線」）。 */
+export const NOT_AUTHORIZED = '這個位址還沒儲存連線：請先在設定按「儲存連線」'
 
 const DEFAULT_TIMEOUT = 30_000
 const MAX_TIMEOUT = 120_000
@@ -68,9 +125,11 @@ export function validateAiRequest(r: unknown): AiRequest {
   return { slot: x.slot, url: u.toString(), method: x.method, auth: x.auth, headers, body: x.body, timeoutMs }
 }
 
-/** 送出請求（Host 共用）：把 key 放進標頭。不會丟出錯誤：連不上時回傳 status 0。 */
-export async function performAiRequest(req: AiRequest, key: string | null, fetchImpl: typeof fetch = fetch): Promise<AiResponse> {
+/** 送出請求（Host 共用）：只送到授權的來源，把 key 放進標頭。不會丟出錯誤：連不上、沒授權時回傳 status 0。 */
+export async function performAiRequest(req: AiRequest, conn: StoredAiConnection | null, fetchImpl: typeof fetch = fetch): Promise<AiResponse> {
   const r = validateAiRequest(req)
+  if (!conn || new URL(r.url).origin !== conn.origin) return { status: 0, body: NOT_AUTHORIZED }
+  const key = conn.key
   const headers: Record<string, string> = { ...r.headers }
   if (r.body !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json'
   if (key && r.auth === 'bearer') headers.authorization = `Bearer ${key}`
@@ -78,7 +137,7 @@ export async function performAiRequest(req: AiRequest, key: string | null, fetch
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), r.timeoutMs)
   try {
-    const res = await fetchImpl(r.url, { method: r.method, headers, body: r.body, signal: ctrl.signal })
+    const res = await fetchImpl(r.url, { method: r.method, headers, body: r.body, signal: ctrl.signal, redirect: 'error' })
     const text = await res.text()
     return { status: res.status, body: text.length > MAX_BODY ? text.slice(0, MAX_BODY) : text }
   } catch (e) {

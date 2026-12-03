@@ -6,7 +6,7 @@
 // - 自動觸發只對「自己剛編輯過的筆記」（useAutoClassify 只聽本機的編輯）。
 import type { DocRegistry, Host } from '@share-doc/host-api'
 import {
-  applyClassification, contentHash, labelsRevision, needsClassification, NONE_CHOICE, readClassifySettings, readLabels, readNodeLabels, readTree,
+  applyClassification, contentHash, isInTrash, labelsRevision, needsClassification, NONE_CHOICE, readClassifySettings, readLabels, readNodeLabels, readTree,
   type ClassificationOutcome, type Label,
 } from '@share-doc/model'
 import type * as Y from 'yjs'
@@ -89,6 +89,9 @@ export async function classifyNote(
   }
 }
 
+/** 批次遇到正在自動分類的那篇時最多等幾次（每次 0.5 秒）。 */
+const BUSY_RETRIES = 120
+
 export interface BatchPlan {
   /** 要送的筆記 ID。 */
   ids: string[]
@@ -97,14 +100,24 @@ export interface BatchPlan {
 }
 
 /** 「分類需要分類的筆記」：找出內容、模型、標籤清單跟上次不一樣的筆記（`force` = 全部重新分類），估計 tokens。 */
-export async function planBatch(registry: DocRegistry, ws: Y.Doc, model: string, force: boolean): Promise<BatchPlan> {
+export async function planBatch(
+  registry: DocRegistry,
+  ws: Y.Doc,
+  model: string,
+  force: boolean,
+  opts: { onProgress?: (checked: number, total: number) => void; signal?: { cancelled: boolean } } = {},
+): Promise<BatchPlan> {
   const labels = readLabels(ws)
   const rev = labelsRevision(labels)
   const extra = Object.values(buildQuestion('', labels)?.choices ?? {}).join('').length
   const tree = readTree(ws)
   const plan: BatchPlan = { ids: [], chars: 0 }
-  for (const n of tree.values()) {
-    if (n.kind !== 'note' || n.trashed) continue
+  // 要打開每一篇才能算雜湊：上萬篇時要一段時間，回報進度、可以取消
+  const notes = [...tree.values()].filter((n) => n.kind === 'note' && !isInTrash(tree, n.id))
+  let checked = 0
+  for (const n of notes) {
+    if (opts.signal?.cancelled) break
+    if (++checked % 50 === 0) opts.onProgress?.(checked, notes.length)
     const doc = await registry.acquire(n.id)
     try {
       const body = doc.getText('body').toString()
@@ -138,8 +151,12 @@ export async function runBatch(
       const id = ids[next++]!
       const doc = await registry.acquire(id)
       try {
-        // 正在自動分類的那篇：等它回來再送（批次的內容可能比較新）
-        while ((await classifyNote(host, ws, id, doc, decision, { force: opts.force })).outcome === 'busy') await new Promise((r) => setTimeout(r, 500))
+        // 正在自動分類的那篇：等它回來再送（批次的內容可能比較新）；請求最久 30 秒，等超過一分鐘就算失敗
+        let tries = 0
+        while ((await classifyNote(host, ws, id, doc, decision, { force: opts.force })).outcome === 'busy') {
+          if (++tries > BUSY_RETRIES || opts.signal?.cancelled) throw new Error('這篇一直在分類中，略過')
+          await new Promise((r) => setTimeout(r, 500))
+        }
         done++
       } catch (e) {
         failed++

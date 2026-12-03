@@ -1,9 +1,10 @@
 //! 標籤（跟 `packages/model/src/labels.ts` 一樣的結構）：
 //!
 //! - Workspace Doc 的 `labels: Y.Map<labelId, Y.Map>`：`name`、`description`、`color`、`order`、`auto`（沒有 = true）
-//! - 檔案樹節點（`nodes.<id>`）的 `labels: Y.Map<labelId, "user" | "auto">`：貼著的標籤和來源
+//! - 檔案樹節點（`nodes.<id>`）上的 `label:<labelId>` = `"user" | "auto"`：貼著的標籤和來源
+//!   （直接放在節點的 Y.Map 裡，不用巢狀的 Y.Map：兩個人同時第一次貼標籤時巢狀的只會留下一邊）
 //!
-//! 節點上另外還有 `suggested`、`dismissed`、`classified`（自動分類的建議和紀錄），只在 App 裡用，不匯出。
+//! 節點上另外還有 `suggest:<id>`、`dismiss:<id>`、`classified`（自動分類的建議和紀錄），只在 App 裡用，不匯出。
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -13,8 +14,8 @@ use yrs::{Any, Doc, Map, MapPrelim, MapRef, Out, Transact, TransactionMut};
 use crate::schema::{any_str, NODES};
 
 pub const LABELS: &str = "labels";
-/// 節點上貼著的標籤。
-pub const NODE_LABELS: &str = "labels";
+/// 節點上貼著的標籤的鍵的前綴（`label:<labelId>`）。
+pub const NODE_LABEL_PREFIX: &str = "label:";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LabelDef {
@@ -71,9 +72,9 @@ pub fn read_node_labels(ws_doc: &Doc) -> HashMap<String, BTreeMap<String, String
     let mut out = HashMap::new();
     for (id, v) in nodes.iter(&txn) {
         let Out::YMap(node) = v else { continue };
-        let Some(Out::YMap(labels)) = node.get(&txn, NODE_LABELS) else { continue };
-        let m: BTreeMap<String, String> = labels
+        let m: BTreeMap<String, String> = node
             .iter(&txn)
+            .filter_map(|(k, src)| k.strip_prefix(NODE_LABEL_PREFIX).map(|l| (l, src)))
             .filter(|(l, _)| known.contains(*l))
             .map(|(l, src)| {
                 let src = match src {
@@ -112,9 +113,8 @@ pub fn set_node_labels(txn: &mut TransactionMut, nodes: &MapRef, node_id: &str, 
         return;
     }
     let Some(Out::YMap(node)) = nodes.get(txn, node_id) else { return };
-    let m = node.insert(txn, NODE_LABELS, MapPrelim::default());
     for (id, src) in labels {
-        m.insert(txn, id.as_str(), if src == "auto" { "auto" } else { "user" });
+        node.insert(txn, format!("{NODE_LABEL_PREFIX}{id}"), if src == "auto" { "auto" } else { "user" });
     }
 }
 

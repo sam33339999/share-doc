@@ -1,5 +1,5 @@
 // 設定「這台裝置 › AI」：生成模型（OpenAI／Anthropic 相容）和決策模型（Jev）的連線。
-// 設定和 key 都只存在這台裝置；key 交給 Host 保管，介面只知道「有沒有存」。規格見 docs/settings-and-ai-spec.md §2。
+// 設定和 key 都只存在這台裝置；key 交給 Host 保管，介面只知道「授權的來源、有沒有 key」。規格見 docs/settings-and-ai-spec.md §2。
 import type { AiSlot } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
@@ -7,7 +7,7 @@ import { Input } from '@share-doc/ui-kit/components/input'
 import { CircleCheck, CircleX, KeyRound, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import { decideChoice, decisionModels, generate, generativeModels } from '../ai/client'
-import { useAiKey } from '../ai/hooks'
+import { connectionState, useAiConnection } from '../ai/hooks'
 import { DEFAULT_BASE_URL, GENERATIVE_PROTOCOLS } from '../ai/protocols'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
@@ -26,24 +26,34 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   )
 }
 
-/** API key：只能寫入或刪掉，存了之後看不到內容。 */
-function KeyField({ slot, optional }: { slot: AiSlot; optional?: boolean }) {
+/**
+ * 連線和 API key：按「儲存連線」授權目前 Base URL 的來源（Host 只會把請求和 key 送到這個來源），key 有填就一起存。
+ * 存了之後看不到 key 的內容。換了 Base URL 的來源要重新儲存；換到別的來源時舊的 key 不會跟過去。
+ */
+function ConnectionField({ slot, baseUrl, optional }: { slot: AiSlot; baseUrl: string; optional?: boolean }) {
   const t = useT()
   const { host } = useHost()
-  const { has, refresh } = useAiKey(slot)
+  const { conn, setConn } = useAiConnection(slot)
   const [value, setValue] = useState('')
-  const save = async (key: string | null) => {
-    await host.aiSetKey(slot, key)
-    setValue('')
-    refresh()
+  const [error, setError] = useState('')
+  const state = connectionState(conn, baseUrl)
+  const save = async () => {
+    setError('')
+    try {
+      setConn(await host.aiSaveConnection(slot, baseUrl, value.trim() || null))
+      setValue('')
+    } catch (e) {
+      setError(message(e))
+    }
   }
+  const ready = state === 'ready' && !!conn?.hasKey
   return (
     <Field label={t('ai.apiKey')} hint={host.platform === 'web' ? t('ai.keyStoredWeb') : t('ai.keyStoredDesktop')}>
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          if (value.trim()) void save(value)
+          void save()
         }}
       >
         <Input
@@ -51,25 +61,44 @@ function KeyField({ slot, optional }: { slot: AiSlot; optional?: boolean }) {
           type="password"
           autoComplete="off"
           value={value}
-          placeholder={has ? t('ai.keySaved') : optional ? t('ai.keyOptional') : t('ai.keyPlaceholder')}
+          placeholder={state === 'ready' && conn?.hasKey ? t('ai.keySaved') : optional ? t('ai.keyOptional') : t('ai.keyPlaceholder')}
           onChange={(e) => setValue(e.target.value)}
           data-testid={`ai-${slot}-key`}
         />
-        <Button size="sm" variant="outline" type="submit" disabled={!value.trim()} data-testid={`ai-${slot}-key-save`}>
+        <Button size="sm" variant="outline" type="submit" disabled={!baseUrl.trim()} data-testid={`ai-${slot}-key-save`}>
           <KeyRound />
-          {t('common.save')}
+          {t('ai.saveConnection')}
         </Button>
-        {has && (
-          <Button size="icon-sm" variant="ghost" type="button" aria-label={t('ai.keyDelete')} onClick={() => void save(null)} data-testid={`ai-${slot}-key-delete`}>
+        {conn && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            type="button"
+            aria-label={t('ai.keyDelete')}
+            onClick={() => void host.aiForget(slot).then(() => setConn(null))}
+            data-testid={`ai-${slot}-key-delete`}
+          >
             <Trash2 />
           </Button>
         )}
       </form>
-      {has !== null && (
-        <span className="text-xs text-muted-foreground" data-testid={`ai-${slot}-key-status`} data-saved={has}>
-          {has ? t('ai.keySavedStatus') : t('ai.keyNotSaved')}
+      {conn !== undefined && (
+        <span
+          className={`text-xs ${state === 'stale' ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}
+          data-testid={`ai-${slot}-key-status`}
+          data-saved={ready}
+          data-state={state}
+        >
+          {state === 'none'
+            ? t('ai.connNone')
+            : state === 'stale'
+              ? t('ai.connStale', { origin: conn!.origin })
+              : conn!.hasKey
+                ? t('ai.connReady', { origin: conn!.origin })
+                : t('ai.connReadyNoKey', { origin: conn!.origin })}
         </span>
       )}
+      {error && <span className="text-xs text-destructive">{error}</span>}
     </Field>
   )
 }
@@ -176,7 +205,7 @@ function GenerativePanel() {
       <Field label={t('ai.baseUrl')} hint={t('ai.baseUrlHint', { url: DEFAULT_BASE_URL[conn.protocol] })}>
         <Input className="h-8" value={conn.baseUrl} onChange={(e) => settings.setGenerative({ baseUrl: e.target.value })} data-testid="ai-generative-base-url" />
       </Field>
-      <KeyField slot="generative" optional />
+      <ConnectionField slot="generative" baseUrl={conn.baseUrl} optional />
       <ModelField slot="generative" value={conn.model} onChange={(model) => settings.setGenerative({ model })} load={() => generativeModels(host, conn)} />
       <TestButton slot="generative" run={async () => t('ai.testReply', { text: (await generate(host, conn, 'Reply with the single word: OK', 64)).trim() || '—' })} />
       {host.platform === 'web' && <p className="text-xs text-muted-foreground">{t('ai.corsHint')}</p>}
@@ -195,7 +224,7 @@ function DecisionPanel() {
       <Field label={t('ai.provider')}>
         <span className="text-sm text-muted-foreground">{t('ai.jev')}</span>
       </Field>
-      <KeyField slot="decision" />
+      <ConnectionField slot="decision" baseUrl={decision.baseUrl} />
       <ModelField slot="decision" value={decision.model} onChange={(model) => setDecision({ model })} load={() => decisionModels(host, decision)} hint={t('ai.pinHint')} />
       <TestButton
         slot="decision"

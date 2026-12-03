@@ -127,12 +127,21 @@ test('自動分類：編輯後停下來就分類；信心高直接貼上、低�
   await expect(page.getByTestId('note-labels').getByTestId('note-label')).toHaveCount(0)
   await expect(page.getByTestId('note-labels').getByTestId('note-label-suggested')).toHaveCount(0)
 
+  // 剛編輯完就換到別篇（還沒等到時間）：離開時馬上送，不會漏掉
+  await page.evaluate(() => localStorage.setItem('sd:classify-delay-ms', '60000'))
+  await createNote(page, '季度計畫', '下一季的預算要重新分配，產品和行銷各自提出需求，月底前定案。細節之後會再補充，大家有問題可以直接留言討論。')
+  await page.locator('[data-testid="tree-item"]').filter({ hasText: '週會' }).click()
+  await page.locator('[data-testid="tree-item"]').filter({ hasText: '季度計畫' }).click()
+  await expect(page.getByTestId('note-labels').getByTestId('note-label')).toHaveText(['工作'])
+  await page.evaluate(() => localStorage.setItem('sd:classify-delay-ms', '300'))
+  await page.locator('[data-testid="tree-item"]').filter({ hasText: '雜記' }).click()
+
   // 立即分類（手動）
   await page.getByTestId('note-label-add').click()
   await page.getByTestId('note-label-classify').click()
   await expect(page.locator('[data-sonner-toast]').last()).toContainText('沒有符合的標籤')
 
-  // 批次：自己編輯過的三篇都分過了，只剩沒人編輯過的「開始使用」；全部重新分類 → 四篇。都先顯示估算
+  // 批次：自己編輯過的四篇都分過了，只剩沒人編輯過的「開始使用」；全部重新分類 → 五篇。都先顯示估算
   await page.getByTestId('open-settings').click()
   const settings = page.getByTestId('settings-dialog')
   await settings.getByTestId('classify-batch').click()
@@ -140,11 +149,11 @@ test('自動分類：編輯後停下來就分類；信心高直接貼上、低�
   await page.keyboard.press('Escape')
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await settings.getByTestId('classify-batch-all').click()
-  await expect(page.getByTestId('classify-estimate')).toContainText('4 篇筆記')
+  await expect(page.getByTestId('classify-estimate')).toContainText('5 篇筆記')
   await expect(page.getByTestId('classify-estimate')).toContainText(base)
   const before = calls
   await page.getByTestId('classify-batch-start').click()
-  await expect.poll(() => calls).toBe(before + 4)
+  await expect.poll(() => calls).toBe(before + 5)
   await expect(settings.getByTestId('classify-progress')).toHaveCount(0)
   // 分完之後沒有要做的
   await settings.getByTestId('classify-batch').click()
