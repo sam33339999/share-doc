@@ -6,7 +6,12 @@ import { acceptSuggestion, addLabel, addNodeLabel, dismissSuggestion, removeNode
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/components/popover'
-import { Check, Plus, Settings2, Sparkles, X } from 'lucide-react'
+import { Check, Loader2, Plus, Settings2, Sparkles, Wand2, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { classifyNote } from '../ai/classify'
+import { useAiKey } from '../ai/hooks'
+import { useAiSettings } from '../ai/settings'
+import { useHost } from '../host-context'
 import { useState } from 'react'
 import { useLabels, useNodeLabels } from '../labels'
 import { openSettings } from '../settings-nav'
@@ -134,6 +139,7 @@ function AddLabel({ nodeId, labels, attached }: { nodeId: string; labels: Label[
             </li>
           )}
         </ul>
+        <ClassifyNow nodeId={nodeId} onDone={() => setOpen(false)} />
         <button
           type="button"
           className="flex items-center gap-2 border-t px-2 pt-1.5 pb-0.5 text-left text-xs text-muted-foreground hover:text-foreground"
@@ -148,5 +154,49 @@ function AddLabel({ nodeId, labels, attached }: { nodeId: string; labels: Label[
         </button>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** 「立即分類」：這台裝置有決策模型的 key、有參加自動分類的標籤時才出現（不管自動分類開了沒）。 */
+function ClassifyNow({ nodeId, onDone }: { nodeId: string; onDone: () => void }) {
+  const t = useT()
+  const { host, registry } = useHost()
+  const { doc } = useWorkspace()
+  const { has } = useAiKey('decision')
+  const decision = useAiSettings((s) => s.decision)
+  const labels = useLabels(doc)
+  const [busy, setBusy] = useState(false)
+  if (!has || !labels.some((l) => l.auto)) return null
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      className="flex items-center gap-2 border-t px-2 pt-1.5 pb-0.5 text-left text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+      onClick={() => {
+        setBusy(true)
+        void (async () => {
+          const note = await registry.acquire(nodeId)
+          try {
+            const r = await classifyNote(host, doc, nodeId, note, decision, { force: true })
+            const pct = Math.round((r.confidence ?? 0) * 100)
+            if (r.outcome === 'too-short') toast.info(t('classify.tooShort'))
+            else if (r.outcome === 'applied') toast.success(t('classify.applied', { name: r.label ?? '', confidence: pct }))
+            else if (r.outcome === 'suggested') toast.info(t('classify.suggested', { name: r.label ?? '', confidence: pct }))
+            else if (r.outcome === 'busy') toast.info(t('classify.busy'))
+            else toast.info(t('classify.noMatch'))
+            onDone()
+          } catch (e) {
+            toast.error(t('classify.failed', { message: e instanceof Error ? e.message : String(e) }))
+          } finally {
+            registry.release(nodeId)
+            setBusy(false)
+          }
+        })()
+      }}
+      data-testid="note-label-classify"
+    >
+      {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
+      {t('classify.now')}
+    </button>
   )
 }

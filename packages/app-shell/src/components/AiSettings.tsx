@@ -5,8 +5,9 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { CircleCheck, CircleX, KeyRound, Loader2, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { decideChoice, decisionModels, generate, generativeModels } from '../ai/client'
+import { useAiKey } from '../ai/hooks'
 import { DEFAULT_BASE_URL, GENERATIVE_PROTOCOLS } from '../ai/protocols'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
@@ -23,15 +24,6 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   )
-}
-
-/** 這台裝置有沒有存這一組的 key。 */
-export function useAiKey(slot: AiSlot) {
-  const { host } = useHost()
-  const [has, setHas] = useState<boolean | null>(null)
-  const refresh = useCallback(() => void host.aiHasKey(slot).then(setHas, () => setHas(false)), [host, slot])
-  useEffect(refresh, [refresh])
-  return { has, refresh }
 }
 
 /** API key：只能寫入或刪掉，存了之後看不到內容。 */

@@ -15,6 +15,7 @@ import { APP_VERSION } from '../version'
 import { openSettings, sectionDef, SETTINGS_SECTIONS, useSettingsNav, type SettingsSectionId } from '../settings-nav'
 import { AccountSettings } from './AccountSettings'
 import { AiSettings } from './AiSettings'
+import { ClassifySettings } from './ClassifySettings'
 import { LabelsSettings } from './LabelsSettings'
 import { SettingsTabs } from './SettingsTabs'
 
@@ -231,7 +232,15 @@ function PersonalSection() {
 }
 
 function WorkspaceSection() {
-  return <SettingsTabs tabs={sectionDef('workspace').tabs}>{(tab) => (tab === 'people' ? <PeopleSection /> : <LabelsSettings />)}</SettingsTabs>
+  return <SettingsTabs tabs={sectionDef('workspace').tabs}>{(tab) => (
+        tab === 'people' ? (
+          <PeopleSection />
+        ) : (
+          <LabelsSettings>
+            <ClassifySettings />
+          </LabelsSettings>
+        )
+      )}</SettingsTabs>
 }
 
 function AboutSection() {

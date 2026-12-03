@@ -5,6 +5,7 @@ import { Button } from '@share-doc/ui-kit/components/button'
 import { useRef } from 'react'
 import { Backlinks } from './Backlinks'
 import { NoteLabels } from './NoteLabels'
+import { useAutoClassify } from '../ai/hooks'
 import { CommentsButton, CommentsPanel } from './CommentsPanel'
 import { useCommentsUi } from '../comments'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
@@ -99,6 +100,8 @@ function SideComments({ node, doc }: { node: TreeNode; doc: import('yjs').Doc | 
 export function NotePage({ node }: { node: TreeNode }) {
   const t = useT()
   const doc = useYDoc(node.id)
+  const { doc: wsDoc } = useWorkspace()
+  useAutoClassify(wsDoc, node.id, doc, useReadOnly())
   const awareness = useAwareness(node.id, doc)
   const editorRef = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useEditorMode(node.id)

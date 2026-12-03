@@ -908,5 +908,32 @@
     "jev": "Jev (TypeSafe)",
     "pinHint": "Pin a version (for example jev-1.14.0) rather than jev-latest: the auto-apply threshold is tuned for one version and may need retuning after a change.",
     "advanced": "Advanced"
+  },
+  "classify": {
+    "title": "Automatic labeling",
+    "enable": "Label notes automatically",
+    "enableHint": "When you pause after editing a note, a decision model picks the label it belongs to. Only notes you edit are labeled, and notes are never moved. The setting is shared by the workspace; the devices that have a decision model key do the work.",
+    "noKey": "This device has no decision model (Jev) key, so it won’t label automatically. Manual labels still work.",
+    "openAi": "Set it up in AI › Decision model",
+    "threshold": "Auto-apply threshold",
+    "thresholdHint": "Above this confidence the label is applied; below it is shown as a suggestion you can accept.",
+    "missingDescriptions": "{{count}} labels have no description. Clearer descriptions give better results.",
+    "batch": "Label notes that need it",
+    "batchAll": "Relabel all notes",
+    "progress": "Labeling: {{done}} / {{total}}",
+    "estimate": "This sends {{count}} notes to {{url}}, about {{tokens}} tokens, estimated cost {{cost}} (your provider’s billing is what counts).",
+    "nothingToDo": "Nothing to label: content, model and labels are the same as last time (very short notes are skipped).",
+    "start": "Start",
+    "batchDone": "Labeled {{count}} notes",
+    "batchFailed": "Labeled {{done}} notes, {{failed}} failed: {{message}}",
+    "consentTitle": "Turn on automatic labeling",
+    "consent": "Note titles and content will be sent to {{url}}. In end-to-end encrypted workspaces too: content is decrypted on this device and then sent. Turn it on?",
+    "now": "Label this note now",
+    "tooShort": "This note is too short to label",
+    "applied": "Applied “{{name}}” ({{confidence}}% confidence)",
+    "suggested": "Suggested “{{name}}” ({{confidence}}% confidence). Accept or dismiss it under the title",
+    "noMatch": "No label fits",
+    "failed": "Labeling failed: {{message}}",
+    "busy": "This note is being labeled. Try again in a moment"
   }
 }
