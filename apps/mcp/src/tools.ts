@@ -6,6 +6,7 @@ import {
   readProps, readRow, readTree, readViews, resolveLinkPath, rowLinkPath, rowsMap, rowsOf, setCell, TITLE_PROP, type PropDef, type PropType,
   addReply, addThread, findMentions, participantsOf, readThreads, recordComment, setResolved, type CommentAuthor,
   accountsOf, personForMember, recordAssignment,
+  addLabel, addNodeLabel, nodesWithLabel, readLabels, readNodeLabels, removeNodeLabel,
 } from '@share-doc/model'
 import zhTW from '@share-doc/i18n/locales/zh-TW.json'
 import type * as Y from 'yjs'
@@ -113,7 +114,48 @@ export class Tools {
       const fence = '`'.repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)))
       return [`# ${n.title || '未命名'}`, `HTML 頁面 · id: ${n.id}`, '', body ? `${fence}html\n${body}\n${fence}` : '（還沒有內容）'].join('\n')
     }
-    return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}${await this.commentNote(n.id)}`, '', body || '（正文是空的）'].join('\n')
+    return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}${await this.commentNote(n.id)}${this.labelNote(n.id)}`, '', body || '（正文是空的）'].join('\n')
+  }
+
+  /** 筆記貼著的標籤（read_page 的第二行）。 */
+  private labelNote(id: string): string {
+    const labels = readLabels(this.s.workspace)
+    const mine = readNodeLabels(this.s.workspace, id, new Set(labels.map((l) => l.id)))
+    const names = labels.filter((l) => mine.labels.has(l.id)).map((l) => l.name)
+    return names.length ? ` · 標籤：${names.join('、')}` : ''
+  }
+
+  // ── 標籤 ──
+
+  async listLabels(): Promise<string> {
+    const labels = readLabels(this.s.workspace)
+    if (!labels.length) return '這個工作區還沒有標籤。可以用 set_labels 直接貼上新的標籤名稱（會自動新增）。'
+    return labels
+      .map((l) => `- ${l.name}（${nodesWithLabel(this.s.workspace, l.id).length} 篇）${l.description ? `：${l.description}` : ''}`)
+      .join('\n')
+  }
+
+  async setLabels(input: { page: string; add?: string[]; remove?: string[] }): Promise<string> {
+    const t = await this.resolve(input.page)
+    if (t.kind !== 'node' || t.node.kind !== 'note') throw new ToolError(`只有筆記可以貼標籤，${this.label(t)}不是筆記。`)
+    this.writable()
+    const add = (input.add ?? []).map((x) => x.trim()).filter(Boolean)
+    const remove = (input.remove ?? []).map((x) => x.trim()).filter(Boolean)
+    if (!add.length && !remove.length) throw new ToolError('add 和 remove 都是空的。')
+    const ws = this.s.workspace
+    const find = (name: string) => readLabels(ws).find((l) => l.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())
+    const missing: string[] = []
+    ws.transact(() => {
+      for (const name of add) addNodeLabel(ws, t.node.id, find(name)?.id ?? addLabel(ws, { name }))
+      for (const name of remove) {
+        const l = find(name)
+        if (l) removeNodeLabel(ws, t.node.id, l.id)
+        else missing.push(name)
+      }
+    })
+    await this.s.flush()
+    const now = this.labelNote(t.node.id).replace(/^ · /, '') || '沒有標籤'
+    return [`已更新${this.label(t)}的標籤。目前${now}。`, ...(missing.length ? [`找不到這些標籤（沒有拿掉）：${missing.join('、')}`] : [])].join('\n')
   }
 
   async search(query: string, limit = 20): Promise<string> {

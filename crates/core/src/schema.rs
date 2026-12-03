@@ -1,6 +1,7 @@
 //! 文件結構的約定。UI（Yjs）和 core（yrs）都必須遵守這裡的名稱。
 //!
-//! - Workspace Doc（ID = [`WORKSPACE_DOC`]）：`nodes: Y.Map<nodeId, Y.Map>`，存放檔案樹。
+//! - Workspace Doc（ID = [`WORKSPACE_DOC`]）：`nodes: Y.Map<nodeId, Y.Map>`，存放檔案樹；`people`（人員）、`labels`（標籤，見 `labels` 模組）、
+//!   `classify`（自動分類的設定：`enabled`、`threshold`）。節點上的標籤欄位也見 `labels` 模組。
 //! - Note Doc（ID = nodeId，或 Database 的 rowId）：`body: Y.Text`、`props: Y.Map`。
 //! - Database Doc（ID = nodeId）：`schema`、`rows`、`views`，見 `db` 模組。
 

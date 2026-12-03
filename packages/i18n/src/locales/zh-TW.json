@@ -337,7 +337,8 @@
       "profile": "登入資訊",
       "tokens": "存取 token",
       "invite": "註冊邀請",
-      "people": "人員"
+      "people": "人員",
+      "labels": "分類"
     }
   },
   "presence": {
@@ -843,5 +844,30 @@
       "code": "行內程式碼",
       "highlight": "螢光筆"
     }
+  },
+  "labels": {
+    "title": "標籤",
+    "hint": "筆記可以貼標籤；說明寫「什麼樣的筆記屬於這個標籤」，自動分類會照著說明判斷。",
+    "empty": "還沒有標籤。",
+    "newName": "新標籤的名稱",
+    "addLabel": "新增",
+    "name": "名稱",
+    "description": "說明",
+    "descriptionPlaceholder": "什麼樣的筆記屬於這個標籤（自動分類用）",
+    "color": "顏色",
+    "moveUp": "往上移",
+    "moveDown": "往下移",
+    "delete": "刪除標籤",
+    "deleteConfirm": "有 {{count}} 篇筆記貼著「{{name}}」，刪掉後這些筆記上的標籤會消失。",
+    "autoOption": "參加自動分類",
+    "add": "標籤",
+    "searchOrCreate": "搜尋或建立標籤…",
+    "create": "建立「{{name}}」",
+    "manage": "管理標籤…",
+    "remove": "拿掉「{{name}}」",
+    "autoApplied": "自動分類貼的",
+    "accept": "接受建議",
+    "dismiss": "不要這個建議",
+    "suggestedHint": "自動分類的建議（信心 {{confidence}}%）"
   }
 }

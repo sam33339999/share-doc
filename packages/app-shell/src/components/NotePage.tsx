@@ -4,6 +4,7 @@ import { ancestors, isInTrash, renameNode, restoreNode, type TreeNode } from '@s
 import { Button } from '@share-doc/ui-kit/components/button'
 import { useRef } from 'react'
 import { Backlinks } from './Backlinks'
+import { NoteLabels } from './NoteLabels'
 import { CommentsButton, CommentsPanel } from './CommentsPanel'
 import { useCommentsUi } from '../comments'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
@@ -109,6 +110,7 @@ export function NotePage({ node }: { node: TreeNode }) {
         <div className="flex items-center gap-4 px-6 pt-3 pb-2">
           <div className="min-w-0 flex-1">
             <TitleInput node={node} onEnter={() => focusEditorIn(document.querySelector('[data-testid="split-editor"]'))} />
+            <NoteLabels nodeId={node.id} />
           </div>
           <CommentsButton docId={node.id} doc={doc} />
           <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
@@ -142,6 +144,7 @@ export function NotePage({ node }: { node: TreeNode }) {
           <Breadcrumbs node={node} />
           <div className="mx-auto max-w-[820px] px-8 pt-4">
             <TitleInput node={node} onEnter={() => focusEditorIn(editorRef.current)} />
+            <NoteLabels nodeId={node.id} />
           </div>
           <div>
             {doc && awareness ? (

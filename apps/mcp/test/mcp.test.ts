@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { addPerson, addReply, createNode, linkPerson, notificationsFor, readPeople, readRow, readThreads, readTree, rowsOf } from '@share-doc/model'
+import { addLabel, addPerson, addReply, createNode, linkPerson, notificationsFor, readLabels, readNodeLabels, readPeople, readRow, readThreads, readTree, rowsOf, updateLabel } from '@share-doc/model'
 import { afterAll, afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import { signUp, type TestAccount } from '../../../packages/sync-client/testing/relay'
 import * as Y from 'yjs'
@@ -78,7 +78,7 @@ describe('MCP server（經過 Relay）', () => {
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
         'add_comment', 'add_row', 'backlinks', 'create_database', 'create_html_page', 'create_page', 'edit_page', 'list_comments', 'list_pages',
-        'read_database', 'read_page', 'resolve_comment', 'search', 'update_row',
+        'list_labels', 'read_database', 'read_page', 'resolve_comment', 'search', 'set_labels', 'update_row',
       ].sort(),
     )
   })
@@ -168,6 +168,34 @@ describe('MCP server（經過 Relay）', () => {
     })
     viewer.presence.release(id, doc)
     viewer.registry.release(id)
+  })
+
+  it('標籤：列出、貼上（沒有的自動新增）、拿掉；read_page 顯示標籤；App 收到；只有筆記可以貼', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const id = createNode(viewer.workspace, { kind: 'note', title: '週會' })
+    const work = addLabel(viewer.workspace, { name: '工作' })
+    updateLabel(viewer.workspace, work, { description: '公司的會議和專案' })
+    createNode(viewer.workspace, { kind: 'folder', title: '資料夾' })
+    const call = await mcp(await open(room))
+    await vi.waitFor(async () => expect((await call('list_labels')).text).toContain('工作（0 篇）：公司的會議和專案'))
+
+    const r = await call('set_labels', { page: '週會', add: ['工作', '重要'] })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain('標籤：工作、重要')
+    await vi.waitFor(() => {
+      const labels = readLabels(viewer.workspace)
+      expect(labels.map((l) => l.name)).toEqual(['工作', '重要'])
+      expect([...readNodeLabels(viewer.workspace, id).labels.keys()].sort()).toEqual(labels.map((l) => l.id).sort())
+    })
+    expect((await call('read_page', { page: '週會' })).text).toContain('標籤：工作、重要')
+
+    const r2 = await call('set_labels', { page: '週會', remove: ['重要', '不存在'] })
+    expect(r2.text).toContain('標籤：工作')
+    expect(r2.text).toContain('找不到這些標籤（沒有拿掉）：不存在')
+    await vi.waitFor(() => expect(readNodeLabels(viewer.workspace, id).dismissed.size).toBe(1))
+
+    expect((await call('set_labels', { page: '資料夾', add: ['工作'] })).isError).toBe(true)
   })
 
   it('打字效果：一段一段送出；打字期間使用者在前面加字，後面的字還是接在對的地方', async () => {

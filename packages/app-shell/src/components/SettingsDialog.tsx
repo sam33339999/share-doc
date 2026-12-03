@@ -14,6 +14,7 @@ import { useTheme, type ThemeMode } from '../theme'
 import { APP_VERSION } from '../version'
 import { openSettings, sectionDef, SETTINGS_SECTIONS, useSettingsNav, type SettingsSectionId } from '../settings-nav'
 import { AccountSettings } from './AccountSettings'
+import { LabelsSettings } from './LabelsSettings'
 import { SettingsTabs } from './SettingsTabs'
 
 const THEMES: { mode: ThemeMode; icon: typeof Sun }[] = [
@@ -226,7 +227,7 @@ function PersonalSection() {
 }
 
 function WorkspaceSection() {
-  return <SettingsTabs tabs={sectionDef('workspace').tabs}>{() => <PeopleSection />}</SettingsTabs>
+  return <SettingsTabs tabs={sectionDef('workspace').tabs}>{(tab) => (tab === 'people' ? <PeopleSection /> : <LabelsSettings />)}</SettingsTabs>
 }
 
 function AboutSection() {

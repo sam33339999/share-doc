@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use sd_core::blob::blob_id;
+use sd_core::labels::{insert_label, read_labels, read_node_labels, set_node_labels, LabelDef, LABELS};
 use sd_core::schema::{encode_state, insert_node, new_doc, read_nodes, NodeInfo, NodeKind, NODES, NOTE_BODY, NOTE_PROPS, WORKSPACE_DOC};
 use sd_core::transfer::{apply_import, export_workspace, parse_frontmatter, plan_import, sanitize, MANIFEST_PATH};
 use sd_core::{MemoryStore, Workspace};
@@ -31,6 +32,18 @@ fn build() -> Workspace {
         ] {
             insert_node(&mut txn, &nodes, &n);
         }
+    }
+    // 標籤：n1 貼了「工作」（自動分類貼的）和一個已刪除的標籤；n3 手動貼了「生活」
+    {
+        let labels = tree.get_or_insert_map(LABELS);
+        let nodes = tree.get_or_insert_map(NODES);
+        let mut txn = tree.transact_mut();
+        let mk = |id: &str, name: &str, order: &str, auto| LabelDef { id: id.into(), name: name.into(), description: format!("{name}相關"), color: "blue".into(), order: order.into(), auto };
+        insert_label(&mut txn, &labels, &mk("l1", "工作", "000001", true));
+        insert_label(&mut txn, &labels, &mk("l2", "生活", "000002", false));
+        let tags = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<BTreeMap<_, _>>();
+        set_node_labels(&mut txn, &nodes, "n1", &tags(&[("l1", "auto"), ("deleted", "user")]));
+        set_node_labels(&mut txn, &nodes, "n3", &tags(&[("l2", "user")]));
     }
     ws.apply_update(WORKSPACE_DOC, &encode_state(&tree)).unwrap();
 
@@ -306,4 +319,44 @@ fn sanitize_names() {
     assert_eq!(sanitize(".hidden"), "hidden");
     assert_eq!(sanitize(""), "未命名");
     assert_eq!(sanitize("中文 ok"), "中文 ok");
+}
+
+#[test]
+fn labels_roundtrip() {
+    let mut ws = build();
+    let files = export(&mut ws);
+    let manifest: serde_json::Value = serde_json::from_str(&s(&files, MANIFEST_PATH)).unwrap();
+    assert_eq!(manifest["version"], 5);
+    assert_eq!(manifest["labels"].as_array().unwrap().len(), 2);
+    let n1 = manifest["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "n1").unwrap();
+    // 已刪除的標籤不匯出
+    assert_eq!(n1["labels"], json!({ "l1": "auto" }));
+    let input: Vec<(String, Vec<u8>)> = files.into_iter().collect();
+    let mut fresh = Workspace::open(Box::new(MemoryStore::new()));
+    apply_import(&mut fresh, &plan_import(&input).unwrap()).unwrap();
+    let doc = fresh.doc(WORKSPACE_DOC).unwrap();
+    let labels = read_labels(doc);
+    assert_eq!(labels.iter().map(|l| (l.id.as_str(), l.name.as_str(), l.auto)).collect::<Vec<_>>(), [("l1", "工作", true), ("l2", "生活", false)]);
+    assert_eq!(labels[0].description, "工作相關");
+    let tags = read_node_labels(doc);
+    assert_eq!(tags["n1"].get("l1").map(String::as_str), Some("auto"));
+    assert_eq!(tags["n3"].get("l2").map(String::as_str), Some("user"));
+}
+
+#[test]
+fn manifest_v4_without_labels_still_imports() {
+    let mut ws = build();
+    let mut files = export(&mut ws);
+    let mut manifest: serde_json::Value = serde_json::from_str(&s(&files, MANIFEST_PATH)).unwrap();
+    manifest["version"] = json!(4);
+    manifest.as_object_mut().unwrap().remove("labels");
+    for n in manifest["nodes"].as_array_mut().unwrap() {
+        n.as_object_mut().unwrap().remove("labels");
+    }
+    files.insert(MANIFEST_PATH.into(), serde_json::to_vec(&manifest).unwrap());
+    let input: Vec<(String, Vec<u8>)> = files.into_iter().collect();
+    let mut fresh = Workspace::open(Box::new(MemoryStore::new()));
+    apply_import(&mut fresh, &plan_import(&input).unwrap()).unwrap();
+    assert!(read_labels(fresh.doc(WORKSPACE_DOC).unwrap()).is_empty());
+    assert_eq!(read_nodes(fresh.doc(WORKSPACE_DOC).unwrap()).len(), 7);
 }
