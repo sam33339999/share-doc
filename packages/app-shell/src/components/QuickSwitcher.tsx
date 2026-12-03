@@ -43,12 +43,15 @@ export function QuickSwitcher() {
 
   // 打開時讀一次最近開過的清單（關著的時候不用算）
   const recent = useMemo(() => (switcherOpen ? getRecent(info.id) : []), [switcherOpen, info.id])
+  // 也是打開時才算：關著的時候改標題（每打一個字檔案樹就變一次）不用每次掃過所有頁面
   const all = useMemo(
     () =>
-      [...tree.values()]
-        .filter((n) => n.kind !== 'folder' && !isInTrash(tree, n.id))
-        .map((n) => ({ id: n.id, kind: n.kind, title: n.title || t('note.titlePlaceholder'), path: ancestors(tree, n.id).map((a) => a.title).join(' / ') })),
-    [tree, t],
+      switcherOpen
+        ? [...tree.values()]
+            .filter((n) => n.kind !== 'folder' && !isInTrash(tree, n.id))
+            .map((n) => ({ id: n.id, kind: n.kind, title: n.title || t('note.titlePlaceholder'), path: ancestors(tree, n.id).map((a) => a.title).join(' / ') }))
+        : [],
+    [switcherOpen, tree, t],
   )
   const results = useMemo(
     () => (switcherOpen ? rankSwitcher(all, query, recent, current).slice(0, LIMIT) : []),

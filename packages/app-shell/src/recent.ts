@@ -54,10 +54,13 @@ function isSubsequence(needle: string, hay: string): boolean {
  * - 有輸入：標題完全相同 > 開頭相同 > 包含 > 每個詞都在標題裡 > 依序出現的字 > 標題或路徑包含每個詞；
  *   同分時最近開過的在前面，再來是標題短的
  */
+/** 跟 localeCompare 一樣的順序，但快很多（上萬頁時排序是打開快速切換最花時間的地方）。 */
+const collator = new Intl.Collator()
+
 export function rankSwitcher<T extends SwitcherItem>(items: T[], query: string, recent: string[], current?: string | null): T[] {
   const order = new Map(recent.map((id, i) => [id, i]))
   const rec = (id: string) => (id === current ? Number.MAX_SAFE_INTEGER : (order.get(id) ?? Number.MAX_SAFE_INTEGER - 1))
-  const byTitle = (a: T, b: T) => a.title.localeCompare(b.title)
+  const byTitle = (a: T, b: T) => collator.compare(a.title, b.title)
   const q = query.trim().toLocaleLowerCase()
   if (!q) return [...items].sort((a, b) => rec(a.id) - rec(b.id) || byTitle(a, b))
   const terms = q.split(/\s+/)

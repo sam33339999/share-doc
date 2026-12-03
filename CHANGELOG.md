@@ -10,6 +10,16 @@
 
 ## [未發布]
 
+### 變更
+
+- 大型工作區（上萬頁）比較順：改標題、展開資料夾、打開頁面、打開快速切換時，側欄不會再整棵重畫（10,000 頁時改標題每打一個字原本卡 150ms，現在不會卡）；
+  快速切換打開更快；匯入大量檔案更快
+
+### 開發
+
+- 大型工作區的效能測試：`cargo test -p sd-core --release --test perf_large -- --ignored --nocapture`（Rust）、
+  `SD_PERF=1 npx playwright test perf-large`（桌面版，10,000 篇筆記 + 20 個資料庫，量畫面和 main process 卡住的時間）
+
 ## [0.44.0] - 2026-12-03
 
 ### 新增

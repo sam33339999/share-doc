@@ -1,13 +1,32 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import {
-  ancestors, children, createNode, deleteForever, emptyTrash, findByTitle, isInTrash, moveNode, readTree,
+  ancestors, children, childrenByParent, createNode, deleteForever, emptyTrash, findByTitle, isInTrash, moveNode, readTree,
   renameNode, restoreNode, trashNode, trashRoots,
 } from '../src/tree'
 
 const titles = (doc: Y.Doc, parent = '') => children(readTree(doc), parent).map((n) => n.title)
 
 describe('檔案樹', () => {
+  it('childrenByParent 跟每一層各自呼叫 children 的結果一樣（含孤兒、垃圾桶）', () => {
+    const doc = new Y.Doc()
+    const f = createNode(doc, { kind: 'folder', title: 'F' })
+    createNode(doc, { kind: 'note', title: 'B', parent: f })
+    const sub = createNode(doc, { kind: 'folder', title: 'S', parent: f })
+    createNode(doc, { kind: 'note', title: 'A', parent: f })
+    createNode(doc, { kind: 'note', title: 'X', parent: sub })
+    const gone = createNode(doc, { kind: 'note', title: '丟掉', parent: f })
+    trashNode(doc, gone)
+    createNode(doc, { kind: 'note', title: '根' })
+    createNode(doc, { kind: 'note', title: '孤兒', parent: 'not-there' })
+    const tree = readTree(doc)
+    const by = childrenByParent(tree)
+    for (const parent of ['', f, sub]) expect(by.get(parent)).toEqual(children(tree, parent))
+    expect(by.get(f)!.map((n) => n.title)).toEqual(['S', 'B', 'A'])
+    expect(by.get('')!.map((n) => n.title)).toContain('孤兒')
+    expect(childrenByParent(tree, { trashed: true }).get(f)).toEqual(children(tree, f, { trashed: true }))
+  })
+
   it('依建立順序排列（資料夾在前），可以改名', () => {
     const doc = new Y.Doc()
     createNode(doc, { kind: 'note', title: 'A' })

@@ -12,6 +12,8 @@ interface WorkspaceContextValue {
 }
 
 const Ctx = createContext<WorkspaceContextValue | null>(null)
+/** 只有 info 和 doc（檔案樹改了不會變）：檔案樹的每一項用這個，改一個標題才不會整棵樹重畫。 */
+const DocCtx = createContext<Pick<WorkspaceContextValue, 'info' | 'doc'> | null>(null)
 
 const sharedKey = (id: string) => `sd:shared:${id}`
 
@@ -63,12 +65,24 @@ export function WorkspaceProvider({ info, children, fallback }: { info: Workspac
     for (const n of shared) if (!merged.has(n.id)) merged.set(n.id, n)
     return merged
   }, [own, shared])
+  const stable = useMemo(() => (doc ? { info, doc } : null), [info, doc])
   if (!doc || !tree) return <>{fallback}</>
-  return <Ctx.Provider value={{ info, doc, tree }}>{children}</Ctx.Provider>
+  return (
+    <DocCtx.Provider value={stable}>
+      <Ctx.Provider value={{ info, doc, tree }}>{children}</Ctx.Provider>
+    </DocCtx.Provider>
+  )
 }
 
 export function useWorkspace() {
   const v = useContext(Ctx)
   if (!v) throw new Error('useWorkspace 必須放在 WorkspaceProvider 裡面')
+  return v
+}
+
+/** 跟 useWorkspace 一樣，但不含檔案樹：檔案樹改了不會讓元件重畫。 */
+export function useWorkspaceDoc() {
+  const v = useContext(DocCtx)
+  if (!v) throw new Error('useWorkspaceDoc 必須放在 WorkspaceProvider 裡面')
   return v
 }

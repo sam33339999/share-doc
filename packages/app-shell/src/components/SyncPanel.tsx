@@ -35,6 +35,11 @@ function statusStore(host: Host) {
 }
 
 export function useSyncStatus(): SyncStatus {
+  return useSyncStatusSelect((s) => s)
+}
+
+/** 只取同步狀態的一部分：選出來的值（用 Object.is 比較）沒變就不重畫，例如連線中、送出中的狀態變化不影響權限。 */
+export function useSyncStatusSelect<T>(select: (s: SyncStatus) => T): T {
   const { host } = useHost()
   const store = statusStore(host)
   return useSyncExternalStore(
@@ -42,7 +47,7 @@ export function useSyncStatus(): SyncStatus {
       store.listeners.add(cb)
       return () => store.listeners.delete(cb)
     },
-    () => store.status,
+    () => select(store.status),
   )
 }
 
@@ -55,7 +60,7 @@ const RANK: Record<Role, number> = { viewer: 1, editor: 2, owner: 3 }
  * 沒有同步（或還不知道權限）時都可以。
  */
 export function useReadOnly(docId?: string): boolean {
-  return isReadOnly(useSyncStatus(), docId)
+  return useSyncStatusSelect((s) => isReadOnly(s, docId))
 }
 
 /** useReadOnly 的判斷（一次要判斷好幾份文件時用）。 */

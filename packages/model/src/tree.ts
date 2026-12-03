@@ -73,6 +73,23 @@ export function children(tree: Map<string, TreeNode>, parent: string, opts: { tr
   return siblings(tree, parent, opts).sort(byGroupThenOrder)
 }
 
+/**
+ * 每個父節點底下的子節點（跟 children 一樣的規則和順序），一次算完：檔案樹要畫好幾層時不用每層都掃一遍所有節點。
+ * 沒有子節點的父節點不在 Map 裡。
+ */
+export function childrenByParent(tree: Map<string, TreeNode>, opts: { trashed?: boolean } = {}): Map<string, TreeNode[]> {
+  const out = new Map<string, TreeNode[]>()
+  for (const n of tree.values()) {
+    if (!opts.trashed && n.trashed) continue
+    const p = n.parent && tree.has(n.parent) ? n.parent : ''
+    const list = out.get(p)
+    if (list) list.push(n)
+    else out.set(p, [n])
+  }
+  for (const list of out.values()) list.sort(byGroupThenOrder)
+  return out
+}
+
 /** 節點本身或任何祖先被丟進垃圾桶。 */
 export function isInTrash(tree: Map<string, TreeNode>, id: string): boolean {
   const seen = new Set<string>()

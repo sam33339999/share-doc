@@ -1,18 +1,18 @@
 import { useT } from '@share-doc/i18n'
-import { children, createNode, isFolderGroup, moveNode, renameNode, trashNode, type DropPosition, type NodeKind, type TreeNode } from '@share-doc/model'
+import { childrenByParent, createNode, isFolderGroup, moveNode, renameNode, trashNode, type DropPosition, type NodeKind, type TreeNode } from '@share-doc/model'
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@share-doc/ui-kit/components/context-menu'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import { ChevronRight, Database, FileCode, FileText, Folder, FolderOpen } from 'lucide-react'
 import { externalLink, formatRoute } from '@share-doc/host-api'
-import { Fragment, useState, type DragEvent } from 'react'
+import { createContext, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
 import { useNav } from '../stores'
-import { useWorkspace } from '../workspace-context'
+import { useWorkspace, useWorkspaceDoc } from '../workspace-context'
 import { ShareDialog } from './ShareDialog'
-import { useReadOnly, useSyncStatus } from './SyncPanel'
+import { useReadOnly, useSyncStatusSelect } from './SyncPanel'
 
 const DND_TYPE = 'application/x-share-doc-node'
 /** 拖的是資料夾時多帶這個型別：dragover 時讀不到資料，只看得到型別，用來決定能放在哪裡（資料夾和頁面分組排，見 model 的 children）。 */
@@ -22,10 +22,10 @@ export const kindIcon = (kind: NodeKind, open = false) =>
   kind === 'folder' ? (open ? FolderOpen : Folder) : kind === 'database' ? Database : kind === 'html' ? FileCode : FileText
 
 export function useCreateNode() {
-  const { doc } = useWorkspace()
+  const { doc } = useWorkspaceDoc()
   const t = useT()
-  const { open, toggle, setRenaming } = useNav()
   return (kind: NodeKind, parent = '') => {
+    const { open, toggle, setRenaming } = useNav.getState()
     const title =
       kind === 'folder' ? t('tree.untitledFolder') : kind === 'database' ? t('tree.untitledDatabase') : kind === 'html' ? t('tree.untitledHtml') : ''
     const id = createNode(doc, { kind, title, parent })
@@ -37,7 +37,7 @@ export function useCreateNode() {
 }
 
 function RenameInput({ node, onDone }: { node: TreeNode; onDone: () => void }) {
-  const { doc } = useWorkspace()
+  const { doc } = useWorkspaceDoc()
   const [value, setValue] = useState(node.title)
   const commit = () => {
     if (value.trim() && value !== node.title) renameNode(doc, node.id, value.trim())
@@ -61,11 +61,59 @@ function RenameInput({ node, onDone }: { node: TreeNode; onDone: () => void }) {
   )
 }
 
-function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
+// ── 大型工作區（上萬頁）：檔案樹只重畫有變的項目 ──
+// TreeView 一次算好每一層的子節點（childrenByParent），沒變的節點和清單沿用上一次的物件；
+// TreeItem 用 memo，只訂閱自己用到的狀態（目前打開的是不是自己、自己有沒有展開、權限），
+// 所以改一個標題、打開快速切換、同步狀態變了，都不會讓整棵樹重畫。
+
+const EMPTY: TreeNode[] = []
+const sameNode = (a: TreeNode, b: TreeNode) =>
+  a.id === b.id && a.kind === b.kind && a.title === b.title && a.parent === b.parent && a.order === b.order && a.trashed === b.trashed && a.created === b.created
+
+/** 沒變的節點、沒變的子節點清單沿用 prev 的物件。 */
+function shareChildren(prev: Map<string, TreeNode[]> | null, next: Map<string, TreeNode[]>): Map<string, TreeNode[]> {
+  if (!prev) return next
+  const old = new Map<string, TreeNode>()
+  for (const list of prev.values()) for (const n of list) old.set(n.id, n)
+  const out = new Map<string, TreeNode[]>()
+  for (const [parent, list] of next) {
+    const reused = list.map((n) => {
+      const o = old.get(n.id)
+      return o && sameNode(o, n) ? o : n
+    })
+    const before = prev.get(parent)
+    out.set(parent, before && before.length === reused.length && before.every((n, i) => n === reused[i]) ? before : reused)
+  }
+  return out
+}
+
+/** 各層子節點的共用 store：資料夾只在自己的子節點清單換了的時候重畫。 */
+class ChildrenStore {
+  map = new Map<string, TreeNode[]>()
+  listeners = new Set<() => void>()
+  subscribe = (cb: () => void) => {
+    this.listeners.add(cb)
+    return () => void this.listeners.delete(cb)
+  }
+  emit() {
+    for (const l of this.listeners) l()
+  }
+}
+const ChildrenCtx = createContext<ChildrenStore | null>(null)
+
+function useChildren(id: string): TreeNode[] {
+  const store = useContext(ChildrenCtx)!
+  return useSyncExternalStore(store.subscribe, () => store.map.get(id) ?? EMPTY)
+}
+
+const TreeItem = memo(function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
   const t = useT()
   const { host } = useHost()
-  const { doc, tree, info } = useWorkspace()
-  const { current, open, expanded, toggle, renaming, setRenaming } = useNav()
+  const { doc, info } = useWorkspaceDoc()
+  const isCurrent = useNav((s) => s.current === node.id)
+  const isOpen = useNav((s) => s.expanded.has(node.id))
+  const isRenaming = useNav((s) => s.renaming === node.id)
+  const { open, toggle, setRenaming } = useNav.getState()
   const route = { workspace: info.id, doc: node.id, row: null }
   const openInWindow = () => void host.openWindow(formatRoute(route)).catch((e) => toast.error(t('error.generic', { message: String(e) })))
   const copyLink = () =>
@@ -75,13 +123,13 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
       .catch((e) => toast.error(t('error.generic', { message: String(e) })))
   const create = useCreateNode()
   const readOnly = useReadOnly()
-  const owner = useSyncStatus().role === 'owner'
+  const owner = useSyncStatusSelect((s) => s.role === 'owner')
   const [sharing, setSharing] = useState(false)
   const [drop, setDrop] = useState<DropPosition | null>(null)
   const isFolder = node.kind === 'folder'
-  const isOpen = expanded.has(node.id)
   const Icon = kindIcon(node.kind, isOpen)
-  const kids = isFolder && isOpen ? children(tree, node.id) : []
+  const allKids = useChildren(node.id)
+  const kids = isFolder && isOpen ? allKids : EMPTY
   const label = node.title || t('note.titlePlaceholder')
 
   // 資料夾和頁面分組排，只能放在同一組的前後：拖頁面到資料夾上只能放進去，拖資料夾到頁面上不能放（null）
@@ -101,11 +149,11 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
             data-kind={node.kind}
             className={cn(
               'sd-tree-item group relative flex h-7 cursor-pointer items-center gap-1 rounded-md pr-2 text-sm hover:bg-sidebar-accent',
-              current === node.id && 'bg-sidebar-accent font-medium',
+              isCurrent && 'bg-sidebar-accent font-medium',
               drop === 'inside' && 'ring-2 ring-primary/50',
             )}
             style={{ paddingLeft: 8 + depth * 14 }}
-            draggable={!readOnly && renaming !== node.id}
+            draggable={!readOnly && !isRenaming}
             onDragStart={(e) => {
               e.dataTransfer.setData(DND_TYPE, node.id)
               if (isFolder) e.dataTransfer.setData(DND_FOLDER, '')
@@ -149,7 +197,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
               className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', !isFolder && 'invisible', isOpen && 'rotate-90')}
             />
             <Icon className="size-4 shrink-0 text-muted-foreground" />
-            {renaming === node.id ? (
+            {isRenaming ? (
               <RenameInput node={node} onDone={() => setRenaming(null)} />
             ) : (
               <span className={cn('sd-tree-title truncate', !node.title && 'text-muted-foreground')}>{label}</span>
@@ -157,7 +205,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
           </div>
   )
   return (
-    <li role="treeitem" aria-expanded={isFolder ? isOpen : undefined} aria-selected={current === node.id}>
+    <li role="treeitem" aria-expanded={isFolder ? isOpen : undefined} aria-selected={isCurrent}>
       <ContextMenu>
         <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
         <ContextMenuContent>
@@ -195,7 +243,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
                 variant="destructive"
                 onSelect={() => {
                   trashNode(doc, node.id)
-                  if (current === node.id) open(null)
+                  if (useNav.getState().current === node.id) open(null)
                 }}
               >
                 {t('tree.moveToTrash')}
@@ -204,7 +252,7 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
           )}
         </ContextMenuContent>
       </ContextMenu>
-      {owner && <ShareDialog open={sharing} onClose={() => setSharing(false)} node={node} />}
+      {owner && sharing && <ShareDialog open onClose={() => setSharing(false)} node={node} />}
       {kids.length > 0 && (
         <ul role="group">
           {kids.map((k) => (
@@ -214,12 +262,19 @@ function TreeItem({ node, depth }: { node: TreeNode; depth: number }) {
       )}
     </li>
   )
-}
+})
 
 export function TreeView() {
   const t = useT()
   const { doc, tree } = useWorkspace()
-  const roots = children(tree, '')
+  const [store] = useState(() => new ChildrenStore())
+  const prev = useRef<Map<string, TreeNode[]> | null>(null)
+  const byParent = useMemo(() => shareChildren(prev.current, childrenByParent(tree)), [tree])
+  prev.current = byParent
+  // 先換掉內容讓這次重畫的項目讀到新的，再通知被 memo 跳過的資料夾
+  store.map = byParent
+  useLayoutEffect(() => store.emit(), [store, byParent])
+  const roots = byParent.get('') ?? EMPTY
   const [over, setOver] = useState(false)
   const readOnly = useReadOnly()
   return (
@@ -241,6 +296,7 @@ export function TreeView() {
       {roots.length === 0 ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">{t('tree.empty')}</p>
       ) : (
+        <ChildrenCtx.Provider value={store}>
         <ul role="tree" aria-label={t('tree.label')} data-region="tree" className="px-1">
           {roots.map((n, i) => (
             <Fragment key={n.id}>
@@ -252,6 +308,7 @@ export function TreeView() {
             </Fragment>
           ))}
         </ul>
+        </ChildrenCtx.Provider>
       )}
     </div>
   )

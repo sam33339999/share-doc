@@ -773,7 +773,9 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
         .iter()
         .find(|(p, _)| p == MANIFEST_PATH)
         .and_then(|(_, d)| serde_json::from_slice(d).ok());
-    let text = |p: &str| -> Option<String> { files.iter().find(|(q, _)| q == p).map(|(_, d)| String::from_utf8_lossy(d).into_owned()) };
+    // 路徑 → 內容（上萬個檔案時不能每次都從頭找）
+    let by_path: HashMap<&str, &[u8]> = files.iter().map(|(p, d)| (p.as_str(), *d)).collect();
+    let text = |p: &str| -> Option<String> { by_path.get(p).map(|d| String::from_utf8_lossy(d).into_owned()) };
     // 留言（只有 manifest 的匯出才有，ID 跟原本一樣）
     let comments_of = |id: &str| -> Vec<J> {
         if manifest.is_none() {
@@ -1096,7 +1098,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                                         _ => continue,
                                     };
                                     let full = join(&n.path, &rel);
-                                    let Some((_, data)) = files.iter().find(|(q, _)| *q == full) else {
+                                    let Some(data) = by_path.get(full.as_str()).copied() else {
                                         plan.warnings.push(format!("{path}：找不到檔案「{rel}」"));
                                         continue;
                                     };
