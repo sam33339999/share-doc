@@ -45,6 +45,9 @@ fn build() -> Workspace {
                 p.insert(&mut txn, *k, *v);
             }
         }
+        if id == "n1" {
+            add_thread(&d, "t1", "標題", 2, 4);
+        }
         ws.apply_update(id, &encode_state(&d)).unwrap();
     };
     note(&mut ws, "n1", &format!("# 標題\n\n![截圖](blob:{})\n\n[[任務]]", img.id), &[("tag", "週會")]);
@@ -92,8 +95,28 @@ fn build() -> Workspace {
     }));
     let body = new_doc();
     body.get_or_insert_text(NOTE_BODY).insert(&mut body.transact_mut(), 0, &format!("資料列正文 ![](blob:{})", img.id));
+    add_thread(&body, "t2", "正文", 3, 5);
     ws.apply_update("r1", &encode_state(&body)).unwrap();
     ws
+}
+
+/// 跟 packages/model/src/comments.ts 的 addThread 一樣的格式。
+fn add_thread(d: &yrs::Doc, id: &str, quote: &str, from: u32, to: u32) {
+    use yrs::updates::encoder::Encode;
+    use yrs::{ArrayPrelim, Assoc, IndexedSequence};
+    let text = d.get_or_insert_text(NOTE_BODY);
+    let comments = d.get_or_insert_map("comments");
+    let mut txn = d.transact_mut();
+    let pos = |txn: &yrs::TransactionMut, i, assoc| yrs::Any::Buffer(text.sticky_index(txn, i, assoc).unwrap().encode_v1().into());
+    let (start, end) = (pos(&txn, from, Assoc::After), pos(&txn, to, Assoc::Before));
+    let t = comments.insert(&mut txn, id, MapPrelim::default());
+    t.insert(&mut txn, "quote", quote);
+    t.insert(&mut txn, "start", start);
+    t.insert(&mut txn, "end", end);
+    t.insert(&mut txn, "created", 1764720000000.0);
+    t.insert(&mut txn, "resolved", yrs::Any::Null);
+    let msg = sd_any(&json!({ "id": format!("{id}-m"), "author": { "id": "acc1", "name": "小明" }, "text": "看一下", "at": 1764720000000.0 }));
+    t.insert(&mut txn, "messages", ArrayPrelim::from(vec![msg]));
 }
 
 fn sd_any(v: &serde_json::Value) -> yrs::Any {
@@ -152,6 +175,16 @@ fn export_layout_and_content() {
     assert_eq!(fm["負責人"], json!(["[[小華]]"]));
     assert!(!fm.contains_key("兩倍"), "formula 是計算出來的，不匯出");
     assert_eq!(body, format!("資料列正文 ![](../../assets/{img}.png)"));
+
+    let c: serde_json::Value = serde_json::from_str(&s(&files, ".share-doc/comments/n1.json")).unwrap();
+    assert_eq!(c["page"], json!("專案/會議記錄.md"));
+    assert_eq!(c["threads"][0]["from"], json!(2));
+    assert_eq!(c["threads"][0]["to"], json!(4));
+    assert_eq!(c["threads"][0]["created"], json!(1764720000000i64), "時間戳記寫成整數");
+    assert_eq!(c["threads"][0]["messages"][0]["author"]["name"], json!("小明"));
+    let c: serde_json::Value = serde_json::from_str(&s(&files, ".share-doc/comments/r1.json")).unwrap();
+    assert_eq!(c["page"], json!("專案/任務/設計.md"), "資料列的留言也匯出");
+    assert!(!files.contains_key(".share-doc/comments/n2.json"), "沒有留言的頁面不產生檔案");
 }
 
 #[test]

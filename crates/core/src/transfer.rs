@@ -7,13 +7,19 @@
 //! <資料夾>/<頁面標題>.html               HTML 頁面的原始碼（照原樣，不改寫 blob 連結）
 //! assets/<blobId>.<副檔名>
 //! .share-doc/manifest.json              ID 和順序（以及人員清單），讓重新匯入時可以完整還原
+//! .share-doc/comments/<頁面 ID>.json     那一頁的留言（只有有留言的頁面才有）
 //! ```
 //!
 //! 資料列的 frontmatter：select / multi_select 寫選項名稱，relation 寫 `[[列標題]]`，
 //! person 寫人員名稱，file 寫 `{ "name", "path", "mime" }`（path 是相對於那個 .md 的 assets 路徑）。
 //!
 //! manifest 的版本：1 = 最初的格式；2 = 加上 `people`、person 和 file 欄位（v0.7.0）；
-//! 3 = 加上 HTML 頁面（`kind: "html"`，v0.28.0）。都能匯入；舊版匯入 3 時會略過 HTML 頁面。
+//! 3 = 加上 HTML 頁面（`kind: "html"`，v0.28.0）；4 = 加上留言（`.share-doc/comments/`，v0.44.0）。
+//! 都能匯入；舊版匯入 3 時會略過 HTML 頁面，匯入 4 時會略過留言。
+//!
+//! 留言檔：`{ "version": 1, "page": 匯出路徑, "threads": [{ id, quote, from, to, created, resolved, messages }] }`。
+//! `from` / `to` 是留言範圍在正文裡的位置（UTF-16，跟 JS 的字串索引一樣），原文被整段刪掉時是 null；
+//! 匯入時從位置重新產生 `Y.RelativePosition`（舊的指向原本文件裡的項目，換了文件就失效）。
 //!
 //! 沒有 manifest 的資料夾（例如 Obsidian vault）也能匯入：資料夾變成資料夾，.md 變成筆記，.html 變成 HTML 頁面，圖片變成 blob；
 //! Obsidian 的語法轉成我們的（見 `obsidian.rs`）。Notion 的匯出先由 `notion.rs` 轉成這個格式再匯入。
@@ -23,7 +29,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as J};
-use yrs::{Any, Doc, Map, MapPrelim, MapRef, Out, ReadTxn, Text, Transact};
+use yrs::updates::decoder::Decode;
+use yrs::updates::encoder::Encode;
+use yrs::{Any, Array, ArrayPrelim, Assoc, Doc, IndexedSequence, Map, MapPrelim, MapRef, Out, ReadTxn, StickyIndex, Text, Transact};
 
 use crate::blob::{blob_id, is_valid_blob_id};
 use crate::db::model::{any_to_json, file_entries, read_database, read_people, PropKind};
@@ -32,7 +40,11 @@ use crate::{Error, Result, Workspace};
 
 pub const MANIFEST_PATH: &str = ".share-doc/manifest.json";
 /// 匯出格式的版本（見檔案開頭的說明）。
-pub const MANIFEST_VERSION: u32 = 3;
+pub const MANIFEST_VERSION: u32 = 4;
+/// 每一頁的留言（見檔案開頭的說明）。
+pub const COMMENTS_DIR: &str = ".share-doc/comments";
+/// 頁面 Doc 裡放留言的 Y.Map（跟 `packages/model/src/comments.ts` 一樣）。
+const COMMENTS: &str = "comments";
 
 #[derive(Debug, Clone)]
 pub struct ExportFile {
@@ -359,6 +371,7 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                     note_props_json(&doc.transact(), &m)
                 };
                 let body = rewrite_blob_links(&note_body(doc), depth, &ext_of, &mut assets);
+                push_comments(&mut bundle, &n.id, &path, doc);
                 bundle.files.push(ExportFile { path, data: format!("{}{}", frontmatter(&props), body).into_bytes() });
             }
             NodeKind::Html => {
@@ -424,7 +437,9 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                             fm.push((p.name.clone(), v));
                         }
                     }
-                    let body = rewrite_blob_links(&note_body(ws.doc(&r.id)?), depth + 1, &ext_of, &mut assets);
+                    let row_doc = ws.doc(&r.id)?;
+                    let body = rewrite_blob_links(&note_body(row_doc), depth + 1, &ext_of, &mut assets);
+                    push_comments(&mut bundle, &r.id, &format!("{path}/{rpath}"), row_doc);
                     bundle.files.push(ExportFile { path: format!("{path}/{rpath}"), data: format!("{}{}", frontmatter(&fm), body).into_bytes() });
                     mnode.rows.push(ManifestRow { id: r.id.clone(), path: rpath, order: r.order.clone() });
                 }
@@ -435,6 +450,120 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
     bundle.files.push(ExportFile { path: MANIFEST_PATH.into(), data: serde_json::to_vec_pretty(&manifest).unwrap() });
     bundle.assets = assets.into_iter().collect();
     Ok(bundle)
+}
+
+/// 數字是整數時寫成整數（時間戳記不要變成 `1733200000000.0`）。
+fn tidy_numbers(v: J) -> J {
+    match v {
+        J::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 9.0e15 => J::from(f as i64),
+            _ => J::Number(n),
+        },
+        J::Array(a) => J::Array(a.into_iter().map(tidy_numbers).collect()),
+        J::Object(o) => J::Object(o.into_iter().map(|(k, v)| (k, tidy_numbers(v))).collect()),
+        v => v,
+    }
+}
+
+/// 一頁的留言（討論串依位置、建立時間排；原文被刪掉的放最後）。
+pub fn read_comments(doc: &Doc) -> Vec<J> {
+    // get_or_insert_map 要在開讀取 transaction 之前（見 database_json）
+    let map = doc.get_or_insert_map(COMMENTS);
+    let txn = doc.transact();
+    let pos = |v: Option<Out>| -> Option<u32> {
+        match v {
+            Some(Out::Any(Any::Buffer(b))) => StickyIndex::decode_v1(&b).ok()?.get_offset(&txn).map(|o| o.index),
+            _ => None,
+        }
+    };
+    let mut out: Vec<(Option<u32>, f64, String, J)> = vec![];
+    for (id, v) in map.iter(&txn) {
+        let Out::YMap(t) = v else { continue };
+        let quote = match t.get(&txn, "quote") {
+            Some(Out::Any(Any::String(s))) => s.to_string(),
+            _ => String::new(),
+        };
+        let (from, to) = (pos(t.get(&txn, "start")), pos(t.get(&txn, "end")));
+        // 跟 comments.ts 的 readThread 一樣：開頭追上結尾（本來就是空範圍的不算）= 原文被整段刪掉
+        let range = match (from, to) {
+            (Some(f), Some(e)) if !(e <= f && !quote.is_empty()) => Some((f, e.max(f))),
+            _ => None,
+        };
+        let any = |k: &str| match t.get(&txn, k) {
+            Some(Out::Any(a)) => any_to_json(&a),
+            _ => J::Null,
+        };
+        let created = any("created").as_f64().unwrap_or(0.0);
+        let messages: Vec<J> = match t.get(&txn, "messages") {
+            Some(Out::YArray(a)) => a
+                .iter(&txn)
+                .filter_map(|m| match m {
+                    Out::Any(a) => Some(any_to_json(&a)),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        };
+        let thread = json!({
+            "id": id,
+            "quote": quote,
+            "from": range.map(|r| r.0),
+            "to": range.map(|r| r.1),
+            "created": created,
+            "resolved": any("resolved"),
+            "messages": messages,
+        });
+        out.push((range.map(|r| r.0), created, id.to_string(), tidy_numbers(thread)));
+    }
+    out.sort_by(|a, b| {
+        let p = |x: Option<u32>| x.map_or(u64::MAX, u64::from);
+        p(a.0).cmp(&p(b.0)).then(a.1.total_cmp(&b.1)).then_with(|| a.2.cmp(&b.2))
+    });
+    out.into_iter().map(|x| x.3).collect()
+}
+
+fn push_comments(bundle: &mut ExportBundle, id: &str, page: &str, doc: &Doc) {
+    let threads = read_comments(doc);
+    if threads.is_empty() {
+        return;
+    }
+    let data = serde_json::to_vec_pretty(&json!({ "version": 1, "page": page, "threads": threads })).unwrap();
+    bundle.files.push(ExportFile { path: format!("{COMMENTS_DIR}/{id}.json"), data });
+}
+
+/// 把留言寫回頁面 Doc（正文要先寫好）：從 `from` / `to` 重新產生相對位置。
+/// 開頭往右黏、結尾往左黏（跟 comments.ts 的 anchor 一樣）；位置是 null 的（原文已刪除）兩端都放在開頭。
+fn write_comments(doc: &Doc, threads: &[J]) {
+    let text = doc.get_or_insert_text(NOTE_BODY);
+    let map = doc.get_or_insert_map(COMMENTS);
+    let mut txn = doc.transact_mut();
+    let len = text.len(&txn);
+    let sticky = |txn: &yrs::TransactionMut, i: u32, assoc: Assoc| -> Any {
+        let idx = text.sticky_index(txn, i, assoc).unwrap_or_else(|| StickyIndex::from_type(txn, &text, assoc));
+        Any::Buffer(idx.encode_v1().into())
+    };
+    for t in threads {
+        let Some(id) = t["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 128) else { continue };
+        let (start, end) = match (t["from"].as_u64(), t["to"].as_u64()) {
+            (Some(f), Some(e)) => {
+                let f = (f.min(u64::from(len))) as u32;
+                let e = (e.min(u64::from(len)) as u32).max(f);
+                (sticky(&txn, f, Assoc::After), sticky(&txn, e, Assoc::Before))
+            }
+            _ => (sticky(&txn, 0, Assoc::Before), sticky(&txn, 0, Assoc::Before)),
+        };
+        let messages: Vec<Any> = t["messages"].as_array().map(|a| a.iter().filter(|m| m.is_object()).map(json_to_any).collect()).unwrap_or_default();
+        if messages.is_empty() {
+            continue;
+        }
+        let m = map.insert(&mut txn, id, MapPrelim::default());
+        m.insert(&mut txn, "quote", t["quote"].as_str().unwrap_or(""));
+        m.insert(&mut txn, "start", start);
+        m.insert(&mut txn, "end", end);
+        m.insert(&mut txn, "created", t["created"].as_f64().unwrap_or(0.0));
+        m.insert(&mut txn, "resolved", if t["resolved"].is_object() { json_to_any(&t["resolved"]) } else { Any::Null });
+        m.insert(&mut txn, "messages", ArrayPrelim::from(messages));
+    }
 }
 
 /// 桌面版：asset 的 MIME 直接從儲存層查。
@@ -538,9 +667,12 @@ pub(crate) fn order_keys(n: usize) -> Vec<String> {
         .collect()
 }
 
-fn body_doc(text: &str) -> Vec<u8> {
+fn body_doc(text: &str, comments: &[J]) -> Vec<u8> {
     let d = new_doc();
     d.get_or_insert_text(NOTE_BODY).insert(&mut d.transact_mut(), 0, text);
+    if !comments.is_empty() {
+        write_comments(&d, comments);
+    }
     encode_state(&d)
 }
 
@@ -642,6 +774,16 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
         .find(|(p, _)| p == MANIFEST_PATH)
         .and_then(|(_, d)| serde_json::from_slice(d).ok());
     let text = |p: &str| -> Option<String> { files.iter().find(|(q, _)| q == p).map(|(_, d)| String::from_utf8_lossy(d).into_owned()) };
+    // 留言（只有 manifest 的匯出才有，ID 跟原本一樣）
+    let comments_of = |id: &str| -> Vec<J> {
+        if manifest.is_none() {
+            return vec![];
+        }
+        text(&format!("{COMMENTS_DIR}/{id}.json"))
+            .and_then(|s| serde_json::from_str::<J>(&s).ok())
+            .and_then(|j| j["threads"].as_array().cloned())
+            .unwrap_or_default()
+    };
     let db_dirs: HashSet<String> = files
         .iter()
         .filter(|(p, _)| p.ends_with("/_database.yaml") || p == "_database.yaml")
@@ -805,11 +947,12 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                     };
                     t.insert(&mut txn, 0, &link_blobs(&body, dir_of(&n.path), &blob_of_path));
                 }
+                write_comments(&d, &comments_of(&n.id));
                 plan.docs.push((n.id.clone(), encode_state(&d)));
                 plan.notes += 1;
             }
             NodeKind::Html => {
-                plan.docs.push((n.id.clone(), body_doc(&text(&n.path).unwrap_or_default())));
+                plan.docs.push((n.id.clone(), body_doc(&text(&n.path).unwrap_or_default(), &[])));
                 plan.notes += 1;
             }
             NodeKind::Database => {
@@ -987,8 +1130,9 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                         None => body,
                     };
                     let body = link_blobs(&body, &n.path, &blob_of_path);
-                    if !body.is_empty() {
-                        plan.docs.push((rid.clone(), body_doc(&body)));
+                    let comments = comments_of(rid);
+                    if !body.is_empty() || !comments.is_empty() {
+                        plan.docs.push((rid.clone(), body_doc(&body, &comments)));
                     }
                     plan.rows += 1;
                 }

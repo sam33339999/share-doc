@@ -295,6 +295,75 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       expect((await host.getBlob(img.id))?.mime).toBe('image/png')
     })
 
+    it('留言跟著匯出、匯入：位置在新的 workspace 裡還是對的（Yjs 寫的相對位置 ↔ Rust）', async () => {
+      const host = await makeHost()
+      const ws = await host.createWorkspace('有留言')
+      await host.openWorkspace(ws.id)
+      const reg = new DocRegistry(host)
+      const tree = await reg.acquire('workspace')
+      const m = new Y.Map<unknown>()
+      tree.getMap<Y.Map<unknown>>('nodes').set('n1', m)
+      m.set('kind', 'note')
+      m.set('title', '討論')
+      m.set('parent', '')
+      m.set('order', 'a0')
+      m.set('trashed', false)
+      const doc = await reg.acquire('n1')
+      const body = doc.getText('body')
+      body.insert(0, '開頭 😀 預算要再確認 結尾')
+      // 跟 packages/model/src/comments.ts 的格式一樣
+      const thread = (id: string, from: number, to: number, resolved: unknown) => {
+        const t = new Y.Map<unknown>()
+        doc.getMap('comments').set(id, t)
+        t.set('quote', body.toString().slice(from, to))
+        t.set('start', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(body, from, 0)))
+        t.set('end', Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(body, to, -1)))
+        t.set('created', 1764720000000)
+        t.set('resolved', resolved)
+        const msgs = new Y.Array<unknown>()
+        msgs.push([{ id: `${id}-m`, author: { id: 'acc1', name: '小明' }, text: `@小華 看一下 ${id}`, at: 1764720000000 }])
+        t.set('messages', msgs)
+      }
+      const from = body.toString().indexOf('預算')
+      thread('t1', from, from + 2, null)
+      thread('t2', 0, 2, { by: { id: 'acc2', name: '小華' }, at: 1764720001000 })
+      thread('gone', 3, 5, null)
+      body.delete(3, 2) // 「😀」整段刪掉（UTF-16 是兩個單位）
+      body.insert(0, '新的一行\n') // 留言位置要跟著移動
+      await reg.flush()
+
+      const files = await host.exportFiles()
+      const file = files.find((f) => f.path === '.share-doc/comments/n1.json')
+      expect(file).toBeDefined()
+      const exported = JSON.parse(new TextDecoder().decode(file!.data))
+      expect(exported.page).toBe('討論.md')
+      const text = body.toString()
+      expect(exported.threads.map((t: { id: string; from: number | null; to: number | null }) => [t.id, t.from, t.to])).toEqual([
+        ['t2', 5, 7],
+        ['t1', text.indexOf('預算'), text.indexOf('預算') + 2],
+        ['gone', null, null],
+      ])
+
+      await host.importWorkspace({ name: '匯入的', files })
+      const d = new Y.Doc()
+      Y.applyUpdate(d, await host.openDoc('n1'))
+      const imported = d.getMap<Y.Map<unknown>>('comments')
+      const range = (id: string) =>
+        (['start', 'end'] as const).map(
+          (k) => Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(imported.get(id)!.get(k) as Uint8Array), d)?.index,
+        )
+      expect(d.getText('body').toString()).toBe(text)
+      expect(range('t1')).toEqual([text.indexOf('預算'), text.indexOf('預算') + 2])
+      expect(range('gone')).toEqual([0, 0])
+      expect(imported.get('t2')!.get('resolved')).toEqual({ by: { id: 'acc2', name: '小華' }, at: 1764720001000 })
+      expect((imported.get('t1')!.get('messages') as Y.Array<unknown>).toArray()).toEqual([
+        { id: 't1-m', author: { id: 'acc1', name: '小明' }, text: '@小華 看一下 t1', at: 1764720000000 },
+      ])
+      // 在新的文件裡繼續打字，位置還是跟著移動（相對位置指向新文件裡的項目）
+      d.getText('body').insert(0, 'XX')
+      expect(range('t1')).toEqual([text.indexOf('預算') + 2, text.indexOf('預算') + 4])
+    })
+
     it('清掉沒人用的 blob：垃圾桶裡的還算有人用；連續超過寬限期沒人用才刪', async () => {
       const host = await makeHost()
       const ws = await host.createWorkspace('w')
