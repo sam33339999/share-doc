@@ -169,6 +169,7 @@ test('建立與切換工作區，資料互相隔離', async () => {
   // 設定頁顯示 App 版本（建置時從 package.json 寫入）和平台
   const { version } = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }
   await page.getByTestId('open-settings').click()
+  await page.getByTestId('settings-nav-about').click()
   await expect(page.getByTestId('app-version')).toHaveText(`v${version}`)
   await expect(page.getByTestId('app-platform')).toHaveText('桌面版')
   await page.keyboard.press('Escape')

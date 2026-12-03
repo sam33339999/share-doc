@@ -30,6 +30,8 @@ test('用 email 連結登入', async () => {
 
   // 登出：同步停下來，同步設定裡出現登入表單
   await a.page.getByTestId('open-settings').click()
+  await a.page.getByTestId('settings-nav-account').click()
+  await a.page.getByTestId('settings-tab-profile').click()
   await a.page.getByTestId('settings-dialog').getByTestId('account-logout').click()
   await expect(syncStatus(a.page)).toHaveAttribute('data-state', 'error')
   await a.page.keyboard.press('Escape')

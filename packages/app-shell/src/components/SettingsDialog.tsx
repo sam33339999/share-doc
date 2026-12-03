@@ -4,7 +4,7 @@ import { Input } from '@share-doc/ui-kit/components/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
 import { deletePerson, peopleMap, readPeople, renamePerson } from '@share-doc/model'
-import { Monitor, Moon, Settings, Sun, Trash2 } from 'lucide-react'
+import { Info, KeyRound, Monitor, Moon, Settings, Sun, Trash2, UserRound, Users } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useCommand } from '../commands'
 import { useHost } from '../host-context'
@@ -12,7 +12,9 @@ import { useWorkspace } from '../workspace-context'
 import { PRESENCE_COLORS, usePresenceSettings } from '../presence'
 import { useTheme, type ThemeMode } from '../theme'
 import { APP_VERSION } from '../version'
+import { openSettings, sectionDef, SETTINGS_SECTIONS, useSettingsNav, type SettingsSectionId } from '../settings-nav'
 import { AccountSettings } from './AccountSettings'
+import { SettingsTabs } from './SettingsTabs'
 
 const THEMES: { mode: ThemeMode; icon: typeof Sun }[] = [
   { mode: 'light', icon: Sun },
@@ -89,11 +91,12 @@ function CommitName({ value, onCommit, label }: { value: string; onCommit: (v: s
   )
 }
 
-/** 側欄底部的齒輪按鈕 + 設定對話框（外觀、關於）。 */
+/** 側欄底部的齒輪按鈕 + 設定對話框。開著哪一項記在 useSettingsNav（指令面板也能直接開到某一項）。 */
 export function SettingsButton() {
   const t = useT()
-  const [open, setOpen] = useState(false)
-  useCommand('settings', () => setOpen(true))
+  const open = useSettingsNav((s) => s.open)
+  const setOpen = useSettingsNav((s) => s.setOpen)
+  useCommand('settings', () => openSettings())
   return (
     <>
       <Tooltip>
@@ -109,40 +112,82 @@ export function SettingsButton() {
   )
 }
 
-export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+const SECTION_ICONS: Record<SettingsSectionId, typeof Sun> = {
+  personal: UserRound,
+  account: KeyRound,
+  workspace: Users,
+  about: Info,
+}
+
+/** 左欄：小標題（不能點）＋大項目。窄視窗時變成頂部一排可以橫向捲動的項目（小標題藏起來）。 */
+function SettingsNav() {
   const t = useT()
-  const { host } = useHost()
+  const section = useSettingsNav((s) => s.section)
+  const go = useSettingsNav((s) => s.go)
+  let lastGroup: string | null | undefined
+  return (
+    <nav
+      className="flex shrink-0 gap-1 overflow-x-auto border-b px-3 py-2 sm:w-40 sm:flex-col sm:overflow-x-visible sm:overflow-y-auto sm:border-r sm:border-b-0 sm:py-3"
+      aria-label={t('settings.title')}
+      data-testid="settings-nav"
+    >
+      {SETTINGS_SECTIONS.map((s, i) => {
+        const heading = s.group !== lastGroup
+        lastGroup = s.group
+        const Icon = SECTION_ICONS[s.id]
+        return (
+          <div key={s.id} className="contents">
+            {heading && (
+              <div className={`hidden px-2 pb-1 text-xs font-medium text-muted-foreground sm:block ${i === 0 ? '' : 'pt-3'} ${s.group ? '' : 'mt-auto'}`}>
+                {s.group ? t(`settings.groups.${s.group}`) : null}
+              </div>
+            )}
+            <Button
+              variant={section === s.id ? 'secondary' : 'ghost'}
+              size="sm"
+              className="shrink-0 justify-start"
+              aria-current={section === s.id ? 'page' : undefined}
+              onClick={() => go(s.id)}
+              data-testid={`settings-nav-${s.id}`}
+            >
+              <Icon />
+              {t(`settings.sections.${s.id}`)}
+            </Button>
+          </div>
+        )
+      })}
+    </nav>
+  )
+}
+
+function PersonalSection() {
+  const t = useT()
   const { mode, setMode } = useTheme()
   const presence = usePresenceSettings()
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto" data-testid="settings-dialog">
-        <DialogHeader>
-          <DialogTitle>{t('settings.title')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('settings.description')}</DialogDescription>
-        </DialogHeader>
-        <div className="flex flex-col gap-5">
-          <Section title={t('settings.appearance')}>
-            <Row label={t('theme.label')}>
-              <div className="flex gap-1" role="radiogroup" aria-label={t('theme.label')}>
-                {THEMES.map(({ mode: m, icon: Icon }) => (
-                  <Button
-                    key={m}
-                    type="button"
-                    size="sm"
-                    variant={mode === m ? 'secondary' : 'ghost'}
-                    role="radio"
-                    aria-checked={mode === m}
-                    onClick={() => setMode(m)}
-                    data-testid={`settings-theme-${m}`}
-                  >
-                    <Icon />
-                    {t(`theme.${m}`)}
-                  </Button>
-                ))}
-              </div>
-            </Row>
-          </Section>
+    <SettingsTabs tabs={sectionDef('personal').tabs}>
+      {(tab) =>
+        tab === 'appearance' ? (
+          <Row label={t('theme.label')}>
+            <div className="flex gap-1" role="radiogroup" aria-label={t('theme.label')}>
+              {THEMES.map(({ mode: m, icon: Icon }) => (
+                <Button
+                  key={m}
+                  type="button"
+                  size="sm"
+                  variant={mode === m ? 'secondary' : 'ghost'}
+                  role="radio"
+                  aria-checked={mode === m}
+                  onClick={() => setMode(m)}
+                  data-testid={`settings-theme-${m}`}
+                >
+                  <Icon />
+                  {t(`theme.${m}`)}
+                </Button>
+              ))}
+            </div>
+          </Row>
+        ) : (
           <Section title={t('settings.collab')}>
             <Row label={t('settings.displayName')}>
               <Input
@@ -174,22 +219,62 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
             </Row>
             <p className="text-xs text-muted-foreground">{t('settings.collabHint')}</p>
           </Section>
-          <Section title={t('account.title')}>
-            <AccountSettings />
-          </Section>
-          <PeopleSection />
-          <Section title={t('settings.about')}>
-            <Row label={t('settings.version')}>
-              <span className="font-mono text-muted-foreground select-text" data-testid="app-version">
-                v{APP_VERSION}
-              </span>
-            </Row>
-            <Row label={t('settings.platform')}>
-              <span className="text-muted-foreground" data-testid="app-platform">
-                {t(`settings.platforms.${host.platform}`)}
-              </span>
-            </Row>
-          </Section>
+        )
+      }
+    </SettingsTabs>
+  )
+}
+
+function WorkspaceSection() {
+  return <SettingsTabs tabs={sectionDef('workspace').tabs}>{() => <PeopleSection />}</SettingsTabs>
+}
+
+function AboutSection() {
+  const t = useT()
+  const { host } = useHost()
+  return (
+    <Section title={t('settings.about')}>
+      <Row label={t('settings.version')}>
+        <span className="font-mono text-muted-foreground select-text" data-testid="app-version">
+          v{APP_VERSION}
+        </span>
+      </Row>
+      <Row label={t('settings.platform')}>
+        <span className="text-muted-foreground" data-testid="app-platform">
+          {t(`settings.platforms.${host.platform}`)}
+        </span>
+      </Row>
+    </Section>
+  )
+}
+
+export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT()
+  const section = useSettingsNav((s) => s.section)
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        className="flex h-[min(560px,85vh)] flex-col gap-0 p-0 sm:max-w-[720px]"
+        data-testid="settings-dialog"
+        data-section={section}
+      >
+        <DialogHeader className="border-b px-4 py-3">
+          <DialogTitle>{t('settings.title')}</DialogTitle>
+          <DialogDescription className="sr-only">{t('settings.description')}</DialogDescription>
+        </DialogHeader>
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <SettingsNav />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4" data-testid={`settings-section-${section}`}>
+            {section === 'personal' ? (
+              <PersonalSection />
+            ) : section === 'account' ? (
+              <AccountSettings />
+            ) : section === 'workspace' ? (
+              <WorkspaceSection />
+            ) : (
+              <AboutSection />
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
