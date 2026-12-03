@@ -1,3 +1,4 @@
+import type { AiRequest, AiResponse, AiSlot } from './ai'
 import type { Backlink } from './generated/Backlink'
 import type { FormulaCheck } from './generated/FormulaCheck'
 import type { GifInfo } from './generated/GifInfo'
@@ -189,6 +190,14 @@ export interface Host {
   pushToGitHub(): Promise<GitHubPushResult>
   /** 下載 GitHub 上某個分支，匯入成新的工作區並打開它。公開的 repo 不用 token。 */
   importFromGitHub(input: { repo: string; branch?: string; token?: string }): Promise<{ workspace: WorkspaceInfo; report: ImportReport }>
+
+  // ── AI 連線（API key 只放在 Host 端，UI 拿不到；見 ai.ts） ──
+  /** 這台裝置有沒有存這一組的 key。 */
+  aiHasKey(slot: AiSlot): Promise<boolean>
+  /** 存（或用 null 刪掉）這一組的 key。桌面版用系統鑰匙圈加密，Web 版加密後放 IndexedDB。 */
+  aiSetKey(slot: AiSlot, key: string | null): Promise<void>
+  /** 送出請求：Host 把這一組的 key 放進標頭。連不上時 status 是 0（不會丟出錯誤）。 */
+  aiRequest(req: AiRequest): Promise<AiResponse>
 
   // ── 匯出、匯入 ──
   /** 目前 workspace 的所有匯出檔案（含 assets）。 */

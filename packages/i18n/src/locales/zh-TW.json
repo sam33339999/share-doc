@@ -327,6 +327,7 @@
     },
     "sections": {
       "personal": "個人化",
+      "ai": "AI",
       "account": "帳號",
       "workspace": "工作區",
       "about": "關於"
@@ -338,7 +339,9 @@
       "tokens": "存取 token",
       "invite": "註冊邀請",
       "people": "人員",
-      "labels": "分類"
+      "labels": "分類",
+      "generative": "生成模型",
+      "decision": "決策模型"
     }
   },
   "presence": {
@@ -796,7 +799,9 @@
       "githubImport": "從 GitHub 匯入",
       "mirror": "開啟或關閉鏡像資料夾",
       "shortcuts": "快捷鍵總覽",
-      "welcome": "開始使用"
+      "welcome": "開始使用",
+      "aiSettings": "AI 設定",
+      "labelSettings": "標籤和自動分類設定"
     }
   },
   "shortcuts": {
@@ -869,5 +874,39 @@
     "accept": "接受建議",
     "dismiss": "不要這個建議",
     "suggestedHint": "自動分類的建議（信心 {{confidence}}%）"
+  },
+  "ai": {
+    "generativeHint": "產生文字的模型（改寫、摘要、問答）。可以是自己架設的伺服器（Ollama、vLLM、LiteLLM…），只要相容 OpenAI 或 Anthropic 的 API。",
+    "decisionHint": "從固定選項裡選一個、附上信心值的模型，用在筆記自動分類。又快又便宜，但只能做選擇題。",
+    "protocol": "協定",
+    "protocols": {
+      "openai": "OpenAI 相容",
+      "anthropic": "Anthropic 相容"
+    },
+    "baseUrl": "Base URL",
+    "baseUrlHint": "預設是 {{url}}；自架的伺服器改成它的位址。",
+    "apiKey": "API key",
+    "keyPlaceholder": "貼上 API key",
+    "keyOptional": "貼上 API key（本機自架不需要可以留空）",
+    "keySaved": "已儲存（輸入新的會取代）",
+    "keySavedStatus": "這台裝置已經存了 key",
+    "keyNotSaved": "這台裝置還沒有存 key",
+    "keyDelete": "刪除 key",
+    "keyStoredDesktop": "key 只存在這台裝置（系統鑰匙圈加密），不會同步給其他成員，也不會進匯出。",
+    "keyStoredWeb": "key 只存在這個瀏覽器（加密後放在網站資料裡），不會同步給其他成員，也不會進匯出。",
+    "model": "模型",
+    "modelPlaceholder": "模型名稱",
+    "loadModels": "抓模型清單",
+    "modelsLoaded": "{{count}} 個模型",
+    "noModels": "端點沒有回傳任何模型，請手動輸入。",
+    "test": "測試連線",
+    "testReply": "連線成功，模型回覆：{{text}}",
+    "testDecision": "連線成功（{{model}}）：選了「{{choice}}」，信心 {{confidence}}%",
+    "corsHint": "Web 版從瀏覽器直接連線：自架的伺服器要允許跨來源（CORS），不然會連不上。",
+    "corsHintDecision": "Web 版從瀏覽器直接連線；決策模型的服務如果不允許跨來源，請改用桌面版。",
+    "provider": "服務",
+    "jev": "Jev（TypeSafe）",
+    "pinHint": "建議釘住版本（例如 jev-1.14.0），不要用 jev-latest：自動套用的門檻是對著某一版調的，換版本後可能要重新調。",
+    "advanced": "進階"
   }
 }

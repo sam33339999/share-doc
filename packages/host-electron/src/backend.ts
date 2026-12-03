@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, relayOrigin, stripCommonRoot, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
   type Backlink, type OpenTask, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
-  type ViewResult, type WorkspaceInfo,
+  type ViewResult, type WorkspaceInfo, aiKeyName, performAiRequest, type AiRequest, type AiResponse, type AiSlot,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import {
@@ -72,6 +72,8 @@ export interface BackendOptions {
   githubDelay?: number
   /** E2EE 用這把私鑰（MCP 的 token 金鑰，SHARE_DOC_KEY），不用帳號金鑰。 */
   e2eeKey?: string
+  /** AI 請求用的 fetch（測試時換成假的）。 */
+  fetch?: typeof fetch
 }
 
 interface Registry {
@@ -275,6 +277,20 @@ export class DesktopBackend {
     if (this.syncState.e2ee) this.e2ee?.touched()
     this.mirror?.schedule()
     this.github?.schedule()
+  }
+
+  // ── AI 連線（key 存在 SecretStore） ──
+
+  aiHasKey(slot: AiSlot): boolean {
+    return !!this.secrets.get(aiKeyName(slot))
+  }
+
+  aiSetKey(slot: AiSlot, key: string | null) {
+    this.secrets.set(aiKeyName(slot), key?.trim() ? key.trim() : null)
+  }
+
+  aiRequest(req: AiRequest): Promise<AiResponse> {
+    return performAiRequest(req, this.secrets.get(aiKeyName(req.slot)), this.opts.fetch)
   }
 
   // ── GitHub ──

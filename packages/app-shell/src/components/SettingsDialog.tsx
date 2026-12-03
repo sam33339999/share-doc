@@ -4,7 +4,7 @@ import { Input } from '@share-doc/ui-kit/components/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
 import { deletePerson, peopleMap, readPeople, renamePerson } from '@share-doc/model'
-import { Info, KeyRound, Monitor, Moon, Settings, Sun, Trash2, UserRound, Users } from 'lucide-react'
+import { Info, KeyRound, Monitor, Moon, Settings, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useCommand } from '../commands'
 import { useHost } from '../host-context'
@@ -14,6 +14,7 @@ import { useTheme, type ThemeMode } from '../theme'
 import { APP_VERSION } from '../version'
 import { openSettings, sectionDef, SETTINGS_SECTIONS, useSettingsNav, type SettingsSectionId } from '../settings-nav'
 import { AccountSettings } from './AccountSettings'
+import { AiSettings } from './AiSettings'
 import { LabelsSettings } from './LabelsSettings'
 import { SettingsTabs } from './SettingsTabs'
 
@@ -98,6 +99,8 @@ export function SettingsButton() {
   const open = useSettingsNav((s) => s.open)
   const setOpen = useSettingsNav((s) => s.setOpen)
   useCommand('settings', () => openSettings())
+  useCommand('aiSettings', () => openSettings('ai'))
+  useCommand('labelSettings', () => openSettings('workspace', 'labels'))
   return (
     <>
       <Tooltip>
@@ -115,6 +118,7 @@ export function SettingsButton() {
 
 const SECTION_ICONS: Record<SettingsSectionId, typeof Sun> = {
   personal: UserRound,
+  ai: Sparkles,
   account: KeyRound,
   workspace: Users,
   about: Info,
@@ -268,6 +272,8 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4" data-testid={`settings-section-${section}`}>
             {section === 'personal' ? (
               <PersonalSection />
+            ) : section === 'ai' ? (
+              <AiSettings />
             ) : section === 'account' ? (
               <AccountSettings />
             ) : section === 'workspace' ? (

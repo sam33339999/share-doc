@@ -327,6 +327,7 @@
     },
     "sections": {
       "personal": "Personal",
+      "ai": "AI",
       "account": "Account",
       "workspace": "Workspace",
       "about": "About"
@@ -338,7 +339,9 @@
       "tokens": "Access tokens",
       "invite": "Invites",
       "people": "People",
-      "labels": "Labels"
+      "labels": "Labels",
+      "generative": "Generative model",
+      "decision": "Decision model"
     }
   },
   "presence": {
@@ -796,7 +799,9 @@
       "githubImport": "Import from GitHub",
       "mirror": "Turn mirror folder on or off",
       "shortcuts": "Keyboard shortcuts",
-      "welcome": "Getting started"
+      "welcome": "Getting started",
+      "aiSettings": "AI settings",
+      "labelSettings": "Labels and automatic labeling settings"
     }
   },
   "shortcuts": {
@@ -869,5 +874,39 @@
     "accept": "Accept suggestion",
     "dismiss": "Dismiss suggestion",
     "suggestedHint": "Suggested automatically ({{confidence}}% confidence)"
+  },
+  "ai": {
+    "generativeHint": "A model that writes text (rewrite, summarize, answer). It can be your own server (Ollama, vLLM, LiteLLM…) as long as it speaks the OpenAI or Anthropic API.",
+    "decisionHint": "A model that picks one of a fixed set of options with a confidence score, used for automatic labeling. Fast and cheap, but it only answers multiple-choice questions.",
+    "protocol": "Protocol",
+    "protocols": {
+      "openai": "OpenAI-compatible",
+      "anthropic": "Anthropic-compatible"
+    },
+    "baseUrl": "Base URL",
+    "baseUrlHint": "Default: {{url}}. For your own server, use its address.",
+    "apiKey": "API key",
+    "keyPlaceholder": "Paste an API key",
+    "keyOptional": "Paste an API key (leave empty for local servers that don’t need one)",
+    "keySaved": "Saved (typing a new one replaces it)",
+    "keySavedStatus": "A key is saved on this device",
+    "keyNotSaved": "No key saved on this device",
+    "keyDelete": "Delete key",
+    "keyStoredDesktop": "The key stays on this device (encrypted with the system keychain). It is never synced to other members or exported.",
+    "keyStoredWeb": "The key stays in this browser (encrypted in site data). It is never synced to other members or exported.",
+    "model": "Model",
+    "modelPlaceholder": "Model name",
+    "loadModels": "Load models",
+    "modelsLoaded": "{{count}} models",
+    "noModels": "The endpoint returned no models. Type one in.",
+    "test": "Test connection",
+    "testReply": "Connected. The model replied: {{text}}",
+    "testDecision": "Connected ({{model}}): picked “{{choice}}” with {{confidence}}% confidence",
+    "corsHint": "The web version connects straight from the browser: your own server must allow cross-origin requests (CORS).",
+    "corsHintDecision": "The web version connects straight from the browser. If the decision model service doesn’t allow cross-origin requests, use the desktop app.",
+    "provider": "Service",
+    "jev": "Jev (TypeSafe)",
+    "pinHint": "Pin a version (for example jev-1.14.0) rather than jev-latest: the auto-apply threshold is tuned for one version and may need retuning after a change.",
+    "advanced": "Advanced"
   }
 }
