@@ -15,7 +15,8 @@ const INSTRUCTIONS = `share-doc 是一個即時共編的筆記和資料庫 App�
   CSS 和 JS 寫在頁面裡（<style>、<script>），預設不能連網（不能用 CDN），不能用 localStorage、cookie，也碰不到工作區的其他資料。
   HTML 頁面的原始碼一樣可以用 read_page 讀、用 edit_page 改。
 - 筆記和資料列可以留言（給人看的討論，不改正文）：list_comments 讀、add_comment 留言或回覆、resolve_comment 標成已解決。
-  read_page 會提示有幾個未解決的留言；被要求「看留言、處理意見」時，改完正文可以回覆並標成已解決。`
+  read_page 會提示有幾個未解決的留言；被要求「看留言、處理意見」時，改完正文可以回覆並標成已解決。
+- 筆記可以貼標籤（read_page 會列出）：list_labels 看有哪些標籤和說明，set_labels 貼上或拿掉。`
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
@@ -231,6 +232,32 @@ export function createServer(session: Session, version: string): McpServer {
       },
     },
     (input) => run(() => tools.updateRow(input)),
+  )
+
+  server.registerTool(
+    'list_labels',
+    {
+      title: '列出標籤',
+      description: '列出工作區的標籤（名稱、說明、有幾篇筆記貼著）。筆記可以貼標籤分類；說明寫的是「什麼樣的筆記屬於這個標籤」。',
+      annotations: { readOnlyHint: true },
+    },
+    () => run(() => tools.listLabels()),
+  )
+
+  server.registerTool(
+    'set_labels',
+    {
+      title: '貼標籤',
+      description:
+        '幫筆記貼上或拿掉標籤（用標籤名稱）。add 裡沒有的標籤會自動新增；要選標籤時先用 list_labels 看有哪些、各自的說明。' +
+        '拿掉的標籤之後不會被 App 的自動分類貼回來。',
+      inputSchema: {
+        page,
+        add: z.array(z.string()).optional().describe('要貼上的標籤名稱'),
+        remove: z.array(z.string()).optional().describe('要拿掉的標籤名稱'),
+      },
+    },
+    (input) => run(() => tools.setLabels(input)),
   )
 
   return server

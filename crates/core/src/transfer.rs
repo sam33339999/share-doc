@@ -6,7 +6,7 @@
 //! <資料夾>/<資料庫標題>/<資料列標題>.md  欄位值放在 frontmatter（以欄位名稱為 key），下面是正文
 //! <資料夾>/<頁面標題>.html               HTML 頁面的原始碼（照原樣，不改寫 blob 連結）
 //! assets/<blobId>.<副檔名>
-//! .share-doc/manifest.json              ID 和順序（以及人員清單），讓重新匯入時可以完整還原
+//! .share-doc/manifest.json              ID 和順序（以及人員清單、標籤），讓重新匯入時可以完整還原
 //! .share-doc/comments/<頁面 ID>.json     那一頁的留言（只有有留言的頁面才有）
 //! ```
 //!
@@ -14,8 +14,9 @@
 //! person 寫人員名稱，file 寫 `{ "name", "path", "mime" }`（path 是相對於那個 .md 的 assets 路徑）。
 //!
 //! manifest 的版本：1 = 最初的格式；2 = 加上 `people`、person 和 file 欄位（v0.7.0）；
-//! 3 = 加上 HTML 頁面（`kind: "html"`，v0.28.0）；4 = 加上留言（`.share-doc/comments/`，v0.44.0）。
-//! 都能匯入；舊版匯入 3 時會略過 HTML 頁面，匯入 4 時會略過留言。
+//! 3 = 加上 HTML 頁面（`kind: "html"`，v0.28.0）；4 = 加上留言（`.share-doc/comments/`，v0.44.0）；
+//! 5 = 加上標籤（manifest 的 `labels` 清單、每個節點的 `labels`：標籤 ID → `user` / `auto`）。
+//! 都能匯入；舊版匯入 3 時會略過 HTML 頁面，匯入 4 時會略過留言，匯入 5 時會略過標籤。
 //!
 //! 留言檔：`{ "version": 1, "page": 匯出路徑, "threads": [{ id, quote, from, to, created, resolved, messages }] }`。
 //! `from` / `to` 是留言範圍在正文裡的位置（UTF-16，跟 JS 的字串索引一樣），原文被整段刪掉時是 null；
@@ -35,12 +36,13 @@ use yrs::{Any, Array, ArrayPrelim, Assoc, Doc, IndexedSequence, Map, MapPrelim, 
 
 use crate::blob::{blob_id, is_valid_blob_id};
 use crate::db::model::{any_to_json, file_entries, read_database, read_people, PropKind};
+use crate::labels::{insert_label, read_labels, read_node_labels, set_node_labels, LabelDef, LABELS};
 use crate::schema::{encode_state, insert_node, new_doc, note_body, read_nodes, NodeInfo, NodeKind, NODES, NOTE_BODY, NOTE_PROPS, WORKSPACE_DOC};
 use crate::{Error, Result, Workspace};
 
 pub const MANIFEST_PATH: &str = ".share-doc/manifest.json";
 /// 匯出格式的版本（見檔案開頭的說明）。
-pub const MANIFEST_VERSION: u32 = 4;
+pub const MANIFEST_VERSION: u32 = 5;
 /// 每一頁的留言（見檔案開頭的說明）。
 pub const COMMENTS_DIR: &str = ".share-doc/comments";
 /// 頁面 Doc 裡放留言的 Y.Map（跟 `packages/model/src/comments.ts` 一樣）。
@@ -66,6 +68,9 @@ struct Manifest {
     /// 整個 workspace 的人員清單（person 欄位用；匯入時保留 ID 和顏色）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     people: Vec<ManifestPerson>,
+    /// 標籤清單（第 5 版）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    labels: Vec<LabelDef>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -85,6 +90,9 @@ struct ManifestNode {
     order: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rows: Vec<ManifestRow>,
+    /// 貼著的標籤：標籤 ID → `user` / `auto`（第 5 版）。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    labels: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -352,16 +360,26 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
     let mut bundle = ExportBundle::default();
     let mut assets: BTreeMap<String, String> = BTreeMap::new();
     let people = read_people(ws.doc(WORKSPACE_DOC)?);
+    let mut node_labels = read_node_labels(ws.doc(WORKSPACE_DOC)?);
     let mut manifest = Manifest {
         version: MANIFEST_VERSION,
         nodes: vec![],
         people: people.iter().map(|p| ManifestPerson { id: p.id.clone(), name: p.name.clone(), color: p.color.clone() }).collect(),
+        labels: read_labels(ws.doc(WORKSPACE_DOC)?),
     };
 
     for n in order {
         let path = paths[&n.id].clone();
         let depth = path.matches('/').count();
-        let mut mnode = ManifestNode { id: n.id.clone(), kind: n.kind.as_str().into(), path: path.clone(), parent: n.parent.clone(), order: n.order.clone(), rows: vec![] };
+        let mut mnode = ManifestNode {
+            id: n.id.clone(),
+            kind: n.kind.as_str().into(),
+            path: path.clone(),
+            parent: n.parent.clone(),
+            order: n.order.clone(),
+            rows: vec![],
+            labels: node_labels.remove(&n.id).unwrap_or_default(),
+        };
         match n.kind {
             NodeKind::Folder => {}
             NodeKind::Note => {
@@ -894,11 +912,24 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
     // 3. Workspace Doc（檔案樹、人員清單）。人員在讀資料列時可能還會增加，所以最後才編碼。
     let tree = new_doc();
     let people_map = tree.get_or_insert_map("people");
+    let labels_map = tree.get_or_insert_map(LABELS);
     {
         let map = tree.get_or_insert_map(NODES);
         let mut txn = tree.transact_mut();
         for n in &nodes {
             insert_node(&mut txn, &map, &NodeInfo { id: n.id.clone(), kind: n.kind, title: n.title.clone(), parent: n.parent.clone(), order: n.order.clone(), trashed: false });
+        }
+        // 標籤（第 5 版的 manifest 才有）：清單保留 ID，節點上貼著的標籤只留清單裡有的
+        if let Some(m) = &manifest {
+            let mut known = HashSet::new();
+            for l in m.labels.iter().filter(|l| crate::workspace::is_valid_doc_id(&l.id) && !l.name.trim().is_empty()) {
+                insert_label(&mut txn, &labels_map, l);
+                known.insert(l.id.as_str());
+            }
+            for n in m.nodes.iter().filter(|n| !n.labels.is_empty()) {
+                let tags: BTreeMap<String, String> = n.labels.iter().filter(|(id, _)| known.contains(id.as_str())).map(|(a, b)| (a.clone(), b.clone())).collect();
+                set_node_labels(&mut txn, &map, &n.id, &tags);
+            }
         }
     }
     // 名稱（小寫）→ 人員 ID

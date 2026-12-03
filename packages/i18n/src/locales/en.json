@@ -337,7 +337,8 @@
       "profile": "Sign-in",
       "tokens": "Access tokens",
       "invite": "Invites",
-      "people": "People"
+      "people": "People",
+      "labels": "Labels"
     }
   },
   "presence": {
@@ -843,5 +844,30 @@
       "code": "Inline code",
       "highlight": "Highlight"
     }
+  },
+  "labels": {
+    "title": "Labels",
+    "hint": "Notes can have labels. Describe what kind of note belongs to each label — automatic labeling follows the description.",
+    "empty": "No labels yet.",
+    "newName": "New label name",
+    "addLabel": "Add",
+    "name": "Name",
+    "description": "Description",
+    "descriptionPlaceholder": "What kind of note belongs here (used by automatic labeling)",
+    "color": "Color",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "delete": "Delete label",
+    "deleteConfirm": "{{count}} notes have “{{name}}”. Deleting it removes the label from those notes.",
+    "autoOption": "Use for automatic labeling",
+    "add": "Label",
+    "searchOrCreate": "Search or create a label…",
+    "create": "Create “{{name}}”",
+    "manage": "Manage labels…",
+    "remove": "Remove “{{name}}”",
+    "autoApplied": "Added automatically",
+    "accept": "Accept suggestion",
+    "dismiss": "Dismiss suggestion",
+    "suggestedHint": "Suggested automatically ({{confidence}}% confidence)"
   }
 }

@@ -1,0 +1,71 @@
+// 標籤的 React hooks：工作區的標籤清單、某篇筆記貼著的標籤、分類設定。資料結構見 packages/model/src/labels.ts。
+import { labelsMap, nodesMap, readClassifySettings, readLabels, readNodeLabels, type ClassifySettings, type Label, type NodeLabels } from '@share-doc/model'
+import { useEffect, useMemo, useState } from 'react'
+import type * as Y from 'yjs'
+
+/** 訂閱 Y 型別的變動，算出來的值沒變（用 key 比較）就不重畫。 */
+function useDerived<T>(doc: Y.Doc, read: () => T, key: (v: T) => string, subscribe: (cb: () => void) => () => void, deps: unknown[]): T {
+  const [state, setState] = useState(() => {
+    const v = read()
+    return { v, k: key(v) }
+  })
+  useEffect(() => {
+    const update = () => {
+      const v = read()
+      const k = key(v)
+      setState((prev) => (prev.k === k ? prev : { v, k }))
+    }
+    update()
+    return subscribe(update)
+  }, [doc, ...deps])
+  return state.v
+}
+
+export function useLabels(doc: Y.Doc): Label[] {
+  return useDerived(
+    doc,
+    () => readLabels(doc),
+    (v) => JSON.stringify(v),
+    (cb) => {
+      const m = labelsMap(doc)
+      m.observeDeep(cb)
+      return () => m.unobserveDeep(cb)
+    },
+    [],
+  )
+}
+
+const nodeLabelsKey = (v: NodeLabels) =>
+  JSON.stringify([[...v.labels], [...v.suggested], [...v.dismissed], v.classified])
+
+/** 某篇筆記貼著的標籤（已刪除的標籤會被過濾掉）。 */
+export function useNodeLabels(doc: Y.Doc, nodeId: string): NodeLabels {
+  const labels = useLabels(doc)
+  const known = useMemo(() => new Set(labels.map((l) => l.id)), [labels])
+  return useDerived(
+    doc,
+    () => readNodeLabels(doc, nodeId, known),
+    nodeLabelsKey,
+    (cb) => {
+      // 節點上的欄位是巢狀的 Y.Map：其他節點的變動也會進來，但重算一個節點很便宜，結果沒變也不會重畫
+      const m = nodesMap(doc)
+      m.observeDeep(cb)
+      return () => m.unobserveDeep(cb)
+    },
+    [nodeId, known],
+  )
+}
+
+export function useClassifySettings(doc: Y.Doc): ClassifySettings {
+  return useDerived(
+    doc,
+    () => readClassifySettings(doc),
+    (v) => JSON.stringify(v),
+    (cb) => {
+      const m = doc.getMap('classify')
+      m.observe(cb)
+      return () => m.unobserve(cb)
+    },
+    [],
+  )
+}

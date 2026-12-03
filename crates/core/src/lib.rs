@@ -11,6 +11,7 @@ pub mod media;
 pub mod error;
 pub mod gc;
 pub mod history;
+pub mod labels;
 pub mod links;
 pub mod schema;
 pub mod search;
