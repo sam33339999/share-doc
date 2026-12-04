@@ -119,6 +119,8 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   await expect(page.locator('[data-command="insert:h3"]'), `${where}：指令面板`).toHaveAttribute('data-selected', 'true')
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('command-palette')).toBeHidden()
+  // 面板關掉後焦點才回到編輯器（onCloseAutoFocus）：等它回來再打字，不然慢一點的機器（CI 的 macOS）第一個字會打到別的地方
+  await expect(ed, `${where}：指令面板關掉後焦點回到編輯器`).toBeFocused()
   await page.keyboard.type('面板插入')
   await expect(ed, `${where}：指令面板的插入`).toContainText('### 面板插入')
 
