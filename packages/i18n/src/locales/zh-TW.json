@@ -803,7 +803,8 @@
       "welcome": "開始使用",
       "aiSettings": "AI 設定",
       "aiQuick": "問 AI",
-      "aiPanel": "打開／關掉 AI 面板（針對這一頁）",
+      "aiPanel": "打開／關掉 AI 面板",
+      "aiNew": "新的 AI 對話",
       "labelSettings": "標籤和自動分類設定"
     }
   },
@@ -947,8 +948,35 @@
       "emptyNoPage": "現在沒有打開頁面，可以直接問一般的問題。打開筆記、HTML 頁面或資料庫後，會針對那一頁回答。",
       "emptyQuick": "快速問一個問題（不會附上頁面內容，除非勾選「附上目前頁面」）。再按一次 {{key}} 回到快速切換。",
       "attachPage": "附上目前頁面",
-      "openPanel": "改用側邊面板（針對目前頁面）",
-      "contextTruncated": "這一頁太長，只有前面一部分交給模型，後面的內容它看不到。"
+      "contextTruncated": "這一頁太長，只有前面一部分交給模型，後面的內容它看不到。",
+      "dock": "停靠到側邊繼續",
+      "tabGlobal": "全域",
+      "tabPage": "頁面",
+      "tabPageDisabled": "打開筆記、HTML 頁面或資料庫後，可以針對那一頁對話。",
+      "untitled": "新對話",
+      "list": "對話列表",
+      "search": "搜尋對話標題…",
+      "noChats": "還沒有對話",
+      "noMatch": "找不到符合的對話",
+      "rename": "重新命名",
+      "delete": "刪除",
+      "deleted": "已刪除對話「{{title}}」",
+      "undo": "復原",
+      "attached": "附上：{{title}}",
+      "attachCurrent": "附上目前頁面：{{title}}",
+      "recent": "最近的對話",
+      "today": "今天 {{time}}",
+      "yesterday": "昨天",
+      "answering": "回答中",
+      "emptyGlobal": "問任何問題。這段對話不屬於哪一頁，切換文章也不會換掉；要針對目前打開的頁面，勾選下面的「附上目前頁面」。"
+    },
+    "chats": {
+      "title": "AI 對話",
+      "count": "這台裝置存了 {{count}} 段 AI 對話（只存在這台裝置，不會同步、不會匯出）。",
+      "deleteAll": "刪除全部對話",
+      "deleteAllTitle": "刪除全部 AI 對話？",
+      "deleteAllConfirm": "這台裝置上所有工作區的 {{count}} 段 AI 對話都會刪掉，刪除後無法復原。",
+      "deletedAll": "已刪除 {{count}} 段 AI 對話"
     }
   },
   "classify": {

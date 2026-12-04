@@ -803,7 +803,8 @@
       "welcome": "Getting started",
       "aiSettings": "AI settings",
       "aiQuick": "Ask AI",
-      "aiPanel": "Toggle AI panel (about this page)",
+      "aiPanel": "Toggle AI panel",
+      "aiNew": "New AI chat",
       "labelSettings": "Labels and automatic labeling settings"
     }
   },
@@ -947,8 +948,35 @@
       "emptyNoPage": "No page is open, so this is a general chat. Open a note, HTML page or database to ask about it.",
       "emptyQuick": "Ask a quick question (page content is not included unless you tick “Include current page”). Press {{key}} again to go back to the quick switcher.",
       "attachPage": "Include current page",
-      "openPanel": "Use the side panel (about the current page)",
-      "contextTruncated": "This page is too long: only the first part was sent to the model, it can't see the rest."
+      "contextTruncated": "This page is too long: only the first part was sent to the model, it can't see the rest.",
+      "dock": "Dock to the side and continue",
+      "tabGlobal": "General",
+      "tabPage": "This page",
+      "tabPageDisabled": "Open a note, HTML page or database to chat about that page.",
+      "untitled": "New chat",
+      "list": "Chats",
+      "search": "Search chat titles…",
+      "noChats": "No chats yet",
+      "noMatch": "No matching chats",
+      "rename": "Rename",
+      "delete": "Delete",
+      "deleted": "Deleted chat “{{title}}”",
+      "undo": "Undo",
+      "attached": "Included: {{title}}",
+      "attachCurrent": "Include current page: {{title}}",
+      "recent": "Recent chats",
+      "today": "Today {{time}}",
+      "yesterday": "Yesterday",
+      "answering": "Answering",
+      "emptyGlobal": "Ask anything. This chat doesn’t belong to a page and stays put when you switch pages; to ask about the open page, tick “Include current page” below."
+    },
+    "chats": {
+      "title": "AI chats",
+      "count": "This device has {{count}} saved AI chat(s). They stay on this device only: not synced, not exported.",
+      "deleteAll": "Delete all chats",
+      "deleteAllTitle": "Delete all AI chats?",
+      "deleteAllConfirm": "All {{count}} AI chat(s) on this device, across every workspace, will be deleted. This can’t be undone.",
+      "deletedAll": "Deleted {{count}} AI chat(s)"
     }
   },
   "classify": {

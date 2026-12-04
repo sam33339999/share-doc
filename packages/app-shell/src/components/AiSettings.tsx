@@ -2,10 +2,16 @@
 // 設定和 key 都只存在這台裝置；key 交給 Host 保管，介面只知道「授權的來源、有沒有 key」。規格見 docs/settings-and-ai-spec.md §2。
 import type { AiSlot } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@share-doc/ui-kit/components/alert-dialog'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Input } from '@share-doc/ui-kit/components/input'
 import { CircleCheck, CircleX, KeyRound, Loader2, RefreshCw, Trash2 } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
+import { chatCount, deleteAllChats, useAiChat } from '../ai/chat'
 import { decideChoice, decisionModels, generate, generativeModels } from '../ai/client'
 import { connectionState, useAiConnection } from '../ai/hooks'
 import { DEFAULT_BASE_URL, GENERATIVE_PROTOCOLS } from '../ai/protocols'
@@ -209,6 +215,63 @@ function GenerativePanel() {
       <ModelField slot="generative" value={conn.model} onChange={(model) => settings.setGenerative({ model })} load={() => generativeModels(host, conn)} />
       <TestButton slot="generative" run={async () => t('ai.testReply', { text: (await generate(host, conn, 'Reply with the single word: OK', 64)).trim() || '—' })} />
       {host.platform === 'web' && <p className="text-xs text-muted-foreground">{t('ai.corsHint')}</p>}
+      <ChatsField />
+    </div>
+  )
+}
+
+/** 這台裝置存了幾段 AI 對話，和「刪除全部對話」（要確認）。 */
+function ChatsField() {
+  const t = useT()
+  const [count, setCount] = useState<number | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  // 對話有變（送出、刪除、別的視窗寫入後重讀）就重新數
+  const convs = useAiChat((s) => s.convs)
+  useEffect(() => {
+    let alive = true
+    void chatCount().then((n) => alive && setCount(n), () => {})
+    return () => {
+      alive = false
+    }
+  }, [convs])
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4" data-testid="ai-chats">
+      <span className="text-sm">{t('ai.chats.title')}</span>
+      <p className="text-xs text-muted-foreground" data-testid="ai-chats-count" data-count={count ?? ''}>
+        {t('ai.chats.count', { count: count ?? 0 })}
+      </p>
+      <div>
+        <Button size="sm" variant="outline" disabled={!count} onClick={() => setConfirm(true)} data-testid="ai-chats-delete-all">
+          <Trash2 />
+          {t('ai.chats.deleteAll')}
+        </Button>
+      </div>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('ai.chats.deleteAllTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('ai.chats.deleteAllConfirm', { count: count ?? 0 })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              data-testid="ai-chats-delete-all-confirm"
+              onClick={() =>
+                void deleteAllChats().then(
+                  (n) => {
+                    setCount(0)
+                    toast.success(t('ai.chats.deletedAll', { count: n }))
+                  },
+                  (e) => toast.error(message(e)),
+                )
+              }
+            >
+              {t('ai.chats.deleteAll')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

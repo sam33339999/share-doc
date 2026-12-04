@@ -163,7 +163,7 @@ test('側邊 AI 面板：還沒設定時帶去設定；回答串流出現；附�
   await second.getByTestId('ai-insert').click()
   await expect(editor(page)).toContainText('負責人是小明。小明。')
 
-  // 每一頁有自己的對話：換頁是空的，回來還在；新對話清掉
+  // 「頁面」分頁跟著目前的頁面：換頁是空的，回來還在；新對話換成空的（原本那段留在列表裡，見 m41）
   await createNote(page, '另一篇')
   await expect(panel.getByTestId('ai-context')).toContainText('另一篇')
   await expect(panel.getByTestId('ai-turn')).toHaveCount(0)
@@ -287,10 +287,11 @@ test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視�
   await quick.getByTestId('ai-quick-new').click()
   await expect(quick.getByTestId('ai-turn')).toHaveCount(0)
 
-  // 改用側邊面板
+  // 停靠到側邊：側邊面板的「全域」分頁（同一段對話的細節在 m41）
   await quick.getByTestId('ai-quick-to-panel').click()
   await expect(quick).toBeHidden()
-  await expect(page.getByTestId('ai-panel').getByTestId('ai-context')).toContainText('機密筆記')
+  await expect(page.getByTestId('ai-panel')).toHaveAttribute('data-tab', 'global')
+  await expect(page.getByTestId('ai-panel').getByTestId('ai-attach')).toBeVisible()
 
   // 指令面板也找得到
   await page.keyboard.press('ControlOrMeta+k')

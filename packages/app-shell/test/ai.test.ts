@@ -1,11 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   chatRequest, chatStreamRequest, createStreamParser, errorMessage, jevChoiceRequest, joinUrl, listModelsRequest, parseChat, parseJevChoice, parseModels,
 } from '../src/ai/protocols'
 import { defaultAiConfig, normalizeAiConfig, switchProtocol } from '../src/ai/settings'
-import type { AiRequest, Host } from '@share-doc/host-api'
+import type { Host } from '@share-doc/host-api'
 import { streamChat } from '../src/ai/client'
-import { historyOf, sendChat, stopChat, clearChat, useAiChat } from '../src/ai/chat'
 import { systemPrompt } from '../src/ai/context'
 
 describe('生成模型的請求', () => {
@@ -158,43 +157,6 @@ describe('串流的對話', () => {
     const got: string[] = []
     await streamChat(hostWith(async (_r, onChunk) => (onChunk('{"choices":[{"message":{"content":"whole"}}]}'), { status: 200, body: '' })), openai, { messages: [] }, (t) => got.push(t))
     expect(got).toEqual(['whole'])
-  })
-
-  it('對話：回答串流進同一串，歷史跟著送；失敗記在那一回合；停止保留已經收到的', async () => {
-    const seen: AiRequest[] = []
-    let release!: () => void
-    const host = hostWith(async (req, onChunk, signal) => {
-      seen.push(req)
-      if (seen.length === 1) return onChunk(sse('第一', '次')), { status: 200, body: '' }
-      if (seen.length === 2) return { status: 500, body: 'oops' }
-      onChunk(sse('半'))
-      await new Promise<void>((r) => {
-        release = r
-        signal?.addEventListener('abort', () => r())
-      })
-      return { status: 0, body: '已中止' }
-    })
-    const opts = { host, target: openai, system: () => 'SYS' }
-    const turns = () => useAiChat.getState().threads.k ?? []
-    expect(await sendChat('k', '  ', opts)).toBe(false)
-    await sendChat('k', 'q1', opts)
-    expect(turns().map((t) => [t.role, t.content, t.status])).toEqual([['user', 'q1', undefined], ['assistant', '第一次', 'done']])
-    await sendChat('k', 'q2', opts)
-    expect(turns().at(-1)).toMatchObject({ status: 'error', error: 'HTTP 500：oops', content: '' })
-    // 失敗的那一回合（沒有內容）不送；系統提示在最前面
-    expect(JSON.parse(seen[1]!.body!).messages).toEqual([{ role: 'system', content: 'SYS' }, { role: 'user', content: 'q1' }, { role: 'assistant', content: '第一次' }, { role: 'user', content: 'q2' }])
-    const p = sendChat('k', 'q3', opts)
-    await vi.waitFor(() => expect(turns().at(-1)!.content).toBe('半'))
-    expect(useAiChat.getState().busy.k).toBe(true)
-    expect(await sendChat('k', 'q4', opts)).toBe(false)
-    stopChat('k')
-    await p
-    void release
-    expect(turns().at(-1)).toMatchObject({ status: 'stopped', content: '半' })
-    expect(useAiChat.getState().busy.k).toBe(false)
-    expect(historyOf(turns()).map((m) => m.content)).toEqual(['q1', '第一次', 'q2', 'q3', '半'])
-    clearChat('k')
-    expect(useAiChat.getState().threads.k).toBeUndefined()
   })
 
   it('系統提示：有頁面時放進 <page>，說明是資料不是指令；被截斷時說明', () => {

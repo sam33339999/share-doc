@@ -5,6 +5,7 @@ import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { deleteWorkspaceChats } from './ai/chat'
 import { AiCommands, AiPanel, AiQuick } from './components/AiChat'
 import { CommandPalette } from './components/CommandPalette'
 import { NotePage } from './components/NotePage'
@@ -330,6 +331,8 @@ function Shell({ ext }: { ext: AppExtensions }) {
           const next = others[0] ?? (await host.createWorkspace(t('workspace.default')))
           await openWs(next)
           await host.deleteWorkspace(ws.id)
+          // 這個工作區的 AI 對話（只存在這台裝置）一起刪掉
+          await deleteWorkspaceChats(ws.id).catch((e) => console.warn('[ai] 刪除對話失敗', e))
           setList(await host.listWorkspaces())
           toast.success(synced ? t('workspace.leftDeleted', { name: ws.name }) : t('workspace.deleted', { name: ws.name }))
         } else {

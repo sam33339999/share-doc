@@ -1,16 +1,23 @@
-// AI 對話的畫面：側邊面板（AiPanel，跟著目前打開的頁面）和懸浮視窗（AiQuick，快速切換再按一次）共用同一個對話元件。
-// 回答是串流的（Host 的 aiStream）；對話的狀態在 ai/chat.ts。
+// AI 對話的畫面：側邊面板（AiPanel，「全域」和「頁面」兩個分頁）和懸浮視窗（AiQuick，快速切換再按一次）共用同一個對話元件。
+// 回答是串流的（Host 的 aiStream）；對話的狀態和留存在 ai/chat.ts。規格見 docs/ai-chat-spec.md。
 import { MarkdownPreview } from '@share-doc/editor'
-import { useT } from '@share-doc/i18n'
+import { i18next, t as translate, useT } from '@share-doc/i18n'
+import type { TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
+import { Input } from '@share-doc/ui-kit/components/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/components/popover'
+import { Tabs, TabsList, TabsTrigger } from '@share-doc/ui-kit/components/tabs'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ArrowUp, Check, Copy, CornerDownLeft, PanelRight, Sparkles, Square, SquarePen, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Sparkles, Square, SquarePen, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { clearChat, pageThread, QUICK_THREAD, sendChat, stopChat, useAiChat, type ChatTurn } from '../ai/chat'
-import { gatherPageContext, systemPrompt, type PageContext } from '../ai/context'
+import {
+  attachOf, conversationsIn, currentChatId, deleteChat, globalSlot, loadChats, newChat, pageSlot, purgePageChats, quickSlot, renameChat, resetSlot,
+  selectChat, sendChat, setAttach, stopChat, treeIsComplete, UNDO_MS, useAiChat, type AttachedPage, type ChatScope, type ChatSlot, type ChatTurn, type Conversation,
+} from '../ai/chat'
+import { gatherPageContext } from '../ai/context'
 import { connectionState, useAiConnection } from '../ai/hooks'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { editorTarget, runCommand, useCommand } from '../commands'
@@ -22,6 +29,10 @@ import { useWorkspace } from '../workspace-context'
 import { kindIcon } from './TreeView'
 
 const EMPTY: ChatTurn[] = []
+/** 對話超過幾段才顯示列表的搜尋框。 */
+const SEARCH_AFTER = 8
+/** 懸浮視窗下面列出幾段最近的全域對話。 */
+const QUICK_RECENT = 3
 
 /** 生成模型能不能用：`loading` 還沒讀到、`setup` 還沒設定好（沒儲存連線、換了位址、沒填模型）、`ready`。 */
 function useGenerativeReady() {
@@ -43,13 +54,30 @@ function insertIntoEditor(text: string): boolean {
   return true
 }
 
-function Turn({ turn }: { turn: ChatTurn }) {
+/** 列表上的時間：今天 14:02、昨天、12/1（不是今年就加年份）。 */
+export function relativeTime(ts: number, now = Date.now(), lng: string | undefined = i18next.language, t = translate): string {
+  const d = new Date(ts)
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const day = 86_400_000
+  if (ts >= today.getTime()) return t('ai.chat.today', { time: d.toLocaleTimeString(lng, { hour: '2-digit', minute: '2-digit', hour12: false }) })
+  if (ts >= today.getTime() - day) return t('ai.chat.yesterday')
+  return d.toLocaleDateString(lng, d.getFullYear() === today.getFullYear() ? { month: 'numeric', day: 'numeric' } : { year: 'numeric', month: 'numeric', day: 'numeric' })
+}
+
+function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   if (turn.role === 'user') {
     return (
-      <div className="flex justify-end" data-testid="ai-turn" data-role="user">
+      <div className="flex flex-col items-end gap-0.5" data-testid="ai-turn" data-role="user">
         <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary/10 px-3 py-1.5 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.content}</div>
+        {showAttached && turn.attached && (
+          <div className="flex max-w-[85%] items-center gap-1 text-[11px] text-muted-foreground" data-testid="ai-attached">
+            <Paperclip className="size-3 shrink-0" />
+            <span className="truncate">{t('ai.chat.attached', { title: turn.attached.title || t('note.titlePlaceholder') })}</span>
+          </div>
+        )}
       </div>
     )
   }
@@ -105,13 +133,34 @@ function Turn({ turn }: { turn: ChatTurn }) {
   )
 }
 
+/** 這個位置目前的對話 ID（null 是空的新對話）和對話本身。 */
+function useCurrent(slot: ChatSlot) {
+  const id = useAiChat((s) => currentChatId(s, slot))
+  const conv = useAiChat((s) => (id ? s.convs[id] : undefined))
+  const busy = useAiChat((s) => !!(id && s.busy[id]))
+  return { id, conv, busy }
+}
+
+/** 這個範圍的對話，最近更新的在前面。 */
+function useConversations(slot: ChatSlot): Conversation[] {
+  const convs = useAiChat((s) => s.convs)
+  const { workspace, scope, page } = slot
+  return useMemo(() => conversationsIn(convs, { workspace, scope, ...(scope === 'page' ? { page } : {}) }), [convs, workspace, scope, page])
+}
+
 interface ConversationProps {
-  threadKey: string
-  /** 送出時要附上的頁面（讀最新的內容）；回傳 null 就不附。 */
-  getPage?: () => Promise<PageContext | null>
+  slot: ChatSlot
+  /** 送出時要附上的頁面（讀最新的內容）；不給就不附。 */
+  getPage?: () => Promise<AttachedPage | null>
   placeholder: string
   /** 還沒有對話時顯示的說明。 */
   empty: string
+  /** 使用者的回合下面顯示附上了哪一頁（全域對話）。 */
+  showAttached?: boolean
+  /** 輸入框上面的一行（全域對話的「附上目前頁面」）。 */
+  above?: ReactNode
+  /** 還沒有對話時，輸入框下面顯示的東西（懸浮視窗的最近對話）。 */
+  belowEmpty?: ReactNode
   /** 打開時預先填入的字。 */
   seed?: string | null
   autoFocus?: boolean
@@ -119,26 +168,29 @@ interface ConversationProps {
 }
 
 /** 對話：訊息列表＋輸入框。Enter 送出、Shift+Enter 換行、回答中按 Esc 或停止鍵停下來。 */
-function Conversation({ threadKey, getPage, placeholder, empty, seed, autoFocus, className }: ConversationProps) {
+function ConversationView({ slot, getPage, placeholder, empty, showAttached, above, belowEmpty, seed, autoFocus, className }: ConversationProps) {
   const t = useT()
   const { host } = useHost()
-  const turns = useAiChat((s) => s.threads[threadKey] ?? EMPTY)
-  const busy = useAiChat((s) => !!s.busy[threadKey])
+  const { id, conv, busy } = useCurrent(slot)
+  const turns = conv?.turns ?? EMPTY
   const { state, conn } = useGenerativeReady()
   const [draft, setDraft] = useState(seed ?? '')
-  const [truncated, setTruncated] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const list = useRef<HTMLDivElement>(null)
   /** 使用者往上捲去看前面的內容時，新的字進來不要把畫面拉回最下面。 */
   const stick = useRef(true)
+  const truncated = useMemo(() => !!turns.findLast((x) => x.role === 'user')?.attached?.truncated, [turns])
 
   useEffect(() => {
     if (seed) setDraft(seed)
   }, [seed])
-  useEffect(() => setTruncated(false), [threadKey])
   useEffect(() => {
     if (autoFocus && state === 'ready') input.current?.focus()
-  }, [autoFocus, state, threadKey])
+  }, [autoFocus, state, id])
+  // 換了一段對話：捲到最下面
+  useEffect(() => {
+    stick.current = true
+  }, [id])
 
   useLayoutEffect(() => {
     const el = list.current
@@ -150,30 +202,11 @@ function Conversation({ threadKey, getPage, placeholder, empty, seed, autoFocus,
     if (!text || busy || state !== 'ready') return
     setDraft('')
     stick.current = true
-    void sendChat(threadKey, text, {
-      host,
-      target: conn,
-      system: async () => {
-        const page = (await getPage?.()) ?? null
-        setTruncated(!!page?.truncated)
-        return systemPrompt(page)
-      },
-    })
-  }, [draft, busy, state, threadKey, host, conn, getPage])
-
-  if (state === 'setup') {
-    return (
-      <div className={cn('flex flex-col items-start gap-3 p-4 text-sm', className)} data-testid="ai-setup">
-        <p className="text-muted-foreground">{t('ai.chat.setup')}</p>
-        <Button size="sm" onClick={() => runCommand('aiSettings')} data-testid="ai-open-settings">
-          {t('ai.chat.openSettings')}
-        </Button>
-      </div>
-    )
-  }
+    void sendChat(slot, text, { host, target: conn, page: getPage })
+  }, [draft, busy, state, slot, host, conn, getPage])
 
   return (
-    <div className={cn('flex min-h-0 flex-col', className)}>
+    <div className={cn('flex min-h-0 flex-col', className)} data-testid="ai-conversation" data-conversation={id ?? ''}>
       <div
         ref={list}
         className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3"
@@ -183,9 +216,9 @@ function Conversation({ threadKey, getPage, placeholder, empty, seed, autoFocus,
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
         }}
       >
-        {turns.length === 0 && <p className="text-sm text-muted-foreground">{empty}</p>}
+        {turns.length === 0 && state !== 'setup' && <p className="text-sm text-muted-foreground">{empty}</p>}
         {turns.map((turn) => (
-          <Turn key={turn.id} turn={turn} />
+          <Turn key={turn.id} turn={turn} showAttached={showAttached} />
         ))}
       </div>
       {truncated && (
@@ -193,44 +226,209 @@ function Conversation({ threadKey, getPage, placeholder, empty, seed, autoFocus,
           {t('ai.chat.contextTruncated')}
         </div>
       )}
-      <div className="border-t p-3">
-        <div className="flex items-end gap-2">
-          <Textarea
-            ref={input}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={placeholder}
-            rows={1}
-            className="max-h-40 min-h-9 resize-none"
-            data-testid="ai-input"
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                send()
-              } else if (e.key === 'Escape' && busy) {
-                // 回答中：Esc 先停止回答，不關掉視窗
-                e.preventDefault()
-                e.stopPropagation()
-                stopChat(threadKey)
-              }
-            }}
-          />
-          {busy ? (
-            <Button size="icon-sm" variant="secondary" onClick={() => stopChat(threadKey)} title={t('ai.chat.stop')} aria-label={t('ai.chat.stop')} data-testid="ai-stop">
-              <Square className="size-3.5 fill-current" />
-            </Button>
-          ) : (
-            <Button size="icon-sm" onClick={send} disabled={!draft.trim() || state !== 'ready'} title={t('ai.chat.send')} aria-label={t('ai.chat.send')} data-testid="ai-send">
-              <ArrowUp className="size-4" />
-            </Button>
-          )}
+      {state === 'setup' ? (
+        // 還沒設定好（或 key 被刪了）：之前的對話照樣看得到，輸入框換成設定的說明
+        <div className="flex flex-col items-start gap-3 border-t p-4 text-sm" data-testid="ai-setup">
+          <p className="text-muted-foreground">{t('ai.chat.setup')}</p>
+          <Button size="sm" onClick={() => runCommand('aiSettings')} data-testid="ai-open-settings">
+            {t('ai.chat.openSettings')}
+          </Button>
         </div>
-        <div className="mt-1.5 truncate text-[11px] text-muted-foreground" data-testid="ai-model">
-          {conn.model}
+      ) : (
+        <div className="border-t p-3">
+          {above}
+          <div className="flex items-end gap-2">
+            <Textarea
+              ref={input}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={placeholder}
+              rows={1}
+              className="max-h-40 min-h-9 resize-none"
+              data-testid="ai-input"
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  send()
+                } else if (e.key === 'Escape' && busy && id) {
+                  // 回答中：Esc 先停止回答，不關掉視窗
+                  e.preventDefault()
+                  e.stopPropagation()
+                  stopChat(id)
+                }
+              }}
+            />
+            {busy && id ? (
+              <Button size="icon-sm" variant="secondary" onClick={() => stopChat(id)} title={t('ai.chat.stop')} aria-label={t('ai.chat.stop')} data-testid="ai-stop">
+                <Square className="size-3.5 fill-current" />
+              </Button>
+            ) : (
+              <Button size="icon-sm" onClick={send} disabled={!draft.trim() || state !== 'ready'} title={t('ai.chat.send')} aria-label={t('ai.chat.send')} data-testid="ai-send">
+                <ArrowUp className="size-4" />
+              </Button>
+            )}
+          </div>
+          <div className="mt-1.5 truncate text-[11px] text-muted-foreground" data-testid="ai-model">
+            {conn.model}
+          </div>
+          {turns.length === 0 && belowEmpty}
         </div>
-      </div>
+      )}
     </div>
+  )
+}
+
+/** 全域對話的「附上目前頁面：週會」。 */
+function AttachToggle({ slot, page, testId }: { slot: ChatSlot; page: TreeNode; testId: string }) {
+  const t = useT()
+  const checked = useAiChat((s) => attachOf(s, slot))
+  const title = page.title || t('note.titlePlaceholder')
+  return (
+    <label className="mb-2 flex min-w-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title={title}>
+      <input type="checkbox" className="accent-primary" checked={checked} onChange={(e) => setAttach(slot, e.target.checked)} data-testid={testId} />
+      <span className="truncate">{t('ai.chat.attachCurrent', { title })}</span>
+    </label>
+  )
+}
+
+/** 刪除一段對話：目前這一段的話換成列表裡的下一段（沒有了就是空的新對話），跳一個可以復原的通知。 */
+function removeConversation(slot: ChatSlot, list: readonly Conversation[], conv: Conversation) {
+  const wasCurrent = currentChatId(useAiChat.getState(), slot) === conv.id
+  if (wasCurrent) {
+    const i = list.findIndex((c) => c.id === conv.id)
+    selectChat(slot, list[i + 1]?.id ?? list[i - 1]?.id ?? null)
+  }
+  const undo = deleteChat(conv.id)
+  toast(i18next.t('ai.chat.deleted', { title: conv.title }), {
+    duration: UNDO_MS,
+    action: {
+      label: i18next.t('ai.chat.undo'),
+      onClick: () => {
+        if (undo() && wasCurrent) selectChat(slot, conv.id)
+      },
+    },
+  })
+}
+
+function ListItem({ conv, current, onPick, onDelete }: { conv: Conversation; current: boolean; onPick: () => void; onDelete: () => void }) {
+  const t = useT()
+  const busy = useAiChat((s) => !!s.busy[conv.id])
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(conv.title)
+  if (editing) {
+    return (
+      <li className="px-1 py-0.5">
+        <Input
+          autoFocus
+          className="h-7 text-sm"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={() => {
+            renameChat(conv.id, name)
+            setEditing(false)
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              renameChat(conv.id, name)
+              setEditing(false)
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              setName(conv.title)
+              setEditing(false)
+            }
+          }}
+          data-testid="ai-list-rename-input"
+        />
+      </li>
+    )
+  }
+  return (
+    <li className="group/item flex items-center gap-0.5 rounded-md pr-1 hover:bg-accent" data-testid="ai-list-item" data-current={current} data-busy={busy} data-id={conv.id}>
+      <button
+        type="button"
+        className={cn('flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm focus-visible:bg-accent focus-visible:outline-none', current && 'font-medium')}
+        onClick={onPick}
+      >
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          {busy ? (
+            <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label={t('ai.chat.answering')} />
+          ) : current ? (
+            <Check className="size-3.5" />
+          ) : null}
+        </span>
+        <span className="min-w-0 flex-1 truncate" data-testid="ai-list-title">
+          {conv.title}
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(conv.updated)}</span>
+      </button>
+      <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100">
+        <Button variant="ghost" size="icon-xs" title={t('ai.chat.rename')} aria-label={t('ai.chat.rename')} onClick={() => (setName(conv.title), setEditing(true))} data-testid="ai-list-rename">
+          <Pencil className="size-3" />
+        </Button>
+        <Button variant="ghost" size="icon-xs" title={t('ai.chat.delete')} aria-label={t('ai.chat.delete')} onClick={onDelete} data-testid="ai-list-delete">
+          <Trash2 className="size-3" />
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+/** 目前這段對話的標題；點開是這個範圍的對話列表（切換、重新命名、刪除）。 */
+function ChatTitleMenu({ slot }: { slot: ChatSlot }) {
+  const t = useT()
+  const { id, conv } = useCurrent(slot)
+  const list = useConversations(slot)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    if (!open) setQuery('')
+  }, [open])
+  const q = query.trim().toLocaleLowerCase()
+  const shown = q ? list.filter((c) => c.title.toLocaleLowerCase().includes(q)) : list
+  const title = conv?.title ?? t('ai.chat.untitled')
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex w-full min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left text-sm hover:bg-accent"
+          title={t('ai.chat.list')}
+          data-testid="ai-title"
+          data-conversation={id ?? ''}
+        >
+          <span className={cn('truncate', !conv && 'text-muted-foreground')}>{title}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 gap-1 p-1" data-testid="ai-list">
+        {list.length > SEARCH_AFTER && (
+          <Input autoFocus className="mb-1 h-7 text-sm" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('ai.chat.search')} data-testid="ai-list-search" />
+        )}
+        {shown.length === 0 ? (
+          <p className="px-2 py-1.5 text-sm text-muted-foreground">{list.length ? t('ai.chat.noMatch') : t('ai.chat.noChats')}</p>
+        ) : (
+          <ul className="max-h-80 overflow-y-auto">
+            {shown.map((c) => (
+              <ListItem
+                key={c.id}
+                conv={c}
+                current={c.id === id}
+                onPick={() => {
+                  selectChat(slot, c.id)
+                  setOpen(false)
+                }}
+                onDelete={() => removeConversation(slot, list, c)}
+              />
+            ))}
+          </ul>
+        )}
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -242,25 +440,28 @@ function useCurrentPage() {
   const row = useNav((s) => s.row)
   const node = current && current !== TASKS_PAGE ? tree.get(current) : undefined
   const page = node && node.kind !== 'folder' ? node : null
-  const getPage = useCallback(
-    () => gatherPageContext({ host, registry, workspace: doc }, page ?? undefined, row),
-    [host, registry, doc, page, row],
-  )
+  const getPage = useCallback(async (): Promise<AttachedPage | null> => {
+    if (!page) return null
+    const ctx = await gatherPageContext({ host, registry, workspace: doc }, page, row)
+    return ctx && { ...ctx, id: page.id }
+  }, [host, registry, doc, page, row])
   return { page, row, workspace: info.id, getPage }
 }
 
-/** 頁面標題列上的按鈕：打開、關掉側邊的 AI 面板。 */
+/** 頁面標題列上的按鈕：打開側邊 AI 面板的「頁面」分頁（已經開在「頁面」分頁就關掉）。 */
 export function AiButton() {
   const t = useT()
   const open = useAiChat((s) => s.panelOpen)
+  const tab = useAiChat((s) => s.tab)
   const setOpen = useAiChat((s) => s.setPanelOpen)
+  const active = open && tab === 'page'
   return (
     <Button
-      variant={open ? 'secondary' : 'ghost'}
+      variant={active ? 'secondary' : 'ghost'}
       size="sm"
       className="h-7 gap-1 px-2 text-xs"
-      onClick={() => setOpen(!open)}
-      aria-pressed={open}
+      onClick={() => (active ? setOpen(false) : setOpen(true, 'page'))}
+      aria-pressed={active}
       title={`${t('ai.chat.panel')} (${shortcutText('aiPanel')})`}
       data-testid="ai-button"
     >
@@ -271,110 +472,190 @@ export function AiButton() {
 }
 
 /**
- * 側邊的 AI 面板（主畫面右邊）：對話跟著目前打開的頁面，筆記、HTML 頁面、資料庫（和點開的資料列）的內容會附給模型。
- * 每一頁有自己的一串對話，換頁再回來還在。
+ * 側邊的 AI 面板（主畫面右邊），兩個分頁：
+ * - 全域：不屬於任何頁面的對話，切文章不會換掉；勾了「附上目前頁面」才附上目前打開的那一頁。
+ * - 頁面：目前打開的這一頁的對話，一律附上這一頁（筆記、HTML 頁面、資料庫和點開的資料列）。切到別篇換成那一頁最近的那段。
  */
 export function AiPanel() {
   const t = useT()
   const open = useAiChat((s) => s.panelOpen)
+  const tab = useAiChat((s) => s.tab)
+  const setTab = useAiChat((s) => s.setTab)
   const setOpen = useAiChat((s) => s.setPanelOpen)
   const { page, row, workspace, getPage } = useCurrentPage()
+  const pageId = page?.id ?? null
+  const slot = useMemo(() => (tab === 'page' && pageId ? pageSlot(workspace, pageId) : globalSlot(workspace)), [tab, pageId, workspace])
+  // 切到別篇文章：「頁面」分頁顯示那一頁最近的那段對話
+  useEffect(() => {
+    if (pageId) resetSlot(pageSlot(workspace, pageId))
+  }, [workspace, pageId])
   if (!open) return null
-  const key = pageThread(workspace, page?.id ?? null)
   const Icon = page ? kindIcon(page.kind) : null
+  const pageTabOff = tab === 'page' && !page
+  const switchTab = (next: ChatScope) => {
+    if (next === tab) return
+    // 進到某個分頁時顯示最近更新的那段對話
+    if (next === 'page' && pageId) resetSlot(pageSlot(workspace, pageId))
+    else if (next === 'global') resetSlot(globalSlot(workspace))
+    setTab(next)
+  }
   return (
-    <aside className="flex w-96 max-w-[45vw] shrink-0 flex-col border-l bg-background" data-region="ai" data-testid="ai-panel" data-page={page?.id ?? ''}>
-      <div className="flex items-center gap-2 border-b px-4 py-2">
-        <Sparkles className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium">{t('ai.chat.panel')}</div>
-          <div className="flex items-center gap-1 truncate text-xs text-muted-foreground" data-testid="ai-context">
-            {page && Icon ? (
-              <>
-                <Icon className="size-3 shrink-0" />
-                <span className="truncate">{page.title || t('note.titlePlaceholder')}</span>
-                {page.kind === 'database' && row && <span className="shrink-0">· {t('ai.chat.openRow')}</span>}
-              </>
-            ) : (
-              t('ai.chat.noPage')
-            )}
-          </div>
+    <aside className="flex w-96 max-w-[45vw] shrink-0 flex-col border-l bg-background" data-region="ai" data-testid="ai-panel" data-page={pageId ?? ''} data-tab={tab}>
+      <div className="flex flex-col gap-1.5 border-b px-4 pt-2 pb-1.5">
+        <div className="flex items-center gap-2">
+          <Sparkles className="size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1 text-sm font-medium">{t('ai.chat.panel')}</div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => newChat(slot)}
+            disabled={pageTabOff}
+            title={t('ai.chat.new')}
+            aria-label={t('ai.chat.new')}
+            data-testid="ai-new"
+          >
+            <SquarePen className="size-4" />
+          </Button>
+          <Button variant="ghost" size="icon-sm" onClick={() => setOpen(false)} title={t('ai.chat.close')} aria-label={t('ai.chat.close')} data-testid="ai-close">
+            <X className="size-4" />
+          </Button>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={() => clearChat(key)} title={t('ai.chat.new')} aria-label={t('ai.chat.new')} data-testid="ai-new">
-          <SquarePen className="size-4" />
-        </Button>
-        <Button variant="ghost" size="icon-sm" onClick={() => setOpen(false)} title={t('ai.chat.close')} aria-label={t('ai.chat.close')} data-testid="ai-close">
-          <X className="size-4" />
-        </Button>
+        <Tabs value={tab} onValueChange={(v) => switchTab(v as ChatScope)}>
+          <TabsList className="w-full" data-testid="ai-tabs">
+            <TabsTrigger value="global" data-testid="ai-tab-global">
+              {t('ai.chat.tabGlobal')}
+            </TabsTrigger>
+            <TabsTrigger value="page" data-testid="ai-tab-page" title={page ? undefined : t('ai.chat.tabPageDisabled')} className={cn(!page && 'opacity-60')}>
+              {t('ai.chat.tabPage')}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {!pageTabOff && <ChatTitleMenu key={slot.key} slot={slot} />}
+        {tab === 'page' && page && Icon && (
+          <div className="flex items-center gap-1 truncate px-1 text-xs text-muted-foreground" data-testid="ai-context">
+            <Icon className="size-3 shrink-0" />
+            <span className="truncate">{page.title || t('note.titlePlaceholder')}</span>
+            {page.kind === 'database' && row && <span className="shrink-0">· {t('ai.chat.openRow')}</span>}
+          </div>
+        )}
       </div>
-      <Conversation
-        key={key}
-        threadKey={key}
-        getPage={getPage}
-        placeholder={page ? t('ai.chat.askPage') : t('ai.chat.ask')}
-        empty={page ? t('ai.chat.emptyPage', { kind: t(`ai.chat.kinds.${page.kind}`) }) : t('ai.chat.emptyNoPage')}
-        autoFocus
-        className="flex-1"
-      />
+      {pageTabOff ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground" data-testid="ai-page-off">
+          <MessageSquare className="size-5" />
+          {t('ai.chat.tabPageDisabled')}
+        </div>
+      ) : tab === 'page' && page ? (
+        <ConversationView
+          key={slot.key}
+          slot={slot}
+          getPage={getPage}
+          placeholder={t('ai.chat.askPage')}
+          empty={t('ai.chat.emptyPage', { kind: t(`ai.chat.kinds.${page.kind}`) })}
+          autoFocus
+          className="flex-1"
+        />
+      ) : (
+        <GlobalConversation key={slot.key} slot={slot} page={page} getPage={getPage} className="flex-1" />
+      )}
     </aside>
+  )
+}
+
+/** 全域對話（側邊面板的「全域」分頁）：勾了「附上目前頁面」才附。 */
+function GlobalConversation({ slot, page, getPage, className }: { slot: ChatSlot; page: TreeNode | null; getPage: () => Promise<AttachedPage | null>; className?: string }) {
+  const t = useT()
+  const attach = useAiChat((s) => attachOf(s, slot))
+  return (
+    <ConversationView
+      slot={slot}
+      getPage={attach && page ? getPage : undefined}
+      placeholder={t('ai.chat.ask')}
+      empty={t('ai.chat.emptyGlobal')}
+      showAttached
+      above={page && <AttachToggle slot={slot} page={page} testId="ai-attach" />}
+      autoFocus
+      className={className}
+    />
+  )
+}
+
+/** 懸浮視窗裡，還沒問問題時列出最近幾段全域對話，點了接著聊。 */
+function QuickRecent({ slot }: { slot: ChatSlot }) {
+  const t = useT()
+  const list = useConversations(globalSlot(slot.workspace)).slice(0, QUICK_RECENT)
+  if (!list.length) return null
+  return (
+    <div className="mt-3" data-testid="ai-quick-recent">
+      <div className="mb-1 text-[11px] text-muted-foreground">{t('ai.chat.recent')}</div>
+      <ul>
+        {list.map((c) => (
+          <li key={c.id}>
+            <button
+              type="button"
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
+              onClick={() => selectChat(slot, c.id)}
+              data-testid="ai-quick-recent-item"
+            >
+              <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{c.title}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(c.updated)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
 /**
  * AI 懸浮視窗：快速切換（Ctrl/⌘+P）開著時再按一次就換成它，再按一次回到快速切換。
- * 預設是一般的問答（不附頁面）；勾了「附上目前頁面」才把這一頁的內容給模型。
+ * 對話是全域對話：每次打開是空的新對話（2 分鐘內再打開回到剛剛那一段），下面列出最近的全域對話。
+ * 預設不附頁面；勾了「附上目前頁面」才把這一頁的內容給模型。「停靠到側邊」在側邊面板的「全域」分頁接著同一段。
  */
 export function AiQuick() {
   const t = useT()
   const open = useAiChat((s) => s.quickOpen)
   const seed = useAiChat((s) => s.quickSeed)
   const setOpen = useAiChat((s) => s.setQuickOpen)
-  const setPanelOpen = useAiChat((s) => s.setPanelOpen)
-  const hasTurns = useAiChat((s) => (s.threads[QUICK_THREAD]?.length ?? 0) > 0)
-  const { page, getPage } = useCurrentPage()
-  const [attach, setAttach] = useState(false)
-  const attached = attach && !!page
+  const { page, workspace, getPage } = useCurrentPage()
+  const slot = useMemo(() => quickSlot(workspace), [workspace])
+  const { id, conv } = useCurrent(slot)
+  const attach = useAiChat((s) => attachOf(s, slot))
+  const hasTurns = !!conv?.turns.length
   return (
     <Dialog open={open} onOpenChange={(o) => setOpen(o)}>
       <DialogContent
         showCloseButton={false}
         className="top-[12vh] flex max-h-[76vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         data-testid="ai-quick"
+        data-conversation={id ?? ''}
       >
         <DialogHeader className="flex-row items-center gap-2 border-b px-4 py-2">
           <Sparkles className="size-4 shrink-0 text-muted-foreground" />
-          <DialogTitle className="flex-1 text-sm font-medium">{t('ai.chat.quick')}</DialogTitle>
+          <DialogTitle className="min-w-0 flex-1 truncate text-sm font-medium">{conv?.title ?? t('ai.chat.quick')}</DialogTitle>
           <DialogDescription className="sr-only">{t('ai.chat.quickDescription')}</DialogDescription>
           {page && (
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title={page.title}>
-              <input type="checkbox" className="accent-primary" checked={attach} onChange={(e) => setAttach(e.target.checked)} data-testid="ai-quick-attach" />
+            <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title={page.title}>
+              <input type="checkbox" className="accent-primary" checked={attach} onChange={(e) => setAttach(slot, e.target.checked)} data-testid="ai-quick-attach" />
               {t('ai.chat.attachPage')}
             </label>
           )}
           {hasTurns && (
-            <Button variant="ghost" size="icon-sm" onClick={() => clearChat(QUICK_THREAD)} title={t('ai.chat.new')} aria-label={t('ai.chat.new')} data-testid="ai-quick-new">
+            <Button variant="ghost" size="icon-sm" onClick={() => newChat(slot)} title={t('ai.chat.new')} aria-label={t('ai.chat.new')} data-testid="ai-quick-new">
               <SquarePen className="size-4" />
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title={t('ai.chat.openPanel')}
-            aria-label={t('ai.chat.openPanel')}
-            data-testid="ai-quick-to-panel"
-            onClick={() => {
-              setOpen(false)
-              setPanelOpen(true)
-            }}
-          >
+          <Button variant="ghost" size="icon-sm" title={t('ai.chat.dock')} aria-label={t('ai.chat.dock')} data-testid="ai-quick-to-panel" onClick={() => dockQuick(slot)}>
             <PanelRight className="size-4" />
           </Button>
         </DialogHeader>
-        <Conversation
-          threadKey={QUICK_THREAD}
-          getPage={attached ? getPage : undefined}
+        <ConversationView
+          slot={slot}
+          getPage={attach && page ? getPage : undefined}
           placeholder={t('ai.chat.ask')}
           empty={t('ai.chat.emptyQuick', { key: shortcutText('switcher') })}
+          showAttached
+          belowEmpty={<QuickRecent slot={slot} />}
           seed={seed}
           autoFocus
           className={cn('min-h-0', hasTurns ? 'h-[60vh]' : '')}
@@ -384,15 +665,77 @@ export function AiQuick() {
   )
 }
 
-/** 指令面板的「AI 面板」「問 AI」和面板的快捷鍵（哪裡都能按）。 */
+/** 停靠到側邊：關掉懸浮視窗，在側邊面板的「全域」分頁顯示同一段對話（回答正在跑的話繼續跑）。 */
+function dockQuick(slot: ChatSlot) {
+  const s = useAiChat.getState()
+  const id = currentChatId(s, slot)
+  const target = globalSlot(slot.workspace)
+  useAiChat.setState((st) => ({
+    selected: { ...st.selected, [target.key]: id },
+    // 還沒送出的新對話：勾選跟著過去
+    draftAttach: id === null ? { ...st.draftAttach, [target.key]: !!st.draftAttach[slot.key] } : st.draftAttach,
+  }))
+  s.setQuickOpen(false)
+  s.setPanelOpen(true, 'global')
+}
+
+/**
+ * 永久刪除的頁面：打開工作區、檔案樹同步好之後掃一次，頁面對話的頁面不在檔案樹裡就刪（之後檔案樹變了再掃）。
+ * 訪客（沒有完整的檔案樹）和同步還沒連上時不掃，免得把看不到的頁面當成被刪掉。
+ */
+function useChatCleanup(workspace: string, tree: Map<string, TreeNode>) {
+  const { host } = useHost()
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let off = () => {}
+    void host.getSyncConfig().then((config) => {
+      if (!alive) return
+      if (treeIsComplete(!!config, null)) return setReady(true)
+      off = host.onSyncStatus((s) => {
+        clearTimeout(timer)
+        // 連上之後等一下（檔案樹的差異送完）
+        if (treeIsComplete(true, s)) timer = setTimeout(() => alive && setReady(true), 3000)
+        else setReady(false)
+      })
+    })
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      off()
+    }
+  }, [host, workspace])
+  useEffect(() => {
+    if (!ready) return
+    const timer = setTimeout(() => void purgePageChats(workspace, (id) => tree.has(id)).catch((e) => console.warn('[ai] 清理對話失敗', e)), 500)
+    return () => clearTimeout(timer)
+  }, [ready, workspace, tree])
+}
+
+/** 指令面板的「問 AI」「AI 面板」「新的 AI 對話」、面板的快捷鍵（哪裡都能按）；讀進這個工作區的對話。 */
 export function AiCommands() {
+  const { tree, info } = useWorkspace()
+  const current = useNav((s) => s.current)
   const open = useAiChat((s) => s.panelOpen)
   const setPanelOpen = useAiChat((s) => s.setPanelOpen)
   const setQuickOpen = useAiChat((s) => s.setQuickOpen)
+  useEffect(() => {
+    void loadChats(info.id)
+  }, [info.id])
+  useChatCleanup(info.id, tree)
   useCommand('aiPanel', () => setPanelOpen(!open))
   useCommand('aiQuick', () => {
     useNav.setState({ switcherOpen: false, searchOpen: false })
     setQuickOpen(true)
+  })
+  useCommand('aiNew', () => {
+    // 在上次用的分頁開新對話；沒有打開頁面時「頁面」分頁不能用，改到「全域」
+    const node = current && current !== TASKS_PAGE ? tree.get(current) : undefined
+    const page = node && node.kind !== 'folder' ? node.id : null
+    const tab = useAiChat.getState().tab === 'page' && page ? 'page' : 'global'
+    setPanelOpen(true, tab)
+    newChat(tab === 'page' && page ? pageSlot(info.id, page) : globalSlot(info.id))
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
