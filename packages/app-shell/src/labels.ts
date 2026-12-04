@@ -1,5 +1,5 @@
 // 標籤的 React hooks：工作區的標籤清單、某篇筆記貼著的標籤、分類設定。資料結構見 packages/model/src/labels.ts。
-import { labelsMap, nodesMap, readClassifySettings, readLabels, readNodeLabels, type ClassifySettings, type Label, type NodeLabels } from '@share-doc/model'
+import { isInTrash, labelsMap, nodesMap, nodesWithLabel, readClassifySettings, readLabels, readNodeLabels, readTree, type ClassifySettings, type Label, type NodeLabels } from '@share-doc/model'
 import { useEffect, useMemo, useState } from 'react'
 import type * as Y from 'yjs'
 
@@ -53,6 +53,25 @@ export function useNodeLabels(doc: Y.Doc, nodeId: string): NodeLabels {
       return () => m.unobserveDeep(cb)
     },
     [nodeId, known],
+  )
+}
+
+/** 每個標籤貼在幾篇筆記上（不算垃圾桶裡的）。設定頁用：開著的時候才算。 */
+export function useLabelCounts(doc: Y.Doc): Record<string, number> {
+  const labels = useLabels(doc)
+  return useDerived(
+    doc,
+    () => {
+      const tree = readTree(doc)
+      return Object.fromEntries(labels.map((l) => [l.id, nodesWithLabel(doc, l.id).filter((id) => !isInTrash(tree, id)).length]))
+    },
+    (v) => JSON.stringify(v),
+    (cb) => {
+      const m = nodesMap(doc)
+      m.observeDeep(cb)
+      return () => m.unobserveDeep(cb)
+    },
+    [labels],
   )
 }
 

@@ -2,7 +2,7 @@
 //
 // 生成模型存成「連線清單＋預設那一組」，介面目前只做一組；之後要加第二組（例如本機 Ollama 加一組雲端）不用搬資料。
 import { create } from 'zustand'
-import { DEFAULT_BASE_URL, SUGGESTED_MODEL, type GenerativeProtocol } from './protocols'
+import { DECISION, DEFAULT_BASE_URL, isDecisionProvider, SUGGESTED_MODEL, type DecisionProvider, type GenerativeProtocol } from './protocols'
 import { DEFAULT_SEARCH_RESULTS, MAX_SEARCH_RESULTS, SEARCH_BASE_URL, SEARCH_ENGINES, type SearchEngine, type SearchTarget } from './search'
 
 export interface GenerativeConnection {
@@ -13,7 +13,7 @@ export interface GenerativeConnection {
 }
 
 export interface DecisionConnection {
-  provider: 'jev'
+  provider: DecisionProvider
   baseUrl: string
   model: string
 }
@@ -39,7 +39,7 @@ const KEY = 'sd:ai'
 export function defaultAiConfig(): AiConfig {
   return {
     generative: { connections: [{ id: 'default', protocol: 'openai', baseUrl: DEFAULT_BASE_URL.openai, model: SUGGESTED_MODEL.openai }], defaultId: 'default' },
-    decision: { provider: 'jev', baseUrl: DEFAULT_BASE_URL.jev, model: SUGGESTED_MODEL.jev },
+    decision: { provider: 'jev', baseUrl: DECISION.jev.defaultBaseUrl, model: DECISION.jev.suggestedModel },
     search: { enabled: false, engine: 'tavily', baseUrls: { ...SEARCH_BASE_URL }, maxResults: DEFAULT_SEARCH_RESULTS },
   }
 }
@@ -70,12 +70,13 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
     : []
   const connections = conns.length ? conns : d.generative.connections
   const defaultId = connections.some((c) => c.id === r.generative?.defaultId) ? String(r.generative!.defaultId) : connections[0]!.id
+  const provider = isDecisionProvider(r.decision?.provider) ? r.decision.provider : d.decision.provider
   return {
     generative: { connections, defaultId },
     decision: {
-      provider: 'jev',
-      baseUrl: typeof r.decision?.baseUrl === 'string' && r.decision.baseUrl.trim() ? r.decision.baseUrl : d.decision.baseUrl,
-      model: typeof r.decision?.model === 'string' && r.decision.model.trim() ? r.decision.model : d.decision.model,
+      provider,
+      baseUrl: typeof r.decision?.baseUrl === 'string' && r.decision.baseUrl.trim() ? r.decision.baseUrl : DECISION[provider].defaultBaseUrl,
+      model: typeof r.decision?.model === 'string' && r.decision.model.trim() ? r.decision.model : DECISION[provider].suggestedModel,
     },
     search: normalizeSearch(r.search),
   }
@@ -89,6 +90,17 @@ export function switchProtocol(c: GenerativeConnection, protocol: GenerativeProt
   return { ...c, protocol, baseUrl, model }
 }
 
+/** 換決策模型的供應商：Base URL、模型還是上一家的預設值（或空的）時，換成新一家的預設值；使用者自己改過的保留。 */
+export function switchDecisionProvider(c: DecisionConnection, provider: DecisionProvider): DecisionConnection {
+  const from = DECISION[c.provider]
+  const to = DECISION[provider]
+  return {
+    provider,
+    baseUrl: !c.baseUrl.trim() || c.baseUrl === from.defaultBaseUrl ? to.defaultBaseUrl : c.baseUrl,
+    model: !c.model.trim() || c.model === from.suggestedModel ? to.suggestedModel : c.model,
+  }
+}
+
 function load(): AiConfig {
   try {
     return normalizeAiConfig(JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(KEY)) || 'null'))
@@ -100,7 +112,8 @@ function load(): AiConfig {
 interface AiSettingsState extends AiConfig {
   /** 改預設的那組生成模型連線。 */
   setGenerative(patch: Partial<Omit<GenerativeConnection, 'id'>>): void
-  setDecision(patch: Partial<Omit<DecisionConnection, 'provider'>>): void
+  /** 改決策模型的連線；換 `provider` 時還是預設值的 Base URL、模型會跟著換。 */
+  setDecision(patch: Partial<DecisionConnection>): void
   /** 改搜尋的設定；`baseUrl` 改的是目前選的引擎的位址。 */
   setSearch(patch: Partial<Omit<SearchConfig, 'baseUrls'>> & { baseUrl?: string }): void
 }
@@ -124,7 +137,8 @@ export const useAiSettings = create<AiSettingsState>((set, get) => {
     },
     setDecision(patch) {
       const { generative, decision, search } = get()
-      save({ generative, decision: { ...decision, ...patch }, search })
+      const { provider, ...rest } = patch
+      save({ generative, decision: { ...(provider ? switchDecisionProvider(decision, provider) : decision), ...rest }, search })
     },
     setSearch({ baseUrl, ...patch }) {
       const { generative, decision, search } = get()

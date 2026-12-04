@@ -859,7 +859,7 @@
   },
   "labels": {
     "title": "Labels",
-    "hint": "Notes can have labels. Describe what kind of note belongs to each label — automatic labeling follows the description.",
+    "hint": "Labels are categories for notes: a note can have one or more, shown under its title. Describe what kind of note belongs to each label — automatic labeling (AI adding these labels for you) follows the description.",
     "empty": "No labels yet.",
     "newName": "New label name",
     "addLabel": "Add",
@@ -880,7 +880,37 @@
     "autoApplied": "Added automatically",
     "accept": "Accept suggestion",
     "dismiss": "Dismiss suggestion",
-    "suggestedHint": "Suggested automatically ({{confidence}}% confidence)"
+    "suggestedHint": "Suggested automatically ({{confidence}}% confidence)",
+    "suggest": {
+      "button": "Suggest labels from my notes",
+      "buttonHint": "Let AI read a sample of your notes and propose labels with descriptions. Nothing is created until you confirm.",
+      "title": "Suggest labels from my notes",
+      "sampling": "Picking notes to look at…",
+      "setup": "This uses the generative model (the same one as AI chat), and this device doesn’t have a working connection yet.",
+      "openAi": "Set up in “AI › Generative model”",
+      "few": "Only {{count}} notes are long enough; at least {{min}} are needed to see what groups they fall into. Write a few more and try again.",
+      "confirm": "The titles and beginnings of {{count}} notes (up to {{chars}} characters each, about {{total}} characters in total) will be sent to {{url}} (model {{model}}). This also applies to end-to-end encrypted workspaces: content is decrypted on this device before it is sent. This step only produces suggestions; nothing is created or changed.",
+      "send": "Send and get suggestions",
+      "loading": "AI is reading {{count}} notes. This takes ten seconds or so…",
+      "failed": "That didn’t work: {{message}}",
+      "retry": "Try again",
+      "close": "Close",
+      "review": "Tick the labels to create. You can edit names and descriptions here. The description is what auto-labeling goes by, so the more specific the better.",
+      "none": "AI didn’t propose any new labels (the existing ones may already cover your notes).",
+      "include": "Create “{{name}}”",
+      "examples": "For example: {{titles}}",
+      "untitled": "(untitled)",
+      "again": "Regenerate",
+      "create": "Create labels ({{count}})",
+      "done": "Labels created: {{count}}. Each is set to take part in auto-labeling.",
+      "nextReady": "New labels are not applied to existing notes by themselves. You can have the decision model label your existing notes once now (you’ll see the note count and estimated cost first).",
+      "nextNoKey": "New labels are not applied to notes by themselves: automatic labeling also needs a decision model set up on this device. You can still add labels to notes by hand.",
+      "classifyNow": "Label existing notes…",
+      "finish": "Done",
+      "alsoAuto": "Also label notes I write from now on",
+      "alsoAutoHint": "Notes get labeled shortly after you stop writing; their titles and content are sent to {{url}} (this also applies to end-to-end encrypted workspaces). You can turn this off under “Label notes automatically” on this page."
+    },
+    "count": "{{count}} notes"
   },
   "ai": {
     "generativeHint": "A model that writes text (rewrite, summarize, answer). It can be your own server (Ollama, vLLM, LiteLLM…) as long as it speaks the OpenAI or Anthropic API.",
@@ -906,12 +936,16 @@
     "noModels": "The endpoint returned no models. Type one in.",
     "test": "Test connection",
     "testReply": "Connected. The model replied: {{text}}",
-    "testDecision": "Connected ({{model}}): picked “{{choice}}” with {{confidence}}% confidence",
+    "testDecision": "Connected ({{model}}). Asked one test multiple-choice question; the model picked “{{choice}}” ({{confidence}}% confidence). Ready for labeling",
     "corsHint": "The web version connects straight from the browser: your own server must allow cross-origin requests (CORS).",
     "corsHintDecision": "The web version connects straight from the browser. If the decision model service doesn’t allow cross-origin requests, use the desktop app.",
     "provider": "Service",
-    "jev": "Jev (TypeSafe)",
-    "pinHint": "Pin a version (for example jev-1.14.0) rather than jev-latest: the auto-apply threshold is tuned for one version and may need retuning after a change.",
+    "decisionProviders": {
+      "jev": "Jev (TypeSafe)"
+    },
+    "decisionModelHints": {
+      "jev": "Pin a version (for example jev-1.14.0) rather than jev-latest: the auto-apply threshold is tuned for one version and may need retuning after a change."
+    },
     "advanced": "Advanced",
     "saveConnection": "Save connection",
     "connNone": "No saved connection. Fill in the Base URL (and key), then Save connection",
@@ -975,7 +1009,8 @@
       "searchFailed": "Search for “{{query}}” failed: {{error}}",
       "webSearchOn": "Web search: {{engine}} (the model searches when it needs to)",
       "webSearchSetup": "Web search isn’t set up: fill in the search engine’s Base URL and key in Settings and press “Save connection”",
-      "webSearchNotReady": "Web search not set up"
+      "webSearchNotReady": "Web search not set up",
+      "classifyLink": "Want AI to sort and label your notes? Go to “Workspace › Labels” in settings"
     },
     "chats": {
       "title": "AI chats",
@@ -1007,18 +1042,19 @@
       "testOk": "Connected: found {{count}} results, the first is “{{title}}”",
       "testEmpty": "Connected, but this search returned no results.",
       "corsHint": "The web version connects straight from the browser: search engines that don’t allow cross-origin requests (CORS) won’t work; use the desktop app or a self-hosted SearXNG."
-    }
+    },
+    "decisionOpenClassify": "Set up labels and automatic labeling in “Workspace › Labels”"
   },
   "classify": {
     "title": "Automatic labeling",
     "enable": "Label notes automatically",
     "enableHint": "When you pause after editing a note, a decision model picks the label it belongs to. Only notes you edit are labeled, and notes are never moved. The setting is shared by the workspace; the devices that have a decision model key do the work.",
-    "noKey": "This device has no decision model (Jev) connection and key, so it won’t label automatically. Manual labels still work.",
+    "noKey": "This device has no decision model connection and key, so it won’t label automatically. Manual labels still work.",
     "openAi": "Set it up in AI › Decision model",
     "threshold": "Auto-apply threshold",
     "thresholdHint": "Above this confidence the label is applied; below it is shown as a suggestion you can accept.",
     "missingDescriptions": "{{count}} labels have no description. Clearer descriptions give better results.",
-    "batch": "Label notes that need it",
+    "batch": "Label new or changed notes",
     "batchAll": "Relabel all notes",
     "progress": "Labeling: {{done}} / {{total}}",
     "estimate": "This sends {{count}} notes to {{url}}, about {{tokens}} tokens, estimated cost {{cost}} (your provider’s billing is what counts).",
@@ -1036,6 +1072,8 @@
     "failed": "Labeling failed: {{message}}",
     "busy": "This note is being labeled. Try again in a moment",
     "checking": "Checking: {{checked}} / {{total}} notes",
-    "cancel": "Stop"
+    "cancel": "Stop",
+    "result": "Last run: labeled {{applied}}, suggested (needs your OK) {{suggested}}, no fitting label or nothing to do {{none}}. Labels show under each note’s title.",
+    "resultFailed": "{{failed}} more failed."
   }
 }

@@ -859,7 +859,7 @@
   },
   "labels": {
     "title": "標籤",
-    "hint": "筆記可以貼標籤；說明寫「什麼樣的筆記屬於這個標籤」，自動分類會照著說明判斷。",
+    "hint": "標籤就是筆記的類別：一篇筆記可以貼一個或多個，貼上後顯示在筆記標題下面。說明寫「什麼樣的筆記屬於這個標籤」，自動分類（由 AI 幫筆記貼上這些標籤）會照著說明判斷。",
     "empty": "還沒有標籤。",
     "newName": "新標籤的名稱",
     "addLabel": "新增",
@@ -880,7 +880,37 @@
     "autoApplied": "自動分類貼的",
     "accept": "接受建議",
     "dismiss": "不要這個建議",
-    "suggestedHint": "自動分類的建議（信心 {{confidence}}%）"
+    "suggestedHint": "自動分類的建議（信心 {{confidence}}%）",
+    "suggest": {
+      "button": "根據筆記建議標籤",
+      "buttonHint": "讓 AI 看一部分筆記，提議幾個標籤和說明；你確認之後才會建立。",
+      "title": "根據筆記建議標籤",
+      "sampling": "正在挑選要參考的筆記…",
+      "setup": "這個功能要用生成模型（跟 AI 對話同一個），這台裝置還沒有設定好連線。",
+      "openAi": "到「AI › 生成模型」設定",
+      "few": "夠長的筆記只有 {{count}} 篇，至少要 {{min}} 篇才看得出可以分成哪幾類。多寫幾篇再試。",
+      "confirm": "會把 {{count}} 篇筆記的標題和開頭（每篇最多 {{chars}} 字，總共約 {{total}} 字）送到 {{url}}（模型 {{model}}）。端對端加密的工作區也一樣：內容會在這台裝置解密後送出。這一步只會產生建議，不會建立或更改任何東西。",
+      "send": "送出並產生建議",
+      "loading": "AI 正在看 {{count}} 篇筆記，大約需要十幾秒…",
+      "failed": "沒有成功：{{message}}",
+      "retry": "再試一次",
+      "close": "關閉",
+      "review": "勾選要建立的標籤，名稱和說明都可以直接改。說明是自動分類判斷的依據，寫得越具體越準。",
+      "none": "AI 沒有提出新的標籤（可能現有的標籤已經夠用）。",
+      "include": "建立「{{name}}」",
+      "examples": "例如：{{titles}}",
+      "untitled": "（沒有標題）",
+      "again": "重新產生",
+      "create": "建立 {{count}} 個標籤",
+      "done": "已建立 {{count}} 個標籤，都已經勾選「參加自動分類」。",
+      "nextReady": "標籤建立之後不會自己貼到現有的筆記上。可以現在讓決策模型把現有的筆記分一次（會先顯示幾篇和預估費用）。",
+      "nextNoKey": "標籤建立之後不會自己貼到筆記上：要自動貼標籤，還需要在這台裝置設定決策模型。現在也可以先手動在筆記上貼標籤。",
+      "classifyNow": "分類現有的筆記…",
+      "finish": "完成",
+      "alsoAuto": "以後寫的筆記也自動分類",
+      "alsoAutoHint": "寫完停下來一會兒就會自動貼上標籤；筆記的標題和內容會送到 {{url}} 做判斷（端對端加密的工作區也一樣）。之後可以在這一頁的「自動分類筆記」關掉。"
+    },
+    "count": "{{count}} 篇"
   },
   "ai": {
     "generativeHint": "產生文字的模型（改寫、摘要、問答）。可以是自己架設的伺服器（Ollama、vLLM、LiteLLM…），只要相容 OpenAI 或 Anthropic 的 API。",
@@ -906,12 +936,16 @@
     "noModels": "端點沒有回傳任何模型，請手動輸入。",
     "test": "測試連線",
     "testReply": "連線成功，模型回覆：{{text}}",
-    "testDecision": "連線成功（{{model}}）：選了「{{choice}}」，信心 {{confidence}}%",
+    "testDecision": "連線成功（{{model}}）。試問了一題選擇題，模型選了「{{choice}}」（信心 {{confidence}}%），可以用來分類了",
     "corsHint": "Web 版從瀏覽器直接連線：自架的伺服器要允許跨來源（CORS），不然會連不上。",
     "corsHintDecision": "Web 版從瀏覽器直接連線；決策模型的服務如果不允許跨來源，請改用桌面版。",
     "provider": "服務",
-    "jev": "Jev（TypeSafe）",
-    "pinHint": "建議釘住版本（例如 jev-1.14.0），不要用 jev-latest：自動套用的門檻是對著某一版調的，換版本後可能要重新調。",
+    "decisionProviders": {
+      "jev": "Jev（TypeSafe）"
+    },
+    "decisionModelHints": {
+      "jev": "建議釘住版本（例如 jev-1.14.0），不要用 jev-latest：自動套用的門檻是對著某一版調的，換版本後可能要重新調。"
+    },
     "advanced": "進階",
     "saveConnection": "儲存連線",
     "connNone": "還沒儲存連線：填好 Base URL（和 key）後按「儲存連線」",
@@ -975,7 +1009,8 @@
       "searchFailed": "搜尋「{{query}}」失敗：{{error}}",
       "webSearchOn": "網路搜尋：{{engine}}（模型需要時會自己搜尋）",
       "webSearchSetup": "網路搜尋還沒設定好：到設定填好搜尋引擎的 Base URL、key，並按「儲存連線」",
-      "webSearchNotReady": "網路搜尋沒設定好"
+      "webSearchNotReady": "網路搜尋沒設定好",
+      "classifyLink": "想讓 AI 幫筆記分類、貼標籤？在設定「工作區 › 分類」"
     },
     "chats": {
       "title": "AI 對話",
@@ -1007,18 +1042,19 @@
       "testOk": "連線成功：找到 {{count}} 筆，第一筆是「{{title}}」",
       "testEmpty": "連線成功，但這次沒有搜尋結果。",
       "corsHint": "Web 版從瀏覽器直接連線：搜尋引擎不允許跨來源（CORS）的話會連不上，請改用桌面版或自架的 SearXNG。"
-    }
+    },
+    "decisionOpenClassify": "到「工作區 › 分類」設定標籤和自動分類"
   },
   "classify": {
     "title": "自動分類",
     "enable": "自動分類筆記",
     "enableHint": "寫完筆記停下來一會兒，用決策模型判斷它屬於哪個標籤。只分類自己編輯的筆記，不會搬動筆記。整個工作區共用這個設定，實際送出的是有設定決策模型 key 的裝置。",
-    "noKey": "這台裝置還沒有設定決策模型（Jev）的連線和 key，不會自動分類；手動貼標籤照常能用。",
+    "noKey": "這台裝置還沒有設定決策模型的連線和 key，不會自動分類；手動貼標籤照常能用。",
     "openAi": "到「AI › 決策模型」設定",
     "threshold": "自動套用門檻",
     "thresholdHint": "信心高於這個值直接貼上標籤，低於只顯示成建議，點一下才接受。",
     "missingDescriptions": "有 {{count}} 個標籤還沒寫說明；說明寫得越清楚，分類越準。",
-    "batch": "分類需要分類的筆記",
+    "batch": "分類還沒分類或改過的筆記",
     "batchAll": "全部重新分類",
     "progress": "分類中：{{done}} / {{total}}",
     "estimate": "會把 {{count}} 篇筆記的內容送到 {{url}}，大約 {{tokens}} tokens，預估費用 {{cost}}（實際以服務商的計費為準）。",
@@ -1036,6 +1072,8 @@
     "failed": "分類失敗：{{message}}",
     "busy": "這篇正在分類，稍後再試",
     "checking": "檢查中：{{checked}} / {{total}} 篇",
-    "cancel": "停止"
+    "cancel": "停止",
+    "result": "上次分類的結果：貼上標籤 {{applied}} 篇、變成建議（要自己確認）{{suggested}} 篇、沒有適合的標籤或不用動 {{none}} 篇。標籤顯示在每篇筆記的標題下面。",
+    "resultFailed": "另外 {{failed}} 篇失敗。"
   }
 }

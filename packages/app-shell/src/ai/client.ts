@@ -1,7 +1,7 @@
 // 透過 Host 呼叫 AI 端點（key 由 Host 放進去）。錯誤都轉成給人看的訊息（Error.message）。
 import { AI_ABORTED, type AiRequest, type Host } from '@share-doc/host-api'
 import {
-  chatRequest, chatStreamRequest, createStreamParser, errorMessage, jevChoiceRequest, jevModelsRequest, listModelsRequest, parseChat, parseJevChoice, parseModels, parseToolCalls,
+  chatRequest, chatStreamRequest, createStreamParser, errorMessage, decisionChoiceRequest, decisionModelsRequest, listModelsRequest, parseChat, parseDecisionChoice, parseModels, parseToolCalls,
   type ChatInput, type ChatMessage, type ChatStop, type ChoiceAnswer, type ChoiceQuestion, type DecisionTarget, type GenerativeTarget, type ToolCall, type ToolDef,
 } from './protocols'
 import { parseSearch, searchRequest, type SearchResult, type SearchTarget } from './search'
@@ -144,15 +144,15 @@ export async function webSearch(host: Host, t: SearchTarget, query: string): Pro
   return parseSearch(t.engine, await send(host, searchRequest(t, query)), t.maxResults)
 }
 
-export async function decisionModels(host: Host, t: Pick<DecisionTarget, 'baseUrl'>): Promise<string[]> {
-  return parseModels(await send(host, jevModelsRequest(t)))
+export async function decisionModels(host: Host, t: Pick<DecisionTarget, 'provider' | 'baseUrl'>): Promise<string[]> {
+  return parseModels(await send(host, decisionModelsRequest(t)))
 }
 
 /** 問決策模型一題單選題。 */
 export async function decideChoice(host: Host, t: DecisionTarget, q: ChoiceQuestion): Promise<ChoiceAnswer> {
   if (!t.model.trim()) throw new Error('還沒有設定模型版本')
-  const body = await send(host, jevChoiceRequest(t, q))
-  const a = parseJevChoice(body)
+  const body = await send(host, decisionChoiceRequest(t, q))
+  const a = parseDecisionChoice(t.provider, body)
   if (!a) throw new Error(`看不懂回應：${body.slice(0, 200)}`)
   return a
 }

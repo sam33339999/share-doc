@@ -11,8 +11,8 @@ import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import { Loader2, Wand2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { estimateTokens, JEV_USD_PER_MTOK, planBatch, runBatch, type BatchPlan } from '../ai/classify'
-import { useDecisionReady } from '../ai/hooks'
+import { estimateTokens, estimateUsd, planBatch, runBatch, type BatchPlan, type BatchResult } from '../ai/classify'
+import { useClassifyBatchRequest, useDecisionReady } from '../ai/hooks'
 import { useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
 import { useClassifySettings, useLabels } from '../labels'
@@ -35,6 +35,8 @@ export function ClassifySettings() {
   const [plan, setPlan] = useState<(BatchPlan & { force: boolean }) | null>(null)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [planning, setPlanning] = useState<{ checked: number; total: number } | null>(null)
+  // 上一次批次的結果留在畫面上（提示一下就消失，看不出貼了幾篇、幾篇沒有適合的）
+  const [result, setResult] = useState<BatchResult | null>(null)
   // 進行中的估算或分類：按「停止」、關掉設定都會停下來
   const job = useRef<{ cancelled: boolean } | null>(null)
   useEffect(
@@ -50,7 +52,7 @@ export function ClassifySettings() {
     const signal = (job.current = { cancelled: false })
     setPlanning({ checked: 0, total: 0 })
     try {
-      const p = await planBatch(registry, doc, decision.model, force, { signal, onProgress: (checked, total) => !signal.cancelled && setPlanning({ checked, total }) })
+      const p = await planBatch(registry, doc, decision, force, { signal, onProgress: (checked, total) => !signal.cancelled && setPlanning({ checked, total }) })
       if (!signal.cancelled) setPlan({ ...p, force })
     } finally {
       if (!signal.cancelled) setPlanning(null)
@@ -60,6 +62,7 @@ export function ClassifySettings() {
   const run = async (p: BatchPlan & { force: boolean }) => {
     const signal = (job.current = { cancelled: false })
     setProgress({ done: 0, total: p.ids.length })
+    setResult(null)
     const r = await runBatch(host, registry, doc, p.ids, decision, {
       force: p.force,
       signal,
@@ -68,9 +71,19 @@ export function ClassifySettings() {
     if (job.current === signal) job.current = null
     if (signal.cancelled) return
     setProgress(null)
+    setResult(r)
     if (r.failed) toast.error(t('classify.batchFailed', { done: r.done, failed: r.failed, message: r.errors[0] ?? '' }))
     else toast.success(t('classify.batchDone', { count: r.done }))
   }
+
+  // 建議的標籤建立完之後按「分類現有的筆記」：跟按下面的按鈕一樣，先估算再確認
+  const requested = useClassifyBatchRequest((s) => s.n)
+  const handled = useRef(requested)
+  useEffect(() => {
+    if (requested === handled.current) return
+    handled.current = requested
+    if (has && !readOnly && !job.current) void prepare(false)
+  }, [requested])
 
   return (
     <section className="flex flex-col gap-3 rounded-md border p-3" data-testid="classify-settings">
@@ -150,6 +163,13 @@ export function ClassifySettings() {
         </div>
       )}
 
+      {result && (
+        <p className="rounded-md bg-muted px-2 py-1.5 text-xs" data-testid="classify-result">
+          {t('classify.result', { applied: result.applied, suggested: result.suggested, none: result.none })}
+          {result.failed > 0 && ` ${t('classify.resultFailed', { failed: result.failed })}`}
+        </p>
+      )}
+
       <AlertDialog open={consent} onOpenChange={(o) => !o && setConsent(false)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -176,7 +196,7 @@ export function ClassifySettings() {
                   t('classify.estimate', {
                     count: plan.ids.length,
                     tokens: estimateTokens(plan.chars).toLocaleString(),
-                    cost: fmtUsd((estimateTokens(plan.chars) / 1e6) * JEV_USD_PER_MTOK),
+                    cost: fmtUsd(estimateUsd(plan.chars, decision.provider)),
                     url: decision.baseUrl,
                   })}
             </AlertDialogDescription>

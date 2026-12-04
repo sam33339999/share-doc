@@ -2,10 +2,13 @@ import type { AiRequest, DocRegistry, Host } from '@share-doc/host-api'
 import { addLabel, addNodeLabel, createNode, NONE_CHOICE, readNodeLabels, setClassifySettings, updateLabel } from '@share-doc/model'
 import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { buildQuestion, classifyNote, MAX_STATE_CHARS, noteContent, planBatch, runBatch } from '../src/ai/classify'
+import { buildQuestion, classifyNote, noteContent, planBatch, runBatch } from '../src/ai/classify'
+import { DECISION } from '../src/ai/protocols'
+
+const MAX_STATE_CHARS = DECISION.jev.maxStateChars
 
 const LONG = '這週的會議討論了下一季的預算、產品上市時程，還有每個人負責的部分。'.repeat(3)
-const target = { baseUrl: 'https://api.typesafe.ai', model: 'jev-1.14.0' }
+const target = { provider: 'jev' as const, baseUrl: 'https://api.typesafe.ai', model: 'jev-1.14.0' }
 
 function setup() {
   const ws = new Y.Doc()
@@ -39,15 +42,15 @@ describe('送出的題目', () => {
       { id: work, name: '工作', description: '公司的會議和專案', color: '', order: '1', auto: true },
       { id: life, name: '生活', description: '', color: '', order: '2', auto: false },
     ]
-    const q = buildQuestion('內容', labels)!
+    const q = buildQuestion('內容', labels, 'jev')!
     expect(Object.keys(q.choices)).toEqual([work, NONE_CHOICE])
     expect(q.choices[work]).toBe('工作: 公司的會議和專案')
-    expect(buildQuestion('內容', [labels[1]!])).toBeNull()
+    expect(buildQuestion('內容', [labels[1]!], 'jev')).toBeNull()
   })
 
   it('內容是標題＋正文，太長截斷', () => {
-    expect(noteContent('週會', 'abc').text).toBe('# 週會\n\nabc')
-    const long = noteContent('', 'x'.repeat(MAX_STATE_CHARS + 10))
+    expect(noteContent('週會', 'abc', 'jev').text).toBe('# 週會\n\nabc')
+    const long = noteContent('', 'x'.repeat(MAX_STATE_CHARS + 10), 'jev')
     expect(long.truncated).toBe(true)
     expect(long.text).toHaveLength(MAX_STATE_CHARS)
   })
@@ -118,7 +121,7 @@ describe('批次', () => {
     docs.set(id3, other)
     const registry = { acquire: async (d: string) => docs.get(d) ?? new Y.Doc(), release: () => {} } as unknown as DocRegistry
 
-    const plan = await planBatch(registry, ws, target.model, false)
+    const plan = await planBatch(registry, ws, target, false)
     expect(plan.ids.sort()).toEqual([id, id3].sort())
     expect(plan.chars).toBeGreaterThan(LONG.length * 2)
 
@@ -132,13 +135,13 @@ describe('批次', () => {
     } as unknown as Host
     const progress: number[] = []
     const r = await runBatch(host, registry, ws, plan.ids, target, { concurrency: 1, onProgress: (d, f) => progress.push(d + f) })
-    expect(r).toMatchObject({ done: 1, failed: 1 })
+    expect(r).toMatchObject({ done: 1, failed: 1, applied: 1, suggested: 0, none: 0 })
     expect(progress).toEqual([1, 2])
 
     // 分過的不再列入；全部重新分類會列入
     addNodeLabel(ws, id, work)
-    expect((await planBatch(registry, ws, target.model, false)).ids).toHaveLength(1)
-    expect((await planBatch(registry, ws, target.model, true)).ids).toHaveLength(2)
+    expect((await planBatch(registry, ws, target, false)).ids).toHaveLength(1)
+    expect((await planBatch(registry, ws, target, true)).ids).toHaveLength(2)
   })
 })
 

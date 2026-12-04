@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  chatRequest, chatStreamRequest, createStreamParser, errorMessage, jevChoiceRequest, joinUrl, listModelsRequest, parseChat, parseJevChoice, parseModels,
+  chatRequest, chatStreamRequest, createStreamParser, DECISION, DECISION_PROVIDERS, decisionChoiceRequest, errorMessage, jevChoiceRequest, joinUrl, listModelsRequest, parseChat, parseJevChoice,
+  parseModels,
 } from '../src/ai/protocols'
 import { defaultAiConfig, normalizeAiConfig, switchProtocol } from '../src/ai/settings'
+import { LANGUAGES, resources } from '@share-doc/i18n'
 import type { Host } from '@share-doc/host-api'
 import { streamChat } from '../src/ai/client'
 import { systemPrompt } from '../src/ai/context'
@@ -52,10 +54,11 @@ describe('Jev', () => {
   })
 
   it('選項太少或太多', () => {
-    const t = { baseUrl: 'https://x', model: 'm' }
-    expect(() => jevChoiceRequest(t, { state: '', instructions: '', choices: { a: '' } })).toThrow()
-    const many = Object.fromEntries(Array.from({ length: 256 }, (_, i) => [`k${i}`, '']))
-    expect(() => jevChoiceRequest(t, { state: '', instructions: '', choices: many })).toThrow()
+    const t = { provider: 'jev' as const, baseUrl: 'https://x', model: 'm' }
+    expect(() => decisionChoiceRequest(t, { state: '', instructions: '', choices: { a: '' } })).toThrow()
+    const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, '']))
+    expect(() => decisionChoiceRequest(t, { state: '', instructions: '', choices: many(DECISION.jev.maxChoices + 1) })).toThrow()
+    expect(decisionChoiceRequest(t, { state: '', instructions: '', choices: many(DECISION.jev.maxChoices) }).url).toBe('https://x/v1/systemone')
   })
 
   it('解析回答', () => {
@@ -69,6 +72,19 @@ describe('Jev', () => {
   })
 })
 
+describe.each(DECISION_PROVIDERS)('決策模型供應商 %s', (p) => {
+  it.each(LANGUAGES)('在 %s 有名稱和模型的說明', (lng) => {
+    const ai = resources[lng].translation.ai as { decisionProviders: Record<string, unknown>; decisionModelHints: Record<string, unknown> }
+    expect(ai.decisionProviders[p]).toEqual(expect.stringMatching(/\S/))
+    expect(ai.decisionModelHints[p]).toEqual(expect.stringMatching(/\S/))
+  })
+
+  it('預設值填得進設定', () => {
+    expect(DECISION[p].defaultBaseUrl).toMatch(/^https?:\/\//)
+    expect(DECISION[p].maxChoices).toBeGreaterThanOrEqual(2)
+  })
+})
+
 describe('AI 設定', () => {
   it('壞掉、缺欄位的設定補上預設值', () => {
     expect(normalizeAiConfig(null)).toEqual(defaultAiConfig())
@@ -76,6 +92,8 @@ describe('AI 設定', () => {
     expect(c.generative.connections).toEqual([{ id: 'x', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', model: '' }])
     expect(c.generative.defaultId).toBe('x')
     expect(c.decision.model).toBe('jev-1.14.0')
+    // 不認得的供應商（例如新版存的、這一版還沒有）：回到預設的那一家
+    expect(normalizeAiConfig({ decision: { provider: 'nope', model: 'x' } }).decision).toEqual({ provider: 'jev', baseUrl: 'https://api.typesafe.ai', model: 'x' })
   })
 
   it('換協定：預設值跟著換，自己改過的保留', () => {

@@ -12,18 +12,15 @@ import type { AiRequest } from '@share-doc/host-api'
 export type GenerativeProtocol = 'openai' | 'anthropic'
 export const GENERATIVE_PROTOCOLS: readonly GenerativeProtocol[] = ['openai', 'anthropic']
 
-export const DEFAULT_BASE_URL: Record<GenerativeProtocol | 'jev', string> = {
+export const DEFAULT_BASE_URL: Record<GenerativeProtocol, string> = {
   openai: 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com',
-  jev: 'https://api.typesafe.ai',
 }
 
 /** 選協定時建議的模型（使用者可以改；抓得到模型清單時從清單選）。 */
-export const SUGGESTED_MODEL: Record<GenerativeProtocol | 'jev', string> = {
+export const SUGGESTED_MODEL: Record<GenerativeProtocol, string> = {
   openai: '',
   anthropic: 'claude-opus-5-5',
-  // 釘住版本，不用 jev-latest：門檻是對著某一版調的，別名會移動
-  jev: 'jev-1.14.0',
 }
 
 export const ANTHROPIC_VERSION = '2023-06-01'
@@ -371,14 +368,22 @@ export function errorMessage(status: number, body: string): string {
   return status ? `HTTP ${status}${m ? `：${m}` : ''}` : m || '連不上'
 }
 
-// ── Jev ──
+// ── 決策模型 ──
+//
+// 功能端（自動分類…）只用 `ChoiceQuestion` → `ChoiceAnswer` 和 `DECISION[provider]` 的限制／價格，不碰任何一家的格式。
+// 加一家供應商：`DecisionProvider` 加一個值、`DECISION` 補一項（漏了 typecheck 失敗）、i18n 的 `ai.decisionProviders`／`ai.decisionModelHints` 補名稱。
+
+export type DecisionProvider = 'jev'
 
 export interface DecisionTarget {
+  provider: DecisionProvider
   baseUrl: string
   model: string
 }
 
-export function jevModelsRequest(t: Pick<DecisionTarget, 'baseUrl'>): AiRequest {
+type DecisionEndpoint = Pick<DecisionTarget, 'baseUrl'>
+
+export function jevModelsRequest(t: DecisionEndpoint): AiRequest {
   return { slot: 'decision', url: joinUrl(t.baseUrl, 'v1/models'), method: 'GET', auth: 'bearer' }
 }
 
@@ -389,16 +394,23 @@ export interface ChoiceQuestion {
   /** 要判斷的內容。 */
   state: string
   instructions: string
-  /** 選項鍵 → 說明（最多 255 個）。 */
+  /** 選項鍵 → 說明（最多 `DECISION[provider].maxChoices` 個）。 */
   choices: Record<string, string>
 }
 
-export const MAX_CHOICES = 255
+export interface ChoiceAnswer {
+  choice: string
+  /** 0–1。每家（每一版）的信心值不能互相比較：自動套用的門檻是對著某一個模型調的。 */
+  confidence: number
+  probabilities: Record<string, number>
+  /** 實際回答的模型版本（送 `jev-latest` 這種別名時會回傳真正的版本）。 */
+  model: string
+}
 
-export function jevChoiceRequest(t: DecisionTarget, q: ChoiceQuestion): AiRequest {
-  const keys = Object.keys(q.choices)
-  if (keys.length < 2) throw new Error('至少要有兩個選項')
-  if (keys.length > MAX_CHOICES) throw new Error(`選項最多 ${MAX_CHOICES} 個`)
+/** Jev 的單選題最多幾個選項。 */
+const JEV_MAX_CHOICES = 255
+
+export function jevChoiceRequest(t: Omit<DecisionTarget, 'provider'>, q: ChoiceQuestion): AiRequest {
   return {
     slot: 'decision',
     url: joinUrl(t.baseUrl, 'v1/systemone'),
@@ -407,14 +419,6 @@ export function jevChoiceRequest(t: DecisionTarget, q: ChoiceQuestion): AiReques
     body: JSON.stringify({ model: t.model, state: q.state, questions: { [QUESTION]: { type: 'choice', instructions: q.instructions, criteria: q.choices } } }),
     timeoutMs: 30_000,
   }
-}
-
-export interface ChoiceAnswer {
-  choice: string
-  confidence: number
-  probabilities: Record<string, number>
-  /** 實際回答的模型版本（送 `jev-latest` 這種別名時會回傳真正的版本）。 */
-  model: string
 }
 
 export function parseJevChoice(body: string): ChoiceAnswer | null {
@@ -426,4 +430,57 @@ export function parseJevChoice(body: string): ChoiceAnswer | null {
     for (const [k, v] of Object.entries(a.probabilities)) if (typeof v === 'number') probabilities[k] = v
   const confidence = typeof a.confidence === 'number' ? a.confidence : (probabilities[a.choice] ?? 0)
   return { choice: a.choice, confidence, probabilities, model: typeof j?.model === 'string' ? j.model : '' }
+}
+
+/** 一家決策模型供應商：預設值、限制、價格、請求格式和回應解析。 */
+export interface DecisionAdapter {
+  defaultBaseUrl: string
+  /** 預設的模型版本。 */
+  suggestedModel: string
+  /** 單選題最多幾個選項。 */
+  maxChoices: number
+  /** 要判斷的內容最多送幾個字元。 */
+  maxStateChars: number
+  /** 每百萬輸入 tokens 的美元。只用來估算，以官方價格為準。 */
+  usdPerMTok: number
+  modelsRequest(t: DecisionEndpoint): AiRequest
+  choiceRequest(t: DecisionTarget, q: ChoiceQuestion): AiRequest
+  parseChoice(body: string): ChoiceAnswer | null
+}
+
+export const DECISION: Record<DecisionProvider, DecisionAdapter> = {
+  jev: {
+    defaultBaseUrl: 'https://api.typesafe.ai',
+    // 釘住版本，不用 jev-latest：門檻是對著某一版調的，別名會移動
+    suggestedModel: 'jev-1.14.0',
+    maxChoices: JEV_MAX_CHOICES,
+    // 預設每次請求上限 64k tokens，中文大約一字一 token，留空間給選項說明
+    maxStateChars: 30_000,
+    // 輸出免費
+    usdPerMTok: 0.042,
+    modelsRequest: jevModelsRequest,
+    choiceRequest: jevChoiceRequest,
+    parseChoice: parseJevChoice,
+  },
+}
+
+export const DECISION_PROVIDERS = Object.keys(DECISION) as DecisionProvider[]
+
+export const isDecisionProvider = (v: unknown): v is DecisionProvider => typeof v === 'string' && Object.hasOwn(DECISION, v)
+
+export function decisionModelsRequest(t: Pick<DecisionTarget, 'provider' | 'baseUrl'>): AiRequest {
+  return DECISION[t.provider].modelsRequest(t)
+}
+
+/** 單選題的請求。選項數量的檢查每家共用（至少兩個、不超過那一家的上限）。 */
+export function decisionChoiceRequest(t: DecisionTarget, q: ChoiceQuestion): AiRequest {
+  const n = Object.keys(q.choices).length
+  const max = DECISION[t.provider].maxChoices
+  if (n < 2) throw new Error('至少要有兩個選項')
+  if (n > max) throw new Error(`選項最多 ${max} 個`)
+  return DECISION[t.provider].choiceRequest(t, q)
+}
+
+export function parseDecisionChoice(provider: DecisionProvider, body: string): ChoiceAnswer | null {
+  return DECISION[provider].parseChoice(body)
 }

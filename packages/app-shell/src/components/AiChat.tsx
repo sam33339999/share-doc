@@ -19,7 +19,7 @@ import {
   type SearchCall,
 } from '../ai/chat'
 import { gatherPageContext } from '../ai/context'
-import { connectionState, useAiConnection, useWebSearch } from '../ai/hooks'
+import { useGenerativeReady, useWebSearch } from '../ai/hooks'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { editorTarget, runCommand, useCommand } from '../commands'
 import { openSettings } from '../settings-nav'
@@ -35,14 +35,6 @@ const EMPTY: ChatTurn[] = []
 const SEARCH_AFTER = 8
 /** 懸浮視窗下面列出幾段最近的全域對話。 */
 const QUICK_RECENT = 3
-
-/** 生成模型能不能用：`loading` 還沒讀到、`setup` 還沒設定好（沒儲存連線、換了位址、沒填模型）、`ready`。 */
-function useGenerativeReady() {
-  const conn = useAiSettings((s) => defaultGenerative(s))
-  const { conn: saved } = useAiConnection('generative')
-  const state = saved === undefined ? 'loading' : connectionState(saved, conn.baseUrl) === 'ready' && conn.model.trim() ? 'ready' : 'setup'
-  return { state, conn } as const
-}
 
 /** 把回答插到最後一個有焦點的編輯器（游標的位置；選取了文字就取代）。 */
 function insertIntoEditor(text: string): boolean {
@@ -277,6 +269,12 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
         }}
       >
         {turns.length === 0 && state !== 'setup' && <p className="text-sm text-muted-foreground">{empty}</p>}
+        {turns.length === 0 && (
+          // 聽說「AI 可以分類」的人第一個會點這裡：分類不在對話裡，指過去
+          <button type="button" className="mt-3 block text-left text-xs text-muted-foreground underline hover:text-foreground" onClick={() => openSettings('workspace', 'labels')} data-testid="ai-open-classify">
+            {t('ai.chat.classifyLink')}
+          </button>
+        )}
         {turns.map((turn) => (
           <Turn key={turn.id} turn={turn} showAttached={showAttached} />
         ))}

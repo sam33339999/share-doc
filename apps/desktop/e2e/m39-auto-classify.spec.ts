@@ -60,7 +60,6 @@ async function setUp(page: Page) {
   // 決策模型：key、Base URL、測試連線
   await settings.getByTestId('settings-nav-ai').click()
   await settings.getByTestId('settings-tab-decision').click()
-  await settings.getByTestId('ai-decision').locator('summary').click()
   await settings.getByTestId('ai-decision-base-url').fill(base)
   await settings.getByTestId('ai-decision-key').fill('jev-key')
   await settings.getByTestId('ai-decision-key-save').click()

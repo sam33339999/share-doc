@@ -13,8 +13,9 @@ import { Input } from '@share-doc/ui-kit/components/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/components/popover'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { useLabels } from '../labels'
+import { useLabelCounts, useLabels } from '../labels'
 import { useWorkspace } from '../workspace-context'
+import { SuggestLabels } from './SuggestLabels'
 import { useReadOnly } from './SyncPanel'
 
 export function LabelsSettings({ children }: { children?: ReactNode }) {
@@ -22,6 +23,7 @@ export function LabelsSettings({ children }: { children?: ReactNode }) {
   const { doc } = useWorkspace()
   const readOnly = useReadOnly()
   const labels = useLabels(doc)
+  const counts = useLabelCounts(doc)
   const [name, setName] = useState('')
   return (
     <div className="flex flex-col gap-4" data-testid="labels-settings">
@@ -29,12 +31,13 @@ export function LabelsSettings({ children }: { children?: ReactNode }) {
       <section className="flex flex-col gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">{t('labels.title')}</h3>
         <p className="text-xs text-muted-foreground">{t('labels.hint')}</p>
+        {!readOnly && <SuggestLabels prominent={labels.length === 0} />}
         {labels.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('labels.empty')}</p>
         ) : (
           <ul className="flex flex-col divide-y rounded-md border" data-testid="labels-list">
             {labels.map((l, i) => (
-              <LabelRow key={l.id} label={l} first={i === 0} last={i === labels.length - 1} readOnly={readOnly} />
+              <LabelRow key={l.id} label={l} count={counts[l.id] ?? 0} first={i === 0} last={i === labels.length - 1} readOnly={readOnly} />
             ))}
           </ul>
         )}
@@ -75,7 +78,7 @@ function CommitInput({ value, onCommit, ...props }: { value: string; onCommit: (
   )
 }
 
-function LabelRow({ label: l, first, last, readOnly }: { label: Label; first: boolean; last: boolean; readOnly: boolean }) {
+function LabelRow({ label: l, count, first, last, readOnly }: { label: Label; count: number; first: boolean; last: boolean; readOnly: boolean }) {
   const t = useT()
   const { doc } = useWorkspace()
   // 有筆記貼著時先確認（刪掉後那些筆記上的這個標籤會消失）
@@ -107,6 +110,9 @@ function LabelRow({ label: l, first, last, readOnly }: { label: Label; first: bo
           onCommit={(name) => updateLabel(doc, l.id, { name })}
           data-testid="labels-name"
         />
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums" data-testid="labels-count">
+          {t('labels.count', { count })}
+        </span>
         {!readOnly && (
           <>
             <Button variant="ghost" size="icon-sm" disabled={first} aria-label={t('labels.moveUp')} onClick={() => moveLabel(doc, l.id, -1)}>

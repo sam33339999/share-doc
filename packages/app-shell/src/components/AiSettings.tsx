@@ -1,4 +1,4 @@
-// 設定「這台裝置 › AI」：生成模型（OpenAI／Anthropic 相容）、決策模型（Jev）、網路搜尋（Exa／Tavily／SearXNG／DeepSeek）的連線。
+// 設定「這台裝置 › AI」：生成模型（OpenAI／Anthropic 相容）、決策模型（供應商見 protocols.ts 的 DECISION）、網路搜尋（Exa／Tavily／SearXNG／DeepSeek）的連線。
 // 設定和 key 都只存在這台裝置；key 交給 Host 保管，介面只知道「授權的來源、有沒有 key」。規格見 docs/settings-and-ai-spec.md §2。
 import { searchSlot, type AiSlot } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
@@ -15,7 +15,8 @@ import { toast } from 'sonner'
 import { chatCount, deleteAllChats, useAiChat } from '../ai/chat'
 import { decideChoice, decisionModels, generate, generativeModels, webSearch } from '../ai/client'
 import { connectionState, useAiConnection } from '../ai/hooks'
-import { DEFAULT_BASE_URL, GENERATIVE_PROTOCOLS } from '../ai/protocols'
+import { DECISION, DECISION_PROVIDERS, DEFAULT_BASE_URL, GENERATIVE_PROTOCOLS } from '../ai/protocols'
+import { openSettings } from '../settings-nav'
 import { KEY_OPTIONAL, MAX_SEARCH_RESULTS, SEARCH_BASE_URL, SEARCH_ENGINES } from '../ai/search'
 import { defaultGenerative, searchTarget, useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
@@ -285,12 +286,39 @@ function DecisionPanel() {
   const setDecision = useAiSettings((s) => s.setDecision)
   return (
     <div className="flex flex-col gap-4" data-testid="ai-decision">
-      <p className="text-xs text-muted-foreground">{t('ai.decisionHint')}</p>
+      <p className="text-xs text-muted-foreground">
+        {t('ai.decisionHint')}{' '}
+        <button type="button" className="underline hover:text-foreground" onClick={() => openSettings('workspace', 'labels')} data-testid="ai-decision-open-classify">
+          {t('ai.decisionOpenClassify')}
+        </button>
+      </p>
       <Field label={t('ai.provider')}>
-        <span className="text-sm text-muted-foreground">{t('ai.jev')}</span>
+        {DECISION_PROVIDERS.length > 1 ? (
+          <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('ai.provider')}>
+            {DECISION_PROVIDERS.map((p) => (
+              <Button
+                key={p}
+                type="button"
+                size="sm"
+                variant={decision.provider === p ? 'default' : 'outline'}
+                role="radio"
+                aria-checked={decision.provider === p}
+                onClick={() => setDecision({ provider: p })}
+                data-testid={`ai-decision-provider-${p}`}
+              >
+                {t(`ai.decisionProviders.${p}`)}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">{t(`ai.decisionProviders.${decision.provider}`)}</span>
+        )}
+      </Field>
+      <Field label={t('ai.baseUrl')} hint={t('ai.baseUrlHint', { url: DECISION[decision.provider].defaultBaseUrl })}>
+        <Input className="h-8" value={decision.baseUrl} onChange={(e) => setDecision({ baseUrl: e.target.value })} data-testid="ai-decision-base-url" />
       </Field>
       <ConnectionField slot="decision" baseUrl={decision.baseUrl} />
-      <ModelField slot="decision" value={decision.model} onChange={(model) => setDecision({ model })} load={() => decisionModels(host, decision)} hint={t('ai.pinHint')} />
+      <ModelField slot="decision" value={decision.model} onChange={(model) => setDecision({ model })} load={() => decisionModels(host, decision)} hint={t(`ai.decisionModelHints.${decision.provider}`)} />
       <TestButton
         slot="decision"
         run={async () => {
@@ -303,14 +331,6 @@ function DecisionPanel() {
         }}
       />
       {host.platform === 'web' && <p className="text-xs text-muted-foreground">{t('ai.corsHintDecision')}</p>}
-      <details className="text-sm">
-        <summary className="cursor-pointer text-muted-foreground">{t('ai.advanced')}</summary>
-        <div className="pt-2">
-          <Field label={t('ai.baseUrl')} hint={t('ai.baseUrlHint', { url: DEFAULT_BASE_URL.jev })}>
-            <Input className="h-8" value={decision.baseUrl} onChange={(e) => setDecision({ baseUrl: e.target.value })} data-testid="ai-decision-base-url" />
-          </Field>
-        </div>
-      </details>
     </div>
   )
 }

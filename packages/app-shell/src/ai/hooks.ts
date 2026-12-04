@@ -7,7 +7,7 @@ import type * as Y from 'yjs'
 import { useHost } from '../host-context'
 import { AUTO_DELAY_MS, classifyNote } from './classify'
 import { KEY_OPTIONAL, type SearchTarget } from './search'
-import { searchTarget, useAiSettings } from './settings'
+import { defaultGenerative, searchTarget, useAiSettings } from './settings'
 
 /** 每組儲存的連線（所有元件共用一份，儲存或刪掉之後大家一起更新）。undefined = 還沒讀到。 */
 const useConnState = create<{ conn: Partial<Record<AiSlot, AiConnectionInfo | null>>; set(slot: AiSlot, v: AiConnectionInfo | null): void }>((set) => ({
@@ -37,6 +37,17 @@ export function connectionState(conn: AiConnectionInfo | null | undefined, baseU
   if (!conn) return 'none'
   return conn.origin === originOf(baseUrl) ? 'ready' : 'stale'
 }
+
+/** 生成模型能不能用：`loading` 還沒讀到、`setup` 還沒設定好（沒儲存連線、換了位址、沒填模型）、`ready`。 */
+export function useGenerativeReady() {
+  const conn = useAiSettings((s) => defaultGenerative(s))
+  const { conn: saved } = useAiConnection('generative')
+  const state = saved === undefined ? 'loading' : connectionState(saved, conn.baseUrl) === 'ready' && conn.model.trim() ? 'ready' : 'setup'
+  return { state, conn } as const
+}
+
+/** 請「工作區 › 分類」開始估算批次分類（建議標籤建立完之後接著分類用）。`n` 每要求一次加一。 */
+export const useClassifyBatchRequest = create<{ n: number; request(): void }>((set) => ({ n: 0, request: () => set((s) => ({ n: s.n + 1 })) }))
 
 /** 決策模型能不能用（儲存了目前 Base URL 的連線、有 key）。null = 還沒讀到。 */
 export function useDecisionReady(): boolean | null {
