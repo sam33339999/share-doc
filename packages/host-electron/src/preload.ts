@@ -6,6 +6,7 @@ const UPDATE_CHANNEL = 'sd:update'
 const SYNC_STATUS_CHANNEL = 'sd:sync-status'
 const AWARENESS_CHANNEL = 'sd:awareness'
 const NAVIGATE_CHANNEL = 'sd:navigate'
+const AI_STREAM_CHANNEL = 'sd:ai-stream'
 
 export interface SdBridge {
   call(method: string, ...args: unknown[]): Promise<unknown>
@@ -13,6 +14,8 @@ export interface SdBridge {
   onSyncStatus(cb: (status: { state: string; message?: string }) => void): () => void
   onAwareness(cb: (payload: Uint8Array) => void): () => void
   onNavigate(cb: (hash: string) => void): () => void
+  /** AI 串流的一段文字；text 是 null 代表結束。 */
+  onAiStream(cb: (id: string, text: string | null) => void): () => void
 }
 
 const bridge: SdBridge = {
@@ -36,6 +39,11 @@ const bridge: SdBridge = {
     const listener = (_e: unknown, hash: string) => cb(hash)
     ipcRenderer.on(NAVIGATE_CHANNEL, listener)
     return () => ipcRenderer.removeListener(NAVIGATE_CHANNEL, listener)
+  },
+  onAiStream: (cb) => {
+    const listener = (_e: unknown, id: string, text: string | null) => cb(id, text)
+    ipcRenderer.on(AI_STREAM_CHANNEL, listener)
+    return () => ipcRenderer.removeListener(AI_STREAM_CHANNEL, listener)
   },
 }
 

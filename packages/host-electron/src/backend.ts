@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, relayOrigin, stripCommonRoot, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
   type Backlink, type OpenTask, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
-  type ViewResult, type WorkspaceInfo, aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, type AiConnectionInfo, type AiRequest, type AiResponse, type AiSlot,
+  type ViewResult, type WorkspaceInfo, aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, performAiStream, type AiConnectionInfo, type AiRequest, type AiResponse, type AiSlot,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
 import {
@@ -301,6 +301,10 @@ export class DesktopBackend {
 
   aiRequest(req: AiRequest): Promise<AiResponse> {
     return performAiRequest(req, this.aiStored(req.slot), this.opts.fetch)
+  }
+
+  aiStream(req: AiRequest, onChunk: (text: string) => void, signal?: AbortSignal): Promise<AiResponse> {
+    return performAiStream(req, this.aiStored(req.slot), onChunk, signal, this.opts.fetch)
   }
 
   // ── GitHub ──

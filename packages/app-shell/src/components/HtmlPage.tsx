@@ -13,6 +13,7 @@ import type * as Y from 'yjs'
 import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
 import { useText } from './EditorModes'
+import { AiButton } from './AiChat'
 import { Breadcrumbs, TitleInput, TrashBanner } from './NotePage'
 import { ShareButton } from './ShareDialog'
 import { useReadOnly } from './SyncPanel'
@@ -211,6 +212,7 @@ export function HtmlPage({ node }: { node: TreeNode }) {
         </div>
         {mode !== 'source' && <NetworkToggle on={network} onChange={setNetwork} />}
         <HistoryButton docId={node.id} text={text} renderContent={(html) => <div className="h-[60vh]"><HtmlSandbox html={html} /></div>} />
+        <AiButton />
         <ShareButton node={node} />
         <PresenceAvatars awareness={awareness} />
         <HtmlModeSwitch mode={mode} onChange={setMode} />

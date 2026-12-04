@@ -6,6 +6,7 @@ import { useRef } from 'react'
 import { Backlinks } from './Backlinks'
 import { NoteLabels } from './NoteLabels'
 import { useAutoClassify } from '../ai/hooks'
+import { AiButton } from './AiChat'
 import { CommentsButton, CommentsPanel } from './CommentsPanel'
 import { useCommentsUi } from '../comments'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
@@ -117,6 +118,7 @@ export function NotePage({ node }: { node: TreeNode }) {
           </div>
           <CommentsButton docId={node.id} doc={doc} />
           <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
+          <AiButton />
           <ShareButton node={node} />
           <PresenceAvatars awareness={awareness} />
           <ModeSwitch mode={mode} onChange={setMode} />
@@ -140,7 +142,8 @@ export function NotePage({ node }: { node: TreeNode }) {
           <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
             <CommentsButton docId={node.id} doc={doc} />
             <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
-            <ShareButton node={node} />
+            <AiButton />
+          <ShareButton node={node} />
             <PresenceAvatars awareness={awareness} />
             <ModeSwitch mode={mode} onChange={setMode} />
           </div>

@@ -12,6 +12,9 @@
   margin: 0 auto;
   padding: 24px 32px 40vh;
 }
+/* AI 的回答（側邊面板、懸浮視窗）：跟著容器的寬度，不要閱讀版面的留白 */
+.sd-reading.sd-ai-answer { max-width: none; margin: 0; padding: 0; font-size: 14px; line-height: 1.65; }
+.sd-ai-answer > :last-child { margin-bottom: 0; }
 .sd-preview > :first-child { margin-top: 0; }
 .sd-preview h1, .sd-preview h2, .sd-preview h3, .sd-preview h4, .sd-preview h5, .sd-preview h6 {
   font-weight: 650;

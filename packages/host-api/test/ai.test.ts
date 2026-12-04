@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { NOT_AUTHORIZED, nextAiConnection, performAiRequest, validateAiRequest } from '../src/ai'
+import { AI_ABORTED, NOT_AUTHORIZED, nextAiConnection, performAiRequest, performAiStream, validateAiRequest } from '../src/ai'
 
 const ok = (body = '{}', status = 200) => vi.fn(async () => new Response(body, { status }))
 
@@ -63,5 +63,87 @@ describe('連線只送到授權的來源', () => {
     expect(nextAiConnection(a, 'https://proxy.example.com/v1', null)).toEqual({ origin: 'https://proxy.example.com', key: '' })
     expect(nextAiConnection(a, 'https://proxy.example.com/v1', 'sk-2')).toEqual({ origin: 'https://proxy.example.com', key: 'sk-2' })
     expect(() => nextAiConnection(null, 'ftp://x', 'k')).toThrow()
+  })
+})
+
+/** 一段一段給的回應；`gate` 還沒放行時停在那一段之前。 */
+function streamed(parts: string[], gate?: Promise<void>, status = 200): Response {
+  const enc = new TextEncoder()
+  let i = 0
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      async pull(c) {
+        if (i === 1 && gate) await gate
+        if (i < parts.length) c.enqueue(enc.encode(parts[i++]!))
+        else c.close()
+      },
+    }),
+    { status },
+  )
+}
+
+describe('AI 串流', () => {
+  const req = { slot: 'generative', url: 'https://api.example.com/v1/chat/completions', method: 'POST', auth: 'bearer', body: '{}' } as const
+  const conn = { origin: 'https://api.example.com', key: 'sk-1' }
+
+  it('一段一段交給 onChunk，key 放進標頭；結束時 body 是空的', async () => {
+    const f = vi.fn(async () => streamed(['data: a\n\n', 'data: b\n\n']))
+    const got: string[] = []
+    const r = await performAiStream(req, conn, (t) => got.push(t), undefined, f)
+    expect(r).toEqual({ status: 200, body: '' })
+    expect(got.join('')).toBe('data: a\n\ndata: b\n\n')
+    const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1]
+    expect(init.headers).toMatchObject({ authorization: 'Bearer sk-1' })
+    expect(init.redirect).toBe('error')
+  })
+
+  it('一個字被切在兩段中間也不會壞', async () => {
+    const bytes = new TextEncoder().encode('中文')
+    const res = new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(bytes.slice(0, 2))
+          c.enqueue(bytes.slice(2))
+          c.close()
+        },
+      }),
+    )
+    const got: string[] = []
+    await performAiStream(req, conn, (t) => got.push(t), undefined, async () => res)
+    expect(got.join('')).toBe('中文')
+  })
+
+  it('錯誤的狀態碼：不呼叫 onChunk，body 是錯誤內容', async () => {
+    const onChunk = vi.fn()
+    const r = await performAiStream(req, conn, onChunk, undefined, async () => new Response('{"error":{"message":"bad key"}}', { status: 401 }))
+    expect(r).toEqual({ status: 401, body: '{"error":{"message":"bad key"}}' })
+    expect(onChunk).not.toHaveBeenCalled()
+  })
+
+  it('沒授權的來源不送出', async () => {
+    const f = vi.fn()
+    expect(await performAiStream({ ...req, url: 'https://attacker.test/v1' }, conn, () => {}, undefined, f as unknown as typeof fetch)).toEqual({ status: 0, body: NOT_AUTHORIZED })
+    expect(await performAiStream(req, null, () => {}, undefined, f as unknown as typeof fetch)).toEqual({ status: 0, body: NOT_AUTHORIZED })
+    expect(f).not.toHaveBeenCalled()
+  })
+
+  it('中止：已經收到的保留，回傳 status 0', async () => {
+    const ctrl = new AbortController()
+    const never = new Promise<void>(() => {})
+    const f = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      const res = streamed(['first', 'second'], never)
+      init?.signal?.addEventListener('abort', () => void res.body?.cancel().catch(() => {}))
+      // 真的 fetch 在中止時 read() 會丟出錯誤；這裡用 Promise.race 模擬
+      const reader = res.body!.getReader()
+      const aborted = new Promise<never>((_, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))))
+      return { status: 200, body: { getReader: () => ({ read: () => Promise.race([reader.read(), aborted]) }) } } as unknown as Response
+    })
+    const got: string[] = []
+    const p = performAiStream(req, conn, (t) => {
+      got.push(t)
+      ctrl.abort()
+    }, ctrl.signal, f as unknown as typeof fetch)
+    expect(await p).toEqual({ status: 0, body: AI_ABORTED })
+    expect(got).toEqual(['first'])
   })
 })

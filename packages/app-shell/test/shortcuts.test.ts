@@ -71,7 +71,8 @@ describe('快捷鍵表', () => {
   it('鍵盤快捷鍵不重複（同一組按鍵不會做兩件事）', () => {
     const seen = new Map<string, string>()
     for (const [id, s] of Object.entries(SHORTCUTS)) {
-      if (s.typed) continue
+      // 連按（repeat）：第一次本來就是別的快捷鍵
+      if (s.typed || s.repeat) continue
       for (const k of s.keys) {
         // Ctrl+點一下 在檔案樹和編輯器裡是不同的東西，滑鼠的不算
         if (/Click$/.test(k)) continue

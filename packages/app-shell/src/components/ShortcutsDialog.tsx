@@ -70,7 +70,9 @@ export function ShortcutsDialog() {
                         {SHORTCUTS[id].keys.map((k, i) => (
                           <Fragment key={k}>
                             {i > 0 && <span>{t('shortcuts.or')}</span>}
-                            <Keys keys={k} typed={SHORTCUTS[id].typed} names={names} />
+                            {Array.from({ length: SHORTCUTS[id].repeat ?? 1 }, (_, n) => (
+                              <Keys key={n} keys={k} typed={SHORTCUTS[id].typed} names={names} />
+                            ))}
                           </Fragment>
                         ))}
                       </dd>

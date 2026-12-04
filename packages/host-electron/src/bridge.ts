@@ -1,5 +1,5 @@
 // main process 端的 IPC 分派：只允許白名單裡的方法，參數型別在這裡檢查。
-import { isAiSlot, parseRoute, validateAiRequest, type AiSlot, type ExportedFile } from '@share-doc/host-api'
+import { isAiSlot, parseRoute, validateAiRequest, type AiResponse, type AiSlot, type ExportedFile } from '@share-doc/host-api'
 import { DesktopBackend } from './backend'
 
 /** 需要使用者互動的部分（選資料夾）。Electron 用 dialog，測試時直接給路徑。 */
@@ -17,6 +17,45 @@ export const SYNC_STATUS_CHANNEL = 'sd:sync-status'
 export const AWARENESS_CHANNEL = 'sd:awareness'
 /** main → renderer：要這個視窗換到某個路由（hash）。 */
 export const NAVIGATE_CHANNEL = 'sd:navigate'
+
+/** main → renderer：AI 串流的一段文字 `(id, text)`；`text` 是 null 代表這個串流結束了（之後不會再有）。 */
+export const AI_STREAM_CHANNEL = 'sd:ai-stream'
+
+/**
+ * AI 串流（main process 端）。一般的呼叫是一問一答（dispatch），串流要一段一段推給 renderer，所以另外處理：
+ * renderer 自己取一個 id 呼叫 `aiStream`，main 用 `emit(id, text)` 把每一段送回同一個視窗，最後送 `emit(id, null)`；
+ * `aiStreamCancel` 中止。`owner` 是視窗（webContents）的 id：一個視窗不能中止別的視窗的串流，視窗關掉時全部中止。
+ */
+export function createAiStreams(backend: Pick<DesktopBackend, 'aiStream'>) {
+  const active = new Map<string, AbortController>()
+  const keyOf = (owner: number, id: string) => `${owner}:${id}`
+  return {
+    async start(owner: number, id: unknown, req: unknown, emit: (id: string, text: string | null) => void): Promise<AiResponse> {
+      const sid = str(id, 'id')
+      const r = validateAiRequest(req)
+      const key = keyOf(owner, sid)
+      if (active.has(key)) throw new Error(`串流 id 重複：${sid}`)
+      const ctrl = new AbortController()
+      active.set(key, ctrl)
+      try {
+        return await backend.aiStream(r, (text) => emit(sid, text), ctrl.signal)
+      } finally {
+        active.delete(key)
+        emit(sid, null)
+      }
+    },
+    cancel(owner: number, id: unknown) {
+      active.get(keyOf(owner, str(id, 'id')))?.abort()
+    },
+    /** 視窗關掉：它的串流都中止。 */
+    cancelOwner(owner: number) {
+      for (const [k, c] of active) if (k.startsWith(`${owner}:`)) c.abort()
+    },
+    get size() {
+      return active.size
+    },
+  }
+}
 
 function str(v: unknown, name: string): string {
   if (typeof v !== 'string') throw new TypeError(`${name} 必須是字串`)

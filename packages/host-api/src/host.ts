@@ -203,6 +203,11 @@ export interface Host {
   aiForget(slot: AiSlot): Promise<void>
   /** 送出請求：只能送到儲存的來源，Host 把 key 放進標頭。連不上、沒授權時 status 是 0（不會丟出錯誤）。 */
   aiRequest(req: AiRequest): Promise<AiResponse>
+  /**
+   * 跟 aiRequest 一樣，但回應一邊收一邊交給 `onChunk`（原始文字；生成模型的串流回答用）。`signal` 中止時停止接收。
+   * 2xx 時回傳的 `body` 是空的；其他狀態碼、連不上、中止時不會（再）呼叫 onChunk，`body` 是錯誤訊息（見 performAiStream）。
+   */
+  aiStream(req: AiRequest, onChunk: (text: string) => void, signal?: AbortSignal): Promise<AiResponse>
 
   // ── 匯出、匯入 ──
   /** 目前 workspace 的所有匯出檔案（含 assets）。 */

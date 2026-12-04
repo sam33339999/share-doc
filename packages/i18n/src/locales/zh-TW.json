@@ -292,7 +292,8 @@
     "create": "建立筆記「{{title}}」",
     "description": "輸入標題快速打開筆記或資料庫",
     "recent": "最近開啟",
-    "searchContent": "在全文中搜尋「{{query}}」"
+    "searchContent": "在全文中搜尋「{{query}}」",
+    "aiHint": "再按一次 {{key}}：問 AI"
   },
   "theme": {
     "label": "主題",
@@ -801,6 +802,8 @@
       "shortcuts": "快捷鍵總覽",
       "welcome": "開始使用",
       "aiSettings": "AI 設定",
+      "aiQuick": "問 AI",
+      "aiPanel": "打開／關掉 AI 面板（針對這一頁）",
       "labelSettings": "標籤和自動分類設定"
     }
   },
@@ -826,6 +829,8 @@
       "palette": "指令面板",
       "shortcuts": "快捷鍵總覽",
       "switcher": "快速切換頁面",
+      "aiQuick": "問 AI（連按兩次）",
+      "aiPanel": "打開／關掉 AI 面板",
       "search": "全文搜尋",
       "toggleSidebar": "收起／展開側欄",
       "togglePreview": "在編輯和預覽之間切換",
@@ -910,7 +915,41 @@
     "connNone": "還沒儲存連線：填好 Base URL（和 key）後按「儲存連線」",
     "connStale": "Base URL 換了，目前儲存的是 {{origin}}：按「儲存連線」改用新的位址（換到別的網域時 key 要重新輸入，舊的 key 不會被送到新的位址）",
     "connReady": "已儲存連線：{{origin}}（有 key，只會送到這個位址）",
-    "connReadyNoKey": "已儲存連線：{{origin}}（沒有 key）"
+    "connReadyNoKey": "已儲存連線：{{origin}}（沒有 key）",
+    "chat": {
+      "panel": "AI 助理",
+      "button": "AI",
+      "quick": "問 AI",
+      "quickDescription": "問生成模型一個問題，回答會即時顯示",
+      "ask": "問點什麼…",
+      "askPage": "問這一頁的內容…",
+      "send": "送出",
+      "stop": "停止",
+      "new": "新對話",
+      "close": "關掉",
+      "copy": "複製",
+      "insert": "插入到游標",
+      "noEditor": "沒有可以插入的編輯器：先點一下要插入的位置",
+      "thinking": "思考中…",
+      "stopped": "已停止",
+      "cutOff": "回答太長被截斷了，可以請它「繼續」。",
+      "refused": "模型拒絕回答這個問題。",
+      "setup": "還沒設定好生成模型：到設定填 Base URL、API key、模型，並按「儲存連線」。",
+      "openSettings": "打開 AI 設定",
+      "noPage": "沒有打開頁面（一般問答）",
+      "openRow": "點開的資料列",
+      "kinds": {
+        "note": "筆記",
+        "html": "HTML 頁面",
+        "database": "資料庫"
+      },
+      "emptyPage": "問這份{{kind}}的任何問題：摘要、找重點、改寫、接著寫…。送出時會把這一頁目前的內容一起交給模型。",
+      "emptyNoPage": "現在沒有打開頁面，可以直接問一般的問題。打開筆記、HTML 頁面或資料庫後，會針對那一頁回答。",
+      "emptyQuick": "快速問一個問題（不會附上頁面內容，除非勾選「附上目前頁面」）。再按一次 {{key}} 回到快速切換。",
+      "attachPage": "附上目前頁面",
+      "openPanel": "改用側邊面板（針對目前頁面）",
+      "contextTruncated": "這一頁太長，只有前面一部分交給模型，後面的內容它看不到。"
+    }
   },
   "classify": {
     "title": "自動分類",

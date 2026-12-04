@@ -13,6 +13,7 @@ function fakeHost() {
     aiSaveConnection: async () => ({ origin: '', hasKey: false }),
     aiForget: async () => {},
     aiRequest: async () => ({ status: 0, body: '' }),
+    aiStream: async () => ({ status: 0, body: '' }),
     listWorkspaces: async () => [],
     createWorkspace: async (name) => ({ id: 'w', name, createdAt: 0 }),
     renameWorkspace: async () => {},

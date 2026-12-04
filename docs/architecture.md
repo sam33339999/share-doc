@@ -285,6 +285,24 @@
   送之前比對 `classified` 的正文雜湊、模型版本、標籤清單版本，一樣就不送（多個成員都有 key 時不重複送）；
   同一篇正在送時回報 `busy`，呼叫端稍後再試，最新的內容才不會漏掉。
 
+## 4.8 AI 助理（2026-12-04）
+
+用 4.7 的生成模型連線做問答，回答是串流的。
+
+- **串流**：`Host.aiStream(req, onChunk, signal)`，規則跟 `aiRequest` 一樣（key 只在 Host、只送到儲存的來源、不跟隨轉址），
+  共用的實作是 host-api 的 `performAiStream`。逾時算的是「多久沒收到東西」，不是整個回應的時間。
+  Web 版直接用 fetch 的串流。桌面版從 main process 送：renderer 自己取一個 id 呼叫 `aiStream`，main 把每一段用 `sd:ai-stream`
+  送回**發出請求的那個視窗**，最後送 null；`aiStreamCancel` 中止，視窗關掉時它的串流全部中止（`createAiStreams`，在 host-electron 的 bridge.ts）。
+  Host 只傳原始文字；SSE 在 UI 端解析（`createStreamParser`，OpenAI 相容和 Anthropic 相容各一種寫法），所以 Host 不用懂協定。
+- **頁面內容**（`packages/app-shell/src/ai/context.ts`）：送出問題的當下才讀，放進系統提示的 `<page>` 裡並註明是資料不是指令。
+  筆記是正文、HTML 頁面是原始碼、資料庫是欄位說明＋Markdown 表格（計算型欄位和排序用 `queryView` 的結果），點開的資料列另外放在最前面。
+  最多 100,000 字元，超過就截斷並在畫面上提示。
+- **對話**（`ai/chat.ts`）：只放在記憶體（不存檔、不同步）。側邊面板每個工作區的每一頁一串，懸浮視窗一串。
+  每次送出都帶完整的歷史（API 沒有狀態）；失敗、沒有內容的回合不送。
+- **畫面**（`components/AiChat.tsx`）：側邊面板 `AiPanel` 掛在主畫面右邊（Shell），所以筆記、HTML、資料庫都一樣，跟編輯模式無關；
+  懸浮視窗 `AiQuick` 由快速切換的快捷鍵連按兩次打開（處理在 QuickSwitcher，快捷鍵表用 `repeat: 2` 表示）。
+  回答用預覽的 Markdown 渲染（不允許原始 HTML、不載入圖片：模型的輸出不能拿來把內容帶到外面）。
+
 ## 5. 同步
 
 - 協定：以 y-sync 為基礎（用 state vector 算出差異），走 WebSocket，另有 awareness（游標、在線狀態）。

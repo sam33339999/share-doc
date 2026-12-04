@@ -5,6 +5,7 @@ import { Toaster } from '@share-doc/ui-kit/components/sonner'
 import { TooltipProvider } from '@share-doc/ui-kit/components/tooltip'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { AiCommands, AiPanel, AiQuick } from './components/AiChat'
 import { CommandPalette } from './components/CommandPalette'
 import { NotePage } from './components/NotePage'
 import { MyTasksPage } from './components/MyTasksPage'
@@ -359,8 +360,11 @@ function Shell({ ext }: { ext: AppExtensions }) {
               <MainPane ext={ext} />
             </div>
           </main>
+          <AiPanel />
         </div>
         <QuickSwitcher />
+        <AiQuick />
+        <AiCommands />
         <SearchDialog />
         <CommandPalette />
         <ShortcutsDialog />

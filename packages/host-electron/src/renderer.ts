@@ -10,6 +10,7 @@ interface SdBridge {
   onSyncStatus?(cb: (status: SyncStatus) => void): () => void
   onAwareness?(cb: (payload: Uint8Array) => void): () => void
   onNavigate?(cb: (hash: string) => void): () => void
+  onAiStream?(cb: (id: string, text: string | null) => void): () => void
 }
 
 export function createElectronHost(bridge: SdBridge = (globalThis as unknown as { sdBridge: SdBridge }).sdBridge): Host {
@@ -17,6 +18,10 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
   const call = <T>(m: string, ...a: unknown[]) => bridge.call(m, ...a) as Promise<T>
   const subs = new Map<string, Set<(u: Uint8Array) => void>>()
   bridge.onUpdate((docId, update) => subs.get(docId)?.forEach((cb) => cb(update)))
+  // AI 串流：每個串流一個 id，main 把每一段送回來（text 是 null 代表結束）
+  const streams = new Map<string, (text: string | null) => void>()
+  bridge.onAiStream?.((id, text) => streams.get(id)?.(text))
+  let streamSeq = 0
 
   return {
     platform: 'desktop',
@@ -101,6 +106,25 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     aiSaveConnection: (slot, baseUrl, key) => call<AiConnectionInfo>('aiSaveConnection', slot, baseUrl, key),
     aiForget: (slot) => call<void>('aiForget', slot),
     aiRequest: (req) => call<AiResponse>('aiRequest', req),
+    async aiStream(req, onChunk, signal) {
+      if (!bridge.onAiStream) return { status: 0, body: '這個版本的桌面程式不支援串流，請更新' }
+      const id = `${Date.now().toString(36)}-${++streamSeq}`
+      // 結果（invoke 的回覆）和最後一段（另一個頻道）誰先到不一定：兩個都到了才算結束，不然最後幾個字可能漏掉
+      let ended!: () => void
+      const end = new Promise<void>((r) => (ended = r))
+      streams.set(id, (text) => (text === null ? ended() : onChunk(text)))
+      const cancel = () => void call<void>('aiStreamCancel', id).catch(() => {})
+      signal?.addEventListener('abort', cancel)
+      try {
+        if (signal?.aborted) cancel()
+        const res = await call<AiResponse>('aiStream', id, req)
+        await end
+        return res
+      } finally {
+        signal?.removeEventListener('abort', cancel)
+        streams.delete(id)
+      }
+    },
     exportFiles: () => call<ExportedFile[]>('exportFiles'),
     exportWorkspace: () => call<{ location: string; files: number } | null>('exportWorkspace'),
     importWorkspace: (input) => call<{ workspace: WorkspaceInfo; report: ImportReport } | null>('importWorkspace', input),

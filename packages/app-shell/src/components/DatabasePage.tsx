@@ -9,6 +9,7 @@ import { useDbRows } from '../links'
 import { useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
+import { AiButton } from './AiChat'
 import { Backlinks, RowBacklinks } from './Backlinks'
 import { CommentsButton, CommentsPanel } from './CommentsPanel'
 import { useCommentsUi, useWorkspaceMembers } from '../comments'
@@ -88,6 +89,7 @@ export function DatabasePage({ node }: { node: TreeNode }) {
             <div className="min-w-0 flex-1">
               <TitleInput node={node} />
             </div>
+            <AiButton />
             <ShareButton node={node} />
           </div>
         </>

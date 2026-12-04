@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { appLinkToHash, APP_SCHEME, formatRoute } from '@share-doc/host-api'
 import { DesktopBackend, MemorySecrets, type SecretStore } from '@share-doc/host-electron/backend'
-import { AWARENESS_CHANNEL, CALL_CHANNEL, dispatch, NAVIGATE_CHANNEL, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
+import { AI_STREAM_CHANNEL, AWARENESS_CHANNEL, CALL_CHANNEL, createAiStreams, dispatch, NAVIGATE_CHANNEL, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
 
 // 測試時用環境變數指定獨立的資料目錄。
 if (process.env.SD_USER_DATA) app.setPath('userData', process.env.SD_USER_DATA)
@@ -19,6 +19,8 @@ const windows = new Set<BrowserWindow>()
 const windowWorkspace = new Map<number, string>()
 /** 最後一個拿到焦點的視窗（選資料夾的對話框、外部連結用它）。 */
 let mainWindow: BrowserWindow | null = null
+/** 視窗關掉時中止它的 AI 串流（backend 準備好之後才有）。 */
+let cancelAiStreams: (owner: number) => void = () => {}
 
 function rendererUrl(hash: string) {
   return { url: process.env.ELECTRON_RENDERER_URL, file: join(__dirname, '../renderer/index.html'), hash: hash.replace(/^#/, '') }
@@ -45,6 +47,7 @@ function createWindow(hash = '') {
   win.on('closed', () => {
     windows.delete(win)
     windowWorkspace.delete(contentsId)
+    cancelAiStreams(contentsId)
     if (mainWindow === win) mainWindow = [...windows].at(-1) ?? null
   })
 
@@ -162,6 +165,8 @@ void app.whenReady().then(() => {
     // E2E 測試用假的 GitHub
     githubApi: process.env.SD_GITHUB_API,
   })
+  const aiStreams = createAiStreams(backend)
+  cancelAiStreams = (owner) => aiStreams.cancelOwner(owner)
   const others = (sender: Electron.WebContents) => [...windows].filter((w) => w.webContents !== sender && !w.isDestroyed())
   ipcMain.handle(CALL_CHANNEL, async (event, method: unknown, ...args: unknown[]) => {
     // 只接受來自自己的視窗的呼叫
@@ -172,6 +177,12 @@ void app.whenReady().then(() => {
     if ((method === 'pushUpdate' || method === 'putBlob') && windowWorkspace.get(event.sender.id) !== backend.currentWorkspaceId) {
       throw new Error('這個視窗的工作區已經換掉了')
     }
+    // AI 串流：一段一段送回發出請求的那個視窗（見 createAiStreams）
+    if (method === 'aiStream') {
+      const sender = event.sender
+      return aiStreams.start(sender.id, args[0], args[1], (id, text) => !sender.isDestroyed() && sender.send(AI_STREAM_CHANNEL, id, text))
+    }
+    if (method === 'aiStreamCancel') return aiStreams.cancel(event.sender.id, args[0])
     const result = await dispatch(backend, method, args, dialogs)
     if (method === 'openWorkspace') {
       const id = args[0] as string

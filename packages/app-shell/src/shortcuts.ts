@@ -12,12 +12,17 @@ export interface Shortcut {
   group: ShortcutGroup
   keys: readonly string[]
   typed?: boolean
+  /** 同一組鍵連按幾次（第一次是別的快捷鍵，例如 Mod-p 第一次是快速切換、第二次是問 AI）。 */
+  repeat?: number
 }
 
 const BASE = {
   palette: { group: 'general', keys: ['Mod-k'] },
   shortcuts: { group: 'general', keys: ['?'] },
   switcher: { group: 'general', keys: ['Mod-p', 'Mod-o'] },
+  // 快速切換開著時再按一次同一組鍵（處理在 QuickSwitcher）
+  aiQuick: { group: 'general', keys: ['Mod-p'], repeat: 2 },
+  aiPanel: { group: 'general', keys: ['Mod-j'] },
   search: { group: 'general', keys: ['Mod-Shift-f'] },
   toggleSidebar: { group: 'general', keys: ['Mod-\\'] },
   togglePreview: { group: 'general', keys: ['Mod-e'] },

@@ -5,7 +5,7 @@ import {
   type AccountKeyStore, type BlobCipher, type E2eeCrypto, type E2eeEngine, type SyncEngine, type SyncReceived,
 } from '@share-doc/sync-client'
 import {
-  aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
+  aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, performAiStream, BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
   type Backlink, type OpenTask, type RelayResult, type RelaySharedNode, type SearchHit, type Version, type VersionMeta, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
@@ -915,6 +915,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
       await keys.set(aiKeyName(slot), null)
     },
     aiRequest: async (req) => performAiRequest(req, decodeAiConnection(await keys.get(aiKeyName(req.slot)))),
+    aiStream: async (req, onChunk, signal) => performAiStream(req, decodeAiConnection(await keys.get(aiKeyName(req.slot))), onChunk, signal),
     openWindow: async (hash) => {
       if (!parseRoute(hash)) throw new Error(`不是路由：${hash}`)
       window.open(`${location.origin}${location.pathname}${location.search}${hash}`, '_blank', 'noopener')

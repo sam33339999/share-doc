@@ -2,9 +2,10 @@ import { useT } from '@share-doc/i18n'
 import { ancestors, createNode, isInTrash } from '@share-doc/model'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@share-doc/ui-kit/components/command'
 import { Plus, Search } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useAiChat } from '../ai/chat'
 import { getRecent, rankSwitcher } from '../recent'
-import { matchShortcut } from '../shortcuts'
+import { matchShortcut, shortcutText } from '../shortcuts'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { useReadOnly } from './SyncPanel'
@@ -22,11 +23,20 @@ export function QuickSwitcher() {
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState('')
   const readOnly = useReadOnly()
+  const latestQuery = useRef(query)
+  latestQuery.current = query
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (matchShortcut(e, 'switcher')) {
-        e.preventDefault()
+      if (!matchShortcut(e, 'switcher')) return
+      e.preventDefault()
+      // 連按：第一次快速切換，開著時再按一次（aiQuick 的那組鍵）換成 AI 懸浮視窗，再按一次換回來
+      const ai = useAiChat.getState()
+      if (useNav.getState().switcherOpen && matchShortcut(e, 'aiQuick')) {
+        setSwitcherOpen(false)
+        ai.setQuickOpen(true, latestQuery.current.trim() || null)
+      } else {
+        if (ai.quickOpen) ai.setQuickOpen(false)
         setSwitcherOpen(true)
       }
     }
@@ -102,6 +112,9 @@ export function QuickSwitcher() {
             </CommandGroup>
           )}
         </CommandList>
+        <div className="border-t px-3 py-1.5 text-xs text-muted-foreground" data-testid="switcher-ai-hint">
+          {t('switcher.aiHint', { key: shortcutText('aiQuick') })}
+        </div>
       </Command>
     </CommandDialog>
   )

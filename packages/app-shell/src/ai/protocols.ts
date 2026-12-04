@@ -71,6 +71,128 @@ export function chatRequest(t: GenerativeTarget, prompt: string, browser: boolea
   }
 }
 
+// ── 串流的對話（側邊的 AI 面板、懸浮視窗） ──
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface ChatInput {
+  /** 系統提示（角色、目前頁面的內容）。 */
+  system?: string
+  messages: readonly ChatMessage[]
+}
+
+/**
+ * Anthropic 相容的 `max_tokens` 是必填。串流沒有逾時的問題，給足夠的空間（太小回答會被截斷）；
+ * 不用更大的值：自架的相容伺服器、舊一點的模型上限比較低，超過會直接被拒絕。被截斷時畫面上會提示。
+ */
+export const ANTHROPIC_STREAM_MAX_TOKENS = 16_000
+/** 串流時「多久沒收到東西」算逾時（等第一個字可能要一陣子：模型在想、本機模型在載入）。 */
+export const STREAM_IDLE_TIMEOUT_MS = 120_000
+
+/**
+ * 串流的對話請求（`stream: true`，回應是 SSE）。
+ * OpenAI 相容不送 `max_tokens`（選填；各家模型上限不一樣，讓伺服器用自己的預設）。
+ */
+export function chatStreamRequest(t: GenerativeTarget, input: ChatInput, browser: boolean): AiRequest {
+  const messages = input.messages.map((m) => ({ role: m.role, content: m.content }))
+  const system = input.system?.trim()
+  if (t.protocol === 'openai') {
+    return {
+      slot: 'generative',
+      url: joinUrl(t.baseUrl, 'chat/completions'),
+      method: 'POST',
+      auth: 'bearer',
+      headers: { accept: 'text/event-stream' },
+      body: JSON.stringify({ model: t.model, stream: true, messages: system ? [{ role: 'system', content: system }, ...messages] : messages }),
+      timeoutMs: STREAM_IDLE_TIMEOUT_MS,
+    }
+  }
+  return {
+    slot: 'generative',
+    url: joinUrl(t.baseUrl, 'v1/messages'),
+    method: 'POST',
+    auth: 'x-api-key',
+    headers: { ...anthropicHeaders(browser), accept: 'text/event-stream' },
+    body: JSON.stringify({ model: t.model, max_tokens: ANTHROPIC_STREAM_MAX_TOKENS, stream: true, ...(system ? { system } : {}), messages }),
+    timeoutMs: STREAM_IDLE_TIMEOUT_MS,
+  }
+}
+
+/** 回答為什麼停下來（正常結束不用提示）：`length` 到了長度上限被截斷、`refusal` 模型拒絕回答。 */
+export type ChatStop = 'length' | 'refusal'
+
+export interface StreamDelta {
+  /** 這一段新增的文字。 */
+  text: string
+  /** 串流裡回報的錯誤（例如伺服器過載）。 */
+  error?: string
+  stop?: ChatStop
+  /** 伺服器說結束了（OpenAI 的 `[DONE]`、Anthropic 的 `message_stop`）。 */
+  done?: boolean
+}
+
+/**
+ * SSE 串流的解析器：把收到的原始文字一段一段餵進來（可能斷在一行的中間、一個字的中間由 Host 的解碼器處理），
+ * 回傳這一段多出來的文字。兩種協定都是每個 `data:` 一行 JSON：
+ * - OpenAI：`choices[0].delta.content`，最後是 `data: [DONE]`；`finish_reason: "length"` 是被截斷。
+ * - Anthropic：`content_block_delta` 的 `text_delta`（思考、工具的 delta 不顯示）；`message_delta` 帶 `stop_reason`；`error` 事件。
+ */
+export function createStreamParser(protocol: GenerativeProtocol): { push(chunk: string): StreamDelta; end(): StreamDelta } {
+  let buffer = ''
+  const line = (raw: string, out: StreamDelta) => {
+    const l = raw.replace(/\r$/, '')
+    if (!l.startsWith('data:')) return
+    const data = l.slice(5).trim()
+    if (!data) return
+    if (data === '[DONE]') {
+      out.done = true
+      return
+    }
+    const j = parse(data) as Record<string, unknown> | null
+    if (!j) return
+    const err = j.error as { message?: unknown } | string | undefined
+    if (err) {
+      out.error = (typeof err === 'object' && typeof err.message === 'string' && err.message) || (typeof err === 'string' ? err : JSON.stringify(err))
+      return
+    }
+    if (protocol === 'openai') {
+      const choice = (j.choices as { delta?: { content?: unknown }; finish_reason?: unknown }[] | undefined)?.[0]
+      const c = choice?.delta?.content
+      if (typeof c === 'string') out.text += c
+      else if (Array.isArray(c)) out.text += c.map((p: { text?: unknown }) => (typeof p?.text === 'string' ? p.text : '')).join('')
+      if (choice?.finish_reason === 'length') out.stop = 'length'
+      else if (choice?.finish_reason === 'content_filter') out.stop = 'refusal'
+      return
+    }
+    if (j.type === 'content_block_delta') {
+      const d = j.delta as { type?: unknown; text?: unknown } | undefined
+      if (d?.type === 'text_delta' && typeof d.text === 'string') out.text += d.text
+    } else if (j.type === 'message_delta') {
+      const reason = (j.delta as { stop_reason?: unknown } | undefined)?.stop_reason
+      if (reason === 'max_tokens') out.stop = 'length'
+      else if (reason === 'refusal') out.stop = 'refusal'
+    } else if (j.type === 'message_stop') out.done = true
+  }
+  const drain = (final: boolean): StreamDelta => {
+    const out: StreamDelta = { text: '' }
+    const lines = buffer.split('\n')
+    buffer = final ? '' : lines.pop()!
+    for (const l of lines) line(l, out)
+    return out
+  }
+  return {
+    push(chunk) {
+      buffer += chunk
+      return drain(false)
+    },
+    /** 串流結束：最後一行沒有換行結尾也要處理。 */
+    end: () => drain(true),
+  }
+}
+
 const parse = (body: string): unknown => {
   try {
     return JSON.parse(body)

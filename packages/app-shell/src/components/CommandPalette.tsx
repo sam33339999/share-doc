@@ -12,7 +12,7 @@ import {
   ArrowRightLeft, Bell, BookOpen, Code, Columns2, Copy, Database, Download, Eraser, Eye, FileCode, FilePlus, FileText, FolderPlus, FolderSync, GitBranch, History,
   Keyboard, ListTodo, LogIn, MessageSquare, MessageSquarePlus, Monitor, Moon, PanelLeft, PanelsLeftRight, PenLine, Pencil, Plus, RefreshCw, Search, Settings, Share2, SquarePlus,
   Sun, TextSearch, Trash2, Type, Upload, type LucideIcon,
-  Sparkles, Tags,
+  PanelRight, Sparkles, Tags,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { startCommentFromView } from '../comments'
@@ -26,6 +26,8 @@ const ICONS: Record<CommandId, LucideIcon> = {
   toggleSidebar: PanelLeft,
   notifications: Bell,
   myTasks: ListTodo,
+  aiQuick: Sparkles,
+  aiPanel: PanelRight,
   newNote: FilePlus,
   newDatabase: Database,
   newHtml: FileCode,

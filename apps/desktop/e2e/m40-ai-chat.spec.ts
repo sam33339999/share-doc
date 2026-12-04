@@ -1,0 +1,300 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { expect, test, type Page } from '@playwright/test'
+import { cleanup, launch, type Launched } from './fixtures'
+import { createNote, editor, treeItem } from './helpers'
+
+// AI 對話：側邊面板（跟著目前打開的筆記、HTML 頁面、資料庫）和懸浮視窗（快速切換再按一次）。
+// 用假的 OpenAI／Anthropic 相容伺服器回 SSE：回答要一段一段出現（串流），key 從 main process 送出。
+
+interface Seen {
+  path: string
+  auth?: string
+  apiKey?: string
+  body: { model: string; stream?: boolean; system?: string; max_tokens?: number; messages: { role: string; content: string }[] }
+}
+
+let server: Server
+let base = ''
+const seen: Seen[] = []
+/** 下一個回答：要送的每一段，和送完第一段之後要不要停住（等測試放行，或一直不放）。 */
+let reply: { parts: string[]; hold?: Promise<void> } = { parts: ['OK'] }
+/** 目前停住的回應（測試結束時關掉，伺服器才關得起來）。 */
+const open = new Set<ServerResponse>()
+
+const read = (req: IncomingMessage) =>
+  new Promise<string>((resolve) => {
+    let b = ''
+    req.on('data', (c) => (b += c))
+    req.on('end', () => resolve(b))
+  })
+
+test.beforeAll(async () => {
+  server = createServer(async (req, res) => {
+    const raw = await read(req)
+    const path = (req.url ?? '').split('?')[0]!
+    if (req.headers.authorization !== 'Bearer sk-good' && req.headers['x-api-key'] !== 'sk-good') {
+      res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'invalid api key' } }))
+      return
+    }
+    const body = JSON.parse(raw || '{}') as Seen['body']
+    seen.push({ path, auth: req.headers.authorization, apiKey: req.headers['x-api-key'] as string | undefined, body })
+    const anthropic = path === '/v1/messages'
+    if (!anthropic && path !== '/v1/chat/completions') {
+      res.writeHead(404).end('{}')
+      return
+    }
+    const { parts, hold } = reply
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    open.add(res)
+    res.on('close', () => open.delete(res))
+    const chunk = (text: string) =>
+      anthropic
+        ? `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}\n\n`
+        : `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`
+    for (const [i, p] of parts.entries()) {
+      if (i === 1 && hold) await hold
+      if (res.destroyed) return
+      res.write(chunk(p))
+    }
+    res.end(anthropic ? 'event: message_stop\ndata: {"type":"message_stop"}\n\n' : 'data: [DONE]\n\n')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+test.afterAll(() => {
+  for (const r of open) r.destroy()
+  server.close()
+})
+
+let s: Launched
+test.beforeEach(async () => {
+  s = await launch()
+  seen.length = 0
+  reply = { parts: ['OK'] }
+})
+test.afterEach(async () => {
+  await s.app.close()
+  cleanup(s.userData)
+})
+
+async function setUp(page: Page, protocol: 'openai' | 'anthropic' = 'openai') {
+  await page.getByTestId('open-settings').click()
+  const settings = page.getByTestId('settings-dialog')
+  await settings.getByTestId('settings-nav-ai').click()
+  await settings.getByTestId('settings-tab-generative').click()
+  const panel = settings.getByTestId('ai-generative')
+  if (protocol === 'anthropic') await panel.getByTestId('ai-protocol-anthropic').click()
+  await panel.getByTestId('ai-generative-base-url').fill(protocol === 'openai' ? `${base}/v1` : base)
+  await panel.getByTestId('ai-generative-key').fill('sk-good')
+  await panel.getByTestId('ai-generative-key-save').click()
+  await expect(panel.getByTestId('ai-generative-key-status')).toHaveAttribute('data-saved', 'true')
+  await panel.getByTestId('ai-generative-model').fill('test-model')
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+}
+
+const lastTurn = (scope: ReturnType<Page['getByTestId']>) => scope.getByTestId('ai-turn').last()
+
+test('側邊 AI 面板：還沒設定時帶去設定；回答串流出現；附上筆記內容和對話歷史；停止；插入到筆記', async () => {
+  const { page } = s
+  await createNote(page, '週會', '這週決定把上市日期延到三月。')
+  await page.getByTestId('ai-button').click()
+  const panel = page.getByTestId('ai-panel')
+  await expect(panel.getByTestId('ai-context')).toContainText('週會')
+  // 還沒設定生成模型：說明＋打開設定
+  await panel.getByTestId('ai-open-settings').click()
+  await expect(page.getByTestId('settings-dialog').getByTestId('ai-generative')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await setUp(page)
+  await expect(panel.getByTestId('ai-input')).toBeVisible()
+
+  // 串流：第一段先出現（還在產生），放行之後才有後面的
+  let release!: () => void
+  reply = { parts: ['上市日期', '延到**三月**。'], hold: new Promise<void>((r) => (release = r)) }
+  await panel.getByTestId('ai-input').fill('上市日期是什麼時候？')
+  await panel.getByTestId('ai-input').press('Enter')
+  const answer = lastTurn(panel)
+  await expect(answer).toHaveAttribute('data-status', 'streaming')
+  await expect(answer).toContainText('上市日期')
+  await expect(answer).not.toContainText('三月')
+  await expect(panel.getByTestId('ai-stop')).toBeVisible()
+  release()
+  await expect(answer).toHaveAttribute('data-status', 'done')
+  // Markdown 有渲染
+  await expect(answer.locator('strong')).toHaveText('三月')
+  await expect(panel.getByTestId('ai-send')).toBeVisible()
+
+  // 送出的請求：key 由 main 放進去、stream、系統提示帶著這一頁的內容
+  expect(seen).toHaveLength(1)
+  expect(seen[0]!.auth).toBe('Bearer sk-good')
+  expect(seen[0]!.body).toMatchObject({ model: 'test-model', stream: true })
+  expect(seen[0]!.body.messages[0]).toMatchObject({ role: 'system' })
+  expect(seen[0]!.body.messages[0]!.content).toContain('這週決定把上市日期延到三月。')
+  expect(seen[0]!.body.messages[0]!.content).toContain('titled "週會"')
+  expect(seen[0]!.body.messages.at(-1)).toEqual({ role: 'user', content: '上市日期是什麼時候？' })
+
+  // 第二個問題：歷史跟著送；頁面內容是送出當下的（剛剛改過的也在）
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('負責人是小明。')
+  reply = { parts: ['小明。'] }
+  await panel.getByTestId('ai-input').fill('誰負責？')
+  await panel.getByTestId('ai-send').click()
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  await expect(lastTurn(panel)).toContainText('小明。')
+  expect(seen[1]!.body.messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user'])
+  expect(seen[1]!.body.messages[2]!.content).toBe('上市日期延到**三月**。')
+  expect(seen[1]!.body.messages[0]!.content).toContain('負責人是小明。')
+
+  // 停止：已經出來的字留著
+  reply = { parts: ['寫到一半', '不會出現'], hold: new Promise<void>(() => {}) }
+  await panel.getByTestId('ai-input').fill('寫一段很長的')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toContainText('寫到一半')
+  await panel.getByTestId('ai-stop').click()
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'stopped')
+  await expect(lastTurn(panel)).toContainText('寫到一半')
+  await expect(panel.getByTestId('ai-send')).toBeVisible()
+
+  // 插入到游標（剛剛游標在筆記最後面）
+  const second = panel.getByTestId('ai-turn').nth(3)
+  await second.hover()
+  await second.getByTestId('ai-insert').click()
+  await expect(editor(page)).toContainText('負責人是小明。小明。')
+
+  // 每一頁有自己的對話：換頁是空的，回來還在；新對話清掉
+  await createNote(page, '另一篇')
+  await expect(panel.getByTestId('ai-context')).toContainText('另一篇')
+  await expect(panel.getByTestId('ai-turn')).toHaveCount(0)
+  await treeItem(page, '週會').click()
+  await expect(panel.getByTestId('ai-turn')).toHaveCount(6)
+  await panel.getByTestId('ai-new').click()
+  await expect(panel.getByTestId('ai-turn')).toHaveCount(0)
+
+  // 快捷鍵關掉、打開
+  await page.keyboard.press('ControlOrMeta+j')
+  await expect(panel).toBeHidden()
+  await page.keyboard.press('ControlOrMeta+j')
+  await expect(panel).toBeVisible()
+})
+
+test('側邊 AI 面板：HTML 頁面附上原始碼、資料庫附上表格；伺服器的錯誤顯示出來（Anthropic 相容）', async () => {
+  const { page } = s
+  await setUp(page, 'anthropic')
+
+  // HTML 頁面
+  await page.getByTestId('new-html').click()
+  await expect(page.getByTestId('html-page')).toBeVisible()
+  await page.getByTestId('note-title').fill('儀表板')
+  await page.getByTestId('note-title').press('Enter')
+  await expect(page.locator('[data-testid="html-source"] .cm-content')).toBeFocused()
+  await page.keyboard.insertText('<h1 id="total">營收 42</h1>')
+  await page.getByTestId('ai-button').click()
+  const panel = page.getByTestId('ai-panel')
+  reply = { parts: ['這是', '儀表板。'] }
+  await panel.getByTestId('ai-input').fill('這頁在做什麼？')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  await expect(lastTurn(panel)).toContainText('這是儀表板。')
+  expect(seen[0]!.path).toBe('/v1/messages')
+  expect(seen[0]!.apiKey).toBe('sk-good')
+  expect(seen[0]!.body).toMatchObject({ model: 'test-model', stream: true, messages: [{ role: 'user', content: '這頁在做什麼？' }] })
+  expect(seen[0]!.body.max_tokens).toBeGreaterThan(0)
+  expect(seen[0]!.body.system).toContain('HTML page')
+  expect(seen[0]!.body.system).toContain('<h1 id="total">營收 42</h1>')
+
+  // 資料庫
+  await page.getByTestId('new-database').click()
+  await expect(page.getByTestId('database-page')).toBeVisible()
+  await page.getByTestId('note-title').fill('待辦')
+  await expect(treeItem(page, '待辦')).toBeVisible()
+  await page.getByTestId('new-row').click()
+  const row = page.getByTestId('row-page')
+  await row.getByTestId('row-title').fill('買牛奶')
+  await page.keyboard.press('Escape')
+  await expect(row).toBeHidden()
+  await expect(panel.getByTestId('ai-context')).toContainText('待辦')
+  await expect(panel.getByTestId('ai-turn')).toHaveCount(0)
+  reply = { parts: ['一列。'] }
+  await panel.getByTestId('ai-input').fill('有幾列？')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  expect(seen[1]!.body.system).toContain('database')
+  expect(seen[1]!.body.system).toContain('titled "待辦"')
+  expect(seen[1]!.body.system).toMatch(/\| 買牛奶 \|/)
+  expect(seen[1]!.body.system).not.toContain('Open row')
+
+  // 伺服器的錯誤：key 換成錯的
+  await page.getByTestId('open-settings').click()
+  const settings = page.getByTestId('settings-dialog')
+  await settings.getByTestId('settings-nav-ai').click()
+  await settings.getByTestId('settings-tab-generative').click()
+  await settings.getByTestId('ai-generative-key').fill('sk-bad')
+  await settings.getByTestId('ai-generative-key-save').click()
+  await expect(settings.getByTestId('ai-generative-key')).toHaveValue('')
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+  await panel.getByTestId('ai-input').fill('再問一次')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel).getByTestId('ai-error')).toContainText('HTTP 401：invalid api key')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'error')
+})
+
+test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視窗（帶著打的字），第三次回到快速切換', async () => {
+  const { page } = s
+  await setUp(page)
+  await createNote(page, '機密筆記', '密碼是 swordfish。')
+  const switcher = page.getByTestId('switcher-input')
+  const quick = page.getByTestId('ai-quick')
+
+  await page.keyboard.press('ControlOrMeta+p')
+  await expect(switcher).toBeVisible()
+  await expect(page.getByTestId('switcher-ai-hint')).toBeVisible()
+  await expect(quick).toBeHidden()
+  await switcher.fill('什麼是 CRDT')
+  await page.keyboard.press('ControlOrMeta+p')
+  await expect(quick).toBeVisible()
+  await expect(switcher).toBeHidden()
+  const input = quick.getByTestId('ai-input')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('什麼是 CRDT')
+
+  reply = { parts: ['一種', '資料結構。'] }
+  await input.press('Enter')
+  await expect(lastTurn(quick)).toHaveAttribute('data-status', 'done')
+  await expect(lastTurn(quick)).toContainText('一種資料結構。')
+  // 預設不附頁面內容
+  expect(seen[0]!.body.messages[0]).toMatchObject({ role: 'system' })
+  expect(seen[0]!.body.messages[0]!.content).not.toContain('swordfish')
+  expect(seen[0]!.body.messages[0]!.content).not.toContain('<page>')
+
+  // 勾了「附上目前頁面」才附
+  await quick.getByTestId('ai-quick-attach').check()
+  reply = { parts: ['swordfish'] }
+  await input.fill('密碼是什麼？')
+  await input.press('Enter')
+  await expect(lastTurn(quick)).toHaveAttribute('data-status', 'done')
+  expect(seen[1]!.body.messages[0]!.content).toContain('密碼是 swordfish。')
+
+  // 再按一次：回到快速切換；關掉再打開懸浮視窗，對話還在
+  await page.keyboard.press('ControlOrMeta+p')
+  await expect(switcher).toBeVisible()
+  await expect(quick).toBeHidden()
+  await page.keyboard.press('ControlOrMeta+p')
+  await expect(quick).toBeVisible()
+  await expect(quick.getByTestId('ai-turn')).toHaveCount(4)
+  await quick.getByTestId('ai-quick-new').click()
+  await expect(quick.getByTestId('ai-turn')).toHaveCount(0)
+
+  // 改用側邊面板
+  await quick.getByTestId('ai-quick-to-panel').click()
+  await expect(quick).toBeHidden()
+  await expect(page.getByTestId('ai-panel').getByTestId('ai-context')).toContainText('機密筆記')
+
+  // 指令面板也找得到
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.getByTestId('palette-input').fill('ask ai')
+  await page.keyboard.press('Enter')
+  await expect(quick).toBeVisible()
+})

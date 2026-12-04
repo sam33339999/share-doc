@@ -292,7 +292,8 @@
     "create": "Create note “{{title}}”",
     "description": "Type a title to open a note or database",
     "recent": "Recent",
-    "searchContent": "Search contents for “{{query}}”"
+    "searchContent": "Search contents for “{{query}}”",
+    "aiHint": "Press {{key}} again to ask AI"
   },
   "theme": {
     "label": "Theme",
@@ -801,6 +802,8 @@
       "shortcuts": "Keyboard shortcuts",
       "welcome": "Getting started",
       "aiSettings": "AI settings",
+      "aiQuick": "Ask AI",
+      "aiPanel": "Toggle AI panel (about this page)",
       "labelSettings": "Labels and automatic labeling settings"
     }
   },
@@ -826,6 +829,8 @@
       "palette": "Command palette",
       "shortcuts": "Keyboard shortcuts",
       "switcher": "Quick switcher",
+      "aiQuick": "Ask AI (press twice)",
+      "aiPanel": "Toggle AI panel",
       "search": "Search all content",
       "toggleSidebar": "Collapse / expand sidebar",
       "togglePreview": "Toggle editing / reading",
@@ -910,7 +915,41 @@
     "connNone": "No saved connection. Fill in the Base URL (and key), then Save connection",
     "connStale": "The Base URL changed; the saved connection is {{origin}}. Save connection to use the new address (on a different domain, enter the key again — the old key is never sent to a new address)",
     "connReady": "Connection saved: {{origin}} (key saved, only sent to this address)",
-    "connReadyNoKey": "Connection saved: {{origin}} (no key)"
+    "connReadyNoKey": "Connection saved: {{origin}} (no key)",
+    "chat": {
+      "panel": "AI assistant",
+      "button": "AI",
+      "quick": "Ask AI",
+      "quickDescription": "Ask the generative model a question; the answer streams in",
+      "ask": "Ask anything…",
+      "askPage": "Ask about this page…",
+      "send": "Send",
+      "stop": "Stop",
+      "new": "New chat",
+      "close": "Close",
+      "copy": "Copy",
+      "insert": "Insert at cursor",
+      "noEditor": "No editor to insert into: click where you want it first",
+      "thinking": "Thinking…",
+      "stopped": "Stopped",
+      "cutOff": "The answer hit the length limit and was cut off. Ask it to continue.",
+      "refused": "The model declined to answer this.",
+      "setup": "The generative model isn't set up yet: fill in the Base URL, API key and model in Settings, then press “Save connection”.",
+      "openSettings": "Open AI settings",
+      "noPage": "No page open (general chat)",
+      "openRow": "open row",
+      "kinds": {
+        "note": "note",
+        "html": "HTML page",
+        "database": "database"
+      },
+      "emptyPage": "Ask anything about this {{kind}}: summarize, find key points, rewrite, continue… The page's current content is sent to the model with each question.",
+      "emptyNoPage": "No page is open, so this is a general chat. Open a note, HTML page or database to ask about it.",
+      "emptyQuick": "Ask a quick question (page content is not included unless you tick “Include current page”). Press {{key}} again to go back to the quick switcher.",
+      "attachPage": "Include current page",
+      "openPanel": "Use the side panel (about the current page)",
+      "contextTruncated": "This page is too long: only the first part was sent to the model, it can't see the rest."
+    }
   },
   "classify": {
     "title": "Automatic labeling",

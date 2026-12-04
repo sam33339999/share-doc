@@ -147,3 +147,73 @@ export async function performAiRequest(req: AiRequest, conn: StoredAiConnection 
     clearTimeout(timer)
   }
 }
+
+/** 串流被呼叫端中止（使用者按了停止）。 */
+export const AI_ABORTED = '已中止'
+
+/**
+ * 送出請求，回應一邊收一邊交給 `onChunk`（原始的文字，SSE 由 UI 端解析）。規則跟 performAiRequest 一樣：只送到授權的來源、
+ * 不跟隨轉址。逾時算的是「多久沒有收到東西」（等標頭、等下一段），不是整個回應的時間：長的回答可以一直串流下去。
+ *
+ * 回傳：2xx 時 `body` 是空的（內容都已經交給 onChunk）；其他狀態碼時 `body` 是錯誤內容，不會呼叫 onChunk；
+ * 連不上、沒授權、中止、收到一半斷線時 status 是 0。
+ */
+export async function performAiStream(
+  req: AiRequest,
+  conn: StoredAiConnection | null,
+  onChunk: (text: string) => void,
+  signal?: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+): Promise<AiResponse> {
+  const r = validateAiRequest(req)
+  if (!conn || new URL(r.url).origin !== conn.origin) return { status: 0, body: NOT_AUTHORIZED }
+  if (signal?.aborted) return { status: 0, body: AI_ABORTED }
+  const key = conn.key
+  const headers: Record<string, string> = { ...r.headers }
+  if (r.body !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json'
+  if (key && r.auth === 'bearer') headers.authorization = `Bearer ${key}`
+  if (key && r.auth === 'x-api-key') headers['x-api-key'] = key
+  const ctrl = new AbortController()
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const arm = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      timedOut = true
+      ctrl.abort()
+    }, r.timeoutMs)
+  }
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort)
+  arm()
+  try {
+    const res = await fetchImpl(r.url, { method: r.method, headers, body: r.body, signal: ctrl.signal, redirect: 'error' })
+    if (res.status < 200 || res.status >= 300 || !res.body) {
+      const text = await res.text()
+      // 2xx 但拿不到串流（很舊的執行環境）：整段當成一塊
+      if (res.status >= 200 && res.status < 300) {
+        if (text) onChunk(text)
+        return { status: res.status, body: '' }
+      }
+      return { status: res.status, body: text.length > MAX_BODY ? text.slice(0, MAX_BODY) : text }
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    for (;;) {
+      arm()
+      const { done, value } = await reader.read()
+      if (done) break
+      const text = decoder.decode(value, { stream: true })
+      if (text) onChunk(text)
+    }
+    const rest = decoder.decode()
+    if (rest) onChunk(rest)
+    return { status: res.status, body: '' }
+  } catch (e) {
+    const msg = signal?.aborted ? AI_ABORTED : timedOut ? `逾時（${Math.round(r.timeoutMs! / 1000)} 秒沒有回應）` : e instanceof Error ? e.message : String(e)
+    return { status: 0, body: msg }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}

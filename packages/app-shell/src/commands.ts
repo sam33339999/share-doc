@@ -35,6 +35,8 @@ export const COMMANDS = [
   { id: 'toggleSidebar', group: 'navigate', keywords: 'sidebar collapse expand hide show tree', shortcut: 'toggleSidebar' },
   { id: 'notifications', group: 'navigate', keywords: 'notifications inbox mentions unread' },
   { id: 'myTasks', group: 'navigate', keywords: 'my tasks assigned todo checklist due' },
+  { id: 'aiQuick', group: 'navigate', keywords: 'ask ai assistant chat llm question quick' },
+  { id: 'aiPanel', group: 'navigate', keywords: 'ai assistant chat panel sidebar llm page toggle', shortcut: 'aiPanel' },
   { id: 'newNote', group: 'create', keywords: 'new note page create add' },
   { id: 'newDatabase', group: 'create', keywords: 'new database table create add' },
   { id: 'newHtml', group: 'create', keywords: 'new html page sandbox create add' },
