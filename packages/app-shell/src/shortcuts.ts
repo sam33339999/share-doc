@@ -14,6 +14,8 @@ export interface Shortcut {
   typed?: boolean
   /** 同一組鍵連按幾次（第一次是別的快捷鍵，例如 Mod-p 第一次是快速切換、第二次是問 AI）。 */
   repeat?: number
+  /** 焦點在編輯器裡時這組鍵是別的快捷鍵（Mod-b 在編輯器裡是粗體），不在編輯器裡才有效。 */
+  outsideEditor?: boolean
 }
 
 const BASE = {
@@ -25,6 +27,8 @@ const BASE = {
   aiPanel: { group: 'general', keys: ['Mod-j'] },
   search: { group: 'general', keys: ['Mod-Shift-f'] },
   toggleSidebar: { group: 'general', keys: ['Mod-\\'] },
+  // 編輯器裡 Mod-b 是粗體（FORMAT_KEYS），所以只在編輯器外有效（處理在 Sidebar）
+  toggleSidebarOutside: { group: 'general', keys: ['Mod-b'], outsideEditor: true },
   togglePreview: { group: 'general', keys: ['Mod-e'] },
   slash: { group: 'editing', keys: ['/'], typed: true },
   wikilink: { group: 'editing', keys: ['[['], typed: true },
@@ -103,6 +107,12 @@ export function matchKey(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 
 export const matchShortcut = (e: KeyboardEvent, id: ShortcutId) => SHORTCUTS[id].keys.some((k) => matchKey(e, k))
 
 /** 焦點在輸入框、編輯器裡（打 `?` 是要打字，不是開快捷鍵總覽）。 */
+/** 焦點在編輯器（CodeMirror，唯讀的也算）或其他可以編輯的內容裡：格式快捷鍵歸它們用。 */
+export function inEditor(target: EventTarget | null): boolean {
+  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false
+  return target.isContentEditable || target.closest('.cm-editor') !== null
+}
+
 export function isTyping(target: EventTarget | null): boolean {
   if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false
   return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'

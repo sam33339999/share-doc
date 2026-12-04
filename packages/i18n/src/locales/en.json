@@ -835,6 +835,7 @@
       "aiPanel": "Toggle AI panel",
       "search": "Search all content",
       "toggleSidebar": "Collapse / expand sidebar",
+      "toggleSidebarOutside": "Collapse / expand sidebar (outside the editor)",
       "togglePreview": "Toggle editing / reading",
       "slash": "Insert menu (at line start or after a space)",
       "wikilink": "Link to a page",
@@ -961,6 +962,7 @@
     "connReadyNoKey": "Connection saved: {{origin}} (no key)",
     "chat": {
       "panel": "AI assistant",
+      "resize": "Drag to resize the AI panel, double-click to reset",
       "button": "AI",
       "quick": "Ask AI",
       "quickDescription": "Ask the generative model a question; the answer streams in",

@@ -835,6 +835,7 @@
       "aiPanel": "打開／關掉 AI 面板",
       "search": "全文搜尋",
       "toggleSidebar": "收起／展開側欄",
+      "toggleSidebarOutside": "收起／展開側欄（不在編輯器裡時）",
       "togglePreview": "在編輯和預覽之間切換",
       "slash": "插入選單（行首或空白後面）",
       "wikilink": "連到頁面",
@@ -961,6 +962,7 @@
     "connReadyNoKey": "已儲存連線：{{origin}}（沒有 key）",
     "chat": {
       "panel": "AI 助理",
+      "resize": "拖曳調整 AI 面板寬度，按兩下恢復預設",
       "button": "AI",
       "quick": "問 AI",
       "quickDescription": "問生成模型一個問題，回答會即時顯示",

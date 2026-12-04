@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { removeRelayData, startRelay } from '../../../packages/sync-client/testing/relay'
 import { cleanup, launch } from './fixtures'
-import { createNote, startSync, syncStatus, treeItem } from './helpers'
+import { createNote, editor, startSync, syncStatus, treeItem } from './helpers'
 
 const sidebar = (page: Page) => page.locator('[data-region="sidebar"]')
 const width = async (l: Locator) => (await l.boundingBox())!.width
@@ -53,6 +53,19 @@ test('側欄可以收起、展開、拖曳調整寬度，重開 App 後還記得
     await expect(bar).toHaveAttribute('data-collapsed', 'false')
     await expect(treeItem(page, '側欄測試')).toBeVisible()
     expect(Math.abs((await width(bar)) - wide)).toBeLessThanOrEqual(2)
+
+    // Ctrl+B：不在編輯器裡時也是收起／展開
+    await page.getByTestId('note-title').focus()
+    await page.keyboard.press('ControlOrMeta+b')
+    await expect(bar).toHaveAttribute('data-collapsed', 'true')
+    await page.keyboard.press('ControlOrMeta+b')
+    await expect(bar).toHaveAttribute('data-collapsed', 'false')
+    // 編輯器裡 Ctrl+B 還是粗體，側欄不動
+    await editor(page).click()
+    await page.keyboard.press('ControlOrMeta+b')
+    await page.keyboard.insertText('粗體')
+    await expect(editor(page)).toContainText('**粗體**')
+    await expect(bar).toHaveAttribute('data-collapsed', 'false')
 
     // 收起來再關掉 App
     await page.keyboard.press('ControlOrMeta+\\')

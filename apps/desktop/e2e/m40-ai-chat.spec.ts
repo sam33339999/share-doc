@@ -172,11 +172,27 @@ test('側邊 AI 面板：還沒設定時帶去設定；回答串流出現；附�
   await panel.getByTestId('ai-new').click()
   await expect(panel.getByTestId('ai-turn')).toHaveCount(0)
 
-  // 快捷鍵關掉、打開
+  // 拖曳左邊的把手調整寬度（往左拖變寬）
+  const boxWidth = async () => (await panel.boundingBox())!.width
+  const before = await boxWidth()
+  const h = (await page.getByTestId('ai-panel-resize').boundingBox())!
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2 - 80, h.y + h.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(boxWidth).toBeGreaterThan(before + 60)
+  const wide = await boxWidth()
+
+  // 快捷鍵關掉、打開：寬度還在
   await page.keyboard.press('ControlOrMeta+j')
   await expect(panel).toBeHidden()
   await page.keyboard.press('ControlOrMeta+j')
   await expect(panel).toBeVisible()
+  expect(Math.abs((await boxWidth()) - wide)).toBeLessThanOrEqual(2)
+
+  // 按兩下把手恢復預設寬度
+  await page.getByTestId('ai-panel-resize').dblclick()
+  await expect.poll(boxWidth).toBeLessThan(wide - 60)
 })
 
 test('側邊 AI 面板：HTML 頁面附上原始碼、資料庫附上表格；伺服器的錯誤顯示出來（Anthropic 相容）', async () => {

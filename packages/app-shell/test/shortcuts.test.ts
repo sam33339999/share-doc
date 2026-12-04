@@ -72,7 +72,8 @@ describe('快捷鍵表', () => {
     const seen = new Map<string, string>()
     for (const [id, s] of Object.entries(SHORTCUTS)) {
       // 連按（repeat）：第一次本來就是別的快捷鍵
-      if (s.typed || s.repeat) continue
+      // outsideEditor：在編輯器裡是別的快捷鍵（Ctrl+B 是粗體），編輯器外才是這一項
+      if (s.typed || s.repeat || s.outsideEditor) continue
       for (const k of s.keys) {
         // Ctrl+點一下 在檔案樹和編輯器裡是不同的東西，滑鼠的不算
         if (/Click$/.test(k)) continue

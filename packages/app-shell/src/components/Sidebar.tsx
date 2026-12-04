@@ -5,7 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/compo
 import { Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, ListTodo, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useCommand } from '../commands'
-import { shortcutText, matchShortcut } from '../shortcuts'
+import { inEditor, shortcutText, matchShortcut } from '../shortcuts'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
 import { TASKS_PAGE } from '../tasks'
@@ -32,12 +32,13 @@ function IconButton({ label, onClick, children, testId, side }: { label: string;
   )
 }
 
-/** Ctrl+\ (macOS 是 ⌘+\)：收起／展開側欄。 */
+/** Ctrl+\ (macOS 是 ⌘+\)：收起／展開側欄。不在編輯器裡時 Ctrl+B 也可以（編輯器裡是粗體）。 */
 function useToggleShortcut() {
   const toggle = useSidebar((s) => s.toggle)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (matchShortcut(e, 'toggleSidebar')) {
+      if (e.isComposing) return
+      if (matchShortcut(e, 'toggleSidebar') || (matchShortcut(e, 'toggleSidebarOutside') && !e.defaultPrevented && !inEditor(e.target))) {
         e.preventDefault()
         toggle()
       }

@@ -11,7 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from '@share-doc/ui-kit/components/tabs'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import { ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Globe, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
   attachOf, conversationsIn, currentChatId, deleteChat, globalSlot, loadChats, newChat, pageSlot, purgePageChats, quickSlot, renameChat, resetSlot,
@@ -19,6 +19,7 @@ import {
   type SearchCall,
 } from '../ai/chat'
 import { gatherPageContext } from '../ai/context'
+import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_RATIO, AI_PANEL_MIN_WIDTH, useAiPanelWidth } from '../ai/panel-width'
 import { useGenerativeReady, useWebSearch } from '../ai/hooks'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { editorTarget, runCommand, useCommand } from '../commands'
@@ -544,6 +545,47 @@ export function AiButton() {
   )
 }
 
+/** AI 面板左邊的拖曳把手：拖曳改寬度（往左拖變寬），按兩下恢復預設。跟側欄的把手同一套操作。 */
+function PanelResizeHandle() {
+  const t = useT()
+  const setWidth = useAiPanelWidth((s) => s.setWidth)
+  const save = useAiPanelWidth((s) => s.save)
+  const drag = useRef<{ x: number; width: number } | null>(null)
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    // 從畫面上實際的寬度開始算（視窗窄的時候 max-width 會讓它比存的數字窄）
+    drag.current = { x: e.clientX, width: e.currentTarget.parentElement?.getBoundingClientRect().width ?? useAiPanelWidth.getState().width }
+  }
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (drag.current) setWidth(drag.current.width - (e.clientX - drag.current.x))
+  }
+  const end = () => {
+    if (!drag.current) return
+    drag.current = null
+    save()
+  }
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t('ai.chat.resize')}
+      title={t('ai.chat.resize')}
+      className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition-colors hover:after:bg-ring active:after:bg-ring"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => {
+        setWidth(AI_PANEL_DEFAULT_WIDTH)
+        save()
+      }}
+      data-testid="ai-panel-resize"
+    />
+  )
+}
+
 /**
  * 側邊的 AI 面板（主畫面右邊），兩個分頁：
  * - 全域：不屬於任何頁面的對話，切文章不會換掉；勾了「附上目前頁面」才附上目前打開的那一頁。
@@ -555,6 +597,7 @@ export function AiPanel() {
   const tab = useAiChat((s) => s.tab)
   const setTab = useAiChat((s) => s.setTab)
   const setOpen = useAiChat((s) => s.setPanelOpen)
+  const width = useAiPanelWidth((s) => s.width)
   const { page, row, workspace, getPage } = useCurrentPage()
   const pageId = page?.id ?? null
   const slot = useMemo(() => (tab === 'page' && pageId ? pageSlot(workspace, pageId) : globalSlot(workspace)), [tab, pageId, workspace])
@@ -573,7 +616,15 @@ export function AiPanel() {
     setTab(next)
   }
   return (
-    <aside className="flex w-96 max-w-[45vw] shrink-0 flex-col border-l bg-background" data-region="ai" data-testid="ai-panel" data-page={pageId ?? ''} data-tab={tab}>
+    <aside
+      className="relative flex shrink-0 flex-col border-l bg-background"
+      style={{ width, minWidth: `min(${AI_PANEL_MIN_WIDTH}px, 80vw)`, maxWidth: `${AI_PANEL_MAX_RATIO * 100}vw` }}
+      data-region="ai"
+      data-testid="ai-panel"
+      data-page={pageId ?? ''}
+      data-tab={tab}
+    >
+      <PanelResizeHandle />
       <div className="flex flex-col gap-1.5 border-b px-4 pt-2 pb-1.5">
         <div className="flex items-center gap-2">
           <Sparkles className="size-4 shrink-0 text-muted-foreground" />
