@@ -1,6 +1,6 @@
-// 設定「這台裝置 › AI」：生成模型（OpenAI／Anthropic 相容）和決策模型（Jev）的連線。
+// 設定「這台裝置 › AI」：生成模型（OpenAI／Anthropic 相容）、決策模型（Jev）、網路搜尋（Exa／Tavily／SearXNG／DeepSeek）的連線。
 // 設定和 key 都只存在這台裝置；key 交給 Host 保管，介面只知道「授權的來源、有沒有 key」。規格見 docs/settings-and-ai-spec.md §2。
-import type { AiSlot } from '@share-doc/host-api'
+import { searchSlot, type AiSlot } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -8,14 +8,16 @@ import {
 } from '@share-doc/ui-kit/components/alert-dialog'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Input } from '@share-doc/ui-kit/components/input'
+import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import { CircleCheck, CircleX, KeyRound, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { chatCount, deleteAllChats, useAiChat } from '../ai/chat'
-import { decideChoice, decisionModels, generate, generativeModels } from '../ai/client'
+import { decideChoice, decisionModels, generate, generativeModels, webSearch } from '../ai/client'
 import { connectionState, useAiConnection } from '../ai/hooks'
 import { DEFAULT_BASE_URL, GENERATIVE_PROTOCOLS } from '../ai/protocols'
-import { defaultGenerative, useAiSettings } from '../ai/settings'
+import { KEY_OPTIONAL, MAX_SEARCH_RESULTS, SEARCH_BASE_URL, SEARCH_ENGINES } from '../ai/search'
+import { defaultGenerative, searchTarget, useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
 import { SettingsTabs } from './SettingsTabs'
 import { sectionDef } from '../settings-nav'
@@ -313,6 +315,75 @@ function DecisionPanel() {
   )
 }
 
+/** 網路搜尋：讓 AI 對話可以呼叫 `web_search` 工具。每個引擎各自記住 Base URL 和 key。 */
+function SearchPanel() {
+  const t = useT()
+  const { host } = useHost()
+  const search = useAiSettings((s) => s.search)
+  const setSearch = useAiSettings((s) => s.setSearch)
+  const target = searchTarget({ search })
+  const slot = searchSlot(search.engine)
+  const switchId = useId()
+  return (
+    <div className="flex flex-col gap-4" data-testid="ai-search-settings">
+      <p className="text-xs text-muted-foreground">{t('ai.search.hint')}</p>
+      <div className="flex items-start gap-3">
+        <Checkbox id={switchId} className="mt-0.5" checked={search.enabled} onCheckedChange={(v) => setSearch({ enabled: v === true })} data-testid="ai-search-enabled" />
+        <label htmlFor={switchId} className="flex flex-col gap-0.5">
+          <span className="text-sm">{t('ai.search.enable')}</span>
+          <span className="text-xs text-muted-foreground">{t('ai.search.enableHint')}</span>
+        </label>
+      </div>
+      <Field label={t('ai.search.engine')} hint={t(`ai.search.engineHints.${search.engine}`)}>
+        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('ai.search.engine')}>
+          {SEARCH_ENGINES.map((e) => (
+            <Button
+              key={e}
+              type="button"
+              size="sm"
+              variant={search.engine === e ? 'secondary' : 'ghost'}
+              role="radio"
+              aria-checked={search.engine === e}
+              onClick={() => setSearch({ engine: e })}
+              data-testid={`ai-search-engine-${e}`}
+            >
+              {t(`ai.search.engines.${e}`)}
+            </Button>
+          ))}
+        </div>
+      </Field>
+      <Field label={t('ai.baseUrl')} hint={t('ai.baseUrlHint', { url: SEARCH_BASE_URL[search.engine] })}>
+        <Input className="h-8" value={target.baseUrl} onChange={(e) => setSearch({ baseUrl: e.target.value })} data-testid="ai-search-base-url" />
+      </Field>
+      <ConnectionField key={slot} slot={slot} baseUrl={target.baseUrl} optional={KEY_OPTIONAL[search.engine]} />
+      <Field label={t('ai.search.maxResults')} hint={t('ai.search.maxResultsHint', { max: MAX_SEARCH_RESULTS })}>
+        <Input
+          className="h-8 w-24"
+          type="number"
+          min={1}
+          max={MAX_SEARCH_RESULTS}
+          value={search.maxResults}
+          onChange={(e) => e.target.value && setSearch({ maxResults: Number(e.target.value) })}
+          data-testid="ai-search-max-results"
+        />
+      </Field>
+      <TestButton
+        key={`test-${slot}`}
+        slot={slot}
+        run={async () => {
+          const results = await webSearch(host, target, 'share-doc collaborative notes')
+          return results.length ? t('ai.search.testOk', { count: results.length, title: results[0]!.title }) : t('ai.search.testEmpty')
+        }}
+      />
+      {host.platform === 'web' && <p className="text-xs text-muted-foreground">{t('ai.search.corsHint')}</p>}
+    </div>
+  )
+}
+
 export function AiSettings() {
-  return <SettingsTabs tabs={sectionDef('ai').tabs}>{(tab) => (tab === 'generative' ? <GenerativePanel /> : <DecisionPanel />)}</SettingsTabs>
+  return (
+    <SettingsTabs tabs={sectionDef('ai').tabs}>
+      {(tab) => (tab === 'generative' ? <GenerativePanel /> : tab === 'decision' ? <DecisionPanel /> : <SearchPanel />)}
+    </SettingsTabs>
+  )
 }

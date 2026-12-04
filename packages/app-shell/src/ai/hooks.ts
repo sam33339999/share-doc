@@ -1,12 +1,13 @@
 // AI 的 React hooks：key 有沒有存、筆記的自動分類。
-import { aiOrigin, type AiConnectionInfo, type AiSlot } from '@share-doc/host-api'
+import { aiOrigin, searchSlot, type AiConnectionInfo, type AiSlot } from '@share-doc/host-api'
 import { nodesMap, readClassifySettings, readLabels } from '@share-doc/model'
 import { useCallback, useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import type * as Y from 'yjs'
 import { useHost } from '../host-context'
 import { AUTO_DELAY_MS, classifyNote } from './classify'
-import { useAiSettings } from './settings'
+import { KEY_OPTIONAL, type SearchTarget } from './search'
+import { searchTarget, useAiSettings } from './settings'
 
 /** 每組儲存的連線（所有元件共用一份，儲存或刪掉之後大家一起更新）。undefined = 還沒讀到。 */
 const useConnState = create<{ conn: Partial<Record<AiSlot, AiConnectionInfo | null>>; set(slot: AiSlot, v: AiConnectionInfo | null): void }>((set) => ({
@@ -43,6 +44,18 @@ export function useDecisionReady(): boolean | null {
   const baseUrl = useAiSettings((s) => s.decision.baseUrl)
   if (conn === undefined) return null
   return connectionState(conn, baseUrl) === 'ready' && !!conn?.hasKey
+}
+
+/**
+ * AI 對話能不能搜尋網路：開了網路搜尋、目前的引擎儲存了目前 Base URL 的連線、有 key（SearXNG 可以沒有）。
+ * 能用時回傳搜尋的目標，不能用（或還沒讀到）是 null。
+ */
+export function useWebSearch(): { target: SearchTarget | null; enabled: boolean; ready: boolean } {
+  const search = useAiSettings((s) => s.search)
+  const { conn } = useAiConnection(searchSlot(search.engine))
+  const target = searchTarget({ search })
+  const ready = !!conn && connectionState(conn, target.baseUrl) === 'ready' && (conn.hasKey || KEY_OPTIONAL[search.engine])
+  return { target: search.enabled && ready ? target : null, enabled: search.enabled, ready }
 }
 
 /** 自動分類停止輸入多久後觸發（E2E 用 localStorage 的 `sd:classify-delay-ms` 縮短）。 */

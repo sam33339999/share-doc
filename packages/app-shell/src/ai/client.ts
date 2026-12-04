@@ -1,9 +1,10 @@
 // 透過 Host 呼叫 AI 端點（key 由 Host 放進去）。錯誤都轉成給人看的訊息（Error.message）。
 import { AI_ABORTED, type AiRequest, type Host } from '@share-doc/host-api'
 import {
-  chatRequest, chatStreamRequest, createStreamParser, errorMessage, jevChoiceRequest, jevModelsRequest, listModelsRequest, parseChat, parseJevChoice, parseModels,
-  type ChatInput, type ChatStop, type ChoiceAnswer, type ChoiceQuestion, type DecisionTarget, type GenerativeTarget,
+  chatRequest, chatStreamRequest, createStreamParser, errorMessage, jevChoiceRequest, jevModelsRequest, listModelsRequest, parseChat, parseJevChoice, parseModels, parseToolCalls,
+  type ChatInput, type ChatMessage, type ChatStop, type ChoiceAnswer, type ChoiceQuestion, type DecisionTarget, type GenerativeTarget, type ToolCall, type ToolDef,
 } from './protocols'
+import { parseSearch, searchRequest, type SearchResult, type SearchTarget } from './search'
 
 async function send(host: Host, req: AiRequest): Promise<string> {
   const r = await host.aiRequest(req)
@@ -27,6 +28,8 @@ export interface StreamResult {
   /** 使用者按了停止（已經收到的文字保留）。 */
   aborted: boolean
   stop?: ChatStop
+  /** 模型要求呼叫的工具（沒有就是空的）。 */
+  toolCalls: ToolCall[]
 }
 
 /**
@@ -58,14 +61,87 @@ export async function streamChat(host: Host, t: GenerativeTarget, input: ChatInp
     signal,
   )
   take(parser.end())
-  if (signal?.aborted || (r.status === 0 && r.body === AI_ABORTED)) return { aborted: true, stop }
+  if (signal?.aborted || (r.status === 0 && r.body === AI_ABORTED)) return { aborted: true, stop, toolCalls: [] }
   if (r.status < 200 || r.status >= 300) throw new Error(errorMessage(r.status, r.body))
   if (error) throw new Error(error)
-  if (!got) {
+  let toolCalls = parser.toolCalls()
+  if (!got && !toolCalls.length) {
     const whole = parseChat(t.protocol, raw)
     if (whole) onText(whole)
+    toolCalls = parseToolCalls(t.protocol, raw)
   }
-  return { aborted: false, stop }
+  return { aborted: false, stop, toolCalls }
+}
+
+/** 一個工具：給模型的說明，和實際執行（回傳給模型看的文字；失敗時丟出錯誤，訊息會交給模型）。 */
+export interface ToolHandler {
+  def: ToolDef
+  run(input: Record<string, unknown>, ctx: { call: ToolCall; signal?: AbortSignal }): Promise<string>
+}
+
+/** 一次回答裡最多呼叫幾輪工具；到了上限就要模型直接回答（`tool_choice: none`）。 */
+export const MAX_TOOL_ROUNDS = 5
+
+/**
+ * 可以呼叫工具的對話：模型要求呼叫工具時執行、把結果交回去，再串流下一輪，直到模型直接回答。
+ * 每一輪的文字都交給 `onText`（兩輪之間補一個空行）；`onTool` 在每個工具開始（result 是 undefined）和結束時呼叫。
+ */
+export async function chatWithTools(
+  host: Host,
+  t: GenerativeTarget,
+  input: ChatInput,
+  tools: readonly ToolHandler[],
+  onText: (text: string) => void,
+  onTool?: (call: ToolCall, result?: { content: string; isError: boolean }) => void,
+  signal?: AbortSignal,
+): Promise<StreamResult> {
+  if (!tools.length) return streamChat(host, t, input, onText, signal)
+  const byName = new Map(tools.map((h) => [h.def.name, h]))
+  const defs = tools.map((h) => h.def)
+  const messages: ChatMessage[] = [...input.messages]
+  let written = ''
+  for (let round = 0; ; round++) {
+    const last = round >= MAX_TOOL_ROUNDS
+    let text = ''
+    let first = true
+    const r = await streamChat(
+      host,
+      t,
+      { system: input.system, messages, tools: defs, ...(last ? { toolChoice: 'none' as const } : {}) },
+      (delta) => {
+        if (first && written && !written.endsWith('\n\n')) onText(written.endsWith('\n') ? '\n' : '\n\n')
+        first = false
+        text += delta
+        written += delta
+        onText(delta)
+      },
+      signal,
+    )
+    if (r.aborted || !r.toolCalls.length || last) return r
+    messages.push({ role: 'assistant', content: text, toolCalls: r.toolCalls })
+    const results = []
+    for (const call of r.toolCalls) {
+      onTool?.(call)
+      const h = byName.get(call.name)
+      let result: { content: string; isError: boolean }
+      try {
+        if (!h) throw new Error(`Unknown tool: ${call.name}`)
+        result = { content: await h.run(call.input, { call, signal }), isError: false }
+      } catch (e) {
+        result = { content: `Error: ${e instanceof Error ? e.message : String(e)}`, isError: true }
+      }
+      if (signal?.aborted) return { aborted: true, toolCalls: [] }
+      onTool?.(call, result)
+      results.push({ id: call.id, ...result })
+    }
+    messages.push({ role: 'tool', results })
+  }
+}
+
+/** 用搜尋引擎搜尋網路。 */
+export async function webSearch(host: Host, t: SearchTarget, query: string): Promise<SearchResult[]> {
+  if (!query.trim()) throw new Error('搜尋的關鍵字是空的')
+  return parseSearch(t.engine, await send(host, searchRequest(t, query)), t.maxResults)
 }
 
 export async function decisionModels(host: Host, t: Pick<DecisionTarget, 'baseUrl'>): Promise<string[]> {

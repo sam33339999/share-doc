@@ -342,7 +342,8 @@
       "people": "People",
       "labels": "Labels",
       "generative": "Generative model",
-      "decision": "Decision model"
+      "decision": "Decision model",
+      "webSearch": "Web search"
     }
   },
   "presence": {
@@ -968,7 +969,13 @@
       "today": "Today {{time}}",
       "yesterday": "Yesterday",
       "answering": "Answering",
-      "emptyGlobal": "Ask anything. This chat doesn’t belong to a page and stays put when you switch pages; to ask about the open page, tick “Include current page” below."
+      "emptyGlobal": "Ask anything. This chat doesn’t belong to a page and stays put when you switch pages; to ask about the open page, tick “Include current page” below.",
+      "searching": "Searching “{{query}}”…",
+      "searched": "Searched “{{query}}”: {{count}} results",
+      "searchFailed": "Search for “{{query}}” failed: {{error}}",
+      "webSearchOn": "Web search: {{engine}} (the model searches when it needs to)",
+      "webSearchSetup": "Web search isn’t set up: fill in the search engine’s Base URL and key in Settings and press “Save connection”",
+      "webSearchNotReady": "Web search not set up"
     },
     "chats": {
       "title": "AI chats",
@@ -977,6 +984,29 @@
       "deleteAllTitle": "Delete all AI chats?",
       "deleteAllConfirm": "All {{count}} AI chat(s) on this device, across every workspace, will be deleted. This can’t be undone.",
       "deletedAll": "Deleted {{count}} AI chat(s)"
+    },
+    "search": {
+      "hint": "Let AI chats search the web: when the model needs current or uncertain information, it calls the search tool itself, then answers from the results with sources. The generative model must support tool calling (function calling).",
+      "enable": "Let AI search the web",
+      "enableHint": "When on, the model decides on its own whether to search; search queries are sent to the engine selected below.",
+      "engine": "Search engine",
+      "engines": {
+        "exa": "Exa",
+        "tavily": "Tavily",
+        "searxng": "SearXNG",
+        "deepseek": "DeepSeek Search"
+      },
+      "engineHints": {
+        "exa": "Get an API key at dashboard.exa.ai.",
+        "tavily": "Get an API key at app.tavily.com (starts with tvly-).",
+        "searxng": "Your own SearXNG instance: set the Base URL to it and add json to search.formats in settings.yml. Usually no key is needed.",
+        "deepseek": "Uses your DeepSeek API key (platform.deepseek.com) with the DeepSeek Search API."
+      },
+      "maxResults": "Results per search",
+      "maxResultsHint": "1–{{max}}. More results give the model more to work with, and use more tokens.",
+      "testOk": "Connected: found {{count}} results, the first is “{{title}}”",
+      "testEmpty": "Connected, but this search returned no results.",
+      "corsHint": "The web version connects straight from the browser: search engines that don’t allow cross-origin requests (CORS) won’t work; use the desktop app or a self-hosted SearXNG."
     }
   },
   "classify": {

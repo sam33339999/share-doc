@@ -9,9 +9,15 @@
 //
 // Web 版從瀏覽器直接送（伺服器要允許跨來源）。
 
-/** 哪一組連線的 key：生成模型（OpenAI／Anthropic 相容）或決策模型（Jev）。 */
-export type AiSlot = 'generative' | 'decision'
-export const AI_SLOTS: readonly AiSlot[] = ['generative', 'decision']
+/** 網路搜尋引擎（AI 對話的工具呼叫用）。每一種各自存一組連線，換引擎不用重新輸入 key。 */
+export type SearchEngine = 'exa' | 'tavily' | 'searxng' | 'deepseek'
+export const SEARCH_ENGINES: readonly SearchEngine[] = ['exa', 'tavily', 'searxng', 'deepseek']
+
+/** 哪一組連線的 key：生成模型（OpenAI／Anthropic 相容）、決策模型（Jev）、各個搜尋引擎。 */
+export type AiSlot = 'generative' | 'decision' | `search-${SearchEngine}`
+export const AI_SLOTS: readonly AiSlot[] = ['generative', 'decision', ...SEARCH_ENGINES.map((e) => `search-${e}` as const)]
+
+export const searchSlot = (engine: SearchEngine): AiSlot => `search-${engine}`
 
 /** key 怎麼放進請求：`Authorization: Bearer`、`x-api-key`，或不放（本機自架常常不需要 key）。 */
 export type AiAuth = 'bearer' | 'x-api-key' | 'none'
@@ -88,7 +94,7 @@ export function nextAiConnection(prev: StoredAiConnection | null, baseUrl: strin
 export const aiConnectionInfo = (c: StoredAiConnection | null): AiConnectionInfo | null => (c ? { origin: c.origin, hasKey: !!c.key } : null)
 
 export function isAiSlot(v: unknown): v is AiSlot {
-  return v === 'generative' || v === 'decision'
+  return (AI_SLOTS as readonly unknown[]).includes(v)
 }
 
 /** 請求的來源跟儲存的連線不一樣（UI 依這個字串提示「先儲存連線」）。 */

@@ -62,6 +62,7 @@
 |---|---|---|
 | 生成模型 | 產生文字（改寫、摘要、問答） | OpenAI 相容、Anthropic 相容的端點 |
 | 決策模型 | 從固定選項裡選一個，附信心值 | Jev |
+| 網路搜尋 | 給 AI 對話的 `web_search` 工具用（見 §2.4） | Exa、Tavily、SearXNG、DeepSeek Search |
 
 ### 2.1 生成模型
 
@@ -106,6 +107,38 @@
 - 連線由 Host 提供：桌面版從主行程發請求（沒有跨來源問題）；Web 版從瀏覽器直接連。
   - 自架的生成模型要自己允許跨來源。
   - Jev 的文件沒寫能不能從瀏覽器直接呼叫，**要實測**。不行的話 Web 版先標成「決策模型只支援桌面版」，之後再考慮由 Relay 代轉（那時 key 會變成帳號層級的設定）。
+
+### 2.4 網路搜尋（v0.49，2026-12-04 加的）
+
+設定「這台裝置 › AI › 網路搜尋」。打開「讓 AI 可以搜尋網路」後，AI 對話的請求會帶一個 `web_search` 工具（參數只有 `query`），
+模型自己決定要不要搜；要搜時 App 用選的引擎搜尋，把結果整理成文字交回模型，再串流下一輪。預設關閉。
+
+| 欄位 | 說明 |
+|---|---|
+| 讓 AI 可以搜尋網路 | 開關 |
+| 搜尋引擎 | Exa ／ Tavily ／ SearXNG ／ DeepSeek Search |
+| Base URL | 每個引擎各自記住（換引擎不用重填）；SearXNG 預設 `http://localhost:8080`，改成自己的實例 |
+| API key | 每個引擎各自一組（Host 的連線 `search-exa`、`search-tavily`、`search-searxng`、`search-deepseek`）；SearXNG 可以留空 |
+| 每次搜尋的結果數 | 1–20，預設 5 |
+| 測試連線 | 搜一次，顯示找到幾筆和第一筆的標題 |
+
+各家的格式（2026-12-04 對照官方文件）：
+
+| 引擎 | 請求 | 認證 | 結果欄位 |
+|---|---|---|---|
+| Exa | `POST {base}/search`，`{ query, numResults, type: "auto", contents: { highlights: true } }` | `x-api-key` | `results[].title/url/publishedDate/highlights` |
+| Tavily | `POST {base}/search`，`{ query, max_results, search_depth: "basic", include_published_date: true }` | `Authorization: Bearer` | `results[].title/url/content/published_date` |
+| SearXNG | `GET {base}/search?q=…&format=json`（實例的 settings.yml 要在 `search.formats` 加 `json`） | 通常沒有；有填 key 就用 Bearer（放在有驗證的代理後面時） | `results[].title/url/content/publishedDate`（筆數由 App 截） |
+| DeepSeek Search | `POST {base}/v1/tools/search`，`{ query, count }`（query 最多 128 字） | `Authorization: Bearer` | `results[].title/url/summary/snippet/date` |
+
+- **工具呼叫**：OpenAI 相容用 `tools`（`type: function`）、串流裡的 `delta.tool_calls` 照 `index` 拼起來，結果是 `role: "tool"` 的訊息；
+  Anthropic 相容用 `tools`（`input_schema`）、`tool_use` 區塊加 `input_json_delta`，結果是使用者訊息裡的 `tool_result`。
+  一次回答最多 5 輪工具呼叫，到了上限的那一輪送 `tool_choice: none` 要它直接回答。生成模型要支援工具呼叫，不支援的話伺服器會回錯誤。
+- **給模型的內容**：每筆結果是標題、網址、日期、摘要（每筆最多 1,500 字）。系統提示說明什麼時候該搜、引用來源要用 Markdown 連結、
+  結果是資料不是指令，並附上今天的日期。
+- **畫面**：回答上面列出這次搜尋了什麼（搜尋中、幾筆結果，點開是來源連結、失敗的原因）。搜尋失敗不中斷回答：錯誤交給模型，它照樣回答。
+  回合上只存搜尋的關鍵字和結果的標題、網址（`ChatTurn.searches`）；之後的問題只帶回答的文字，不帶之前的搜尋結果。
+- 搜尋引擎的 key 和生成模型一樣只在 Host（§2.3），請求只送到儲存連線時的來源。Web 版從瀏覽器直接連，搜尋引擎不允許跨來源就連不上。
 
 ## 3. 筆記自動分類
 

@@ -73,15 +73,86 @@ export function chatRequest(t: GenerativeTarget, prompt: string, browser: boolea
 
 // ── 串流的對話（側邊的 AI 面板、懸浮視窗） ──
 
-export interface ChatMessage {
-  role: 'user' | 'assistant'
-  content: string
+/** 模型要求呼叫的工具（`input` 是解析好的參數；模型給的參數不是 JSON 時是空物件）。 */
+export interface ToolCall {
+  id: string
+  name: string
+  input: Record<string, unknown>
 }
+
+export interface ToolResult {
+  /** 對應的 ToolCall.id。 */
+  id: string
+  content: string
+  isError?: boolean
+}
+
+/** 給模型的工具說明；`parameters` 是 JSON Schema（object）。 */
+export interface ToolDef {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+/**
+ * 對話的一則訊息。`tool` 是工具的結果（OpenAI 是 `role: "tool"` 的訊息，Anthropic 是使用者訊息裡的 `tool_result`）；
+ * 助理的訊息可以帶 `toolCalls`（模型要求呼叫的工具）。
+ */
+export type ChatMessage =
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls?: readonly ToolCall[] }
+  | { role: 'tool'; results: readonly ToolResult[] }
 
 export interface ChatInput {
   /** 系統提示（角色、目前頁面的內容）。 */
   system?: string
   messages: readonly ChatMessage[]
+  /** 模型可以呼叫的工具（沒給就不送 `tools`）。 */
+  tools?: readonly ToolDef[]
+  /** `none`：有工具但這一輪不准呼叫（工具呼叫的輪數到了上限，要它直接回答）。 */
+  toolChoice?: 'auto' | 'none'
+}
+
+function openaiMessages(messages: readonly ChatMessage[]): unknown[] {
+  return messages.flatMap((m): unknown[] => {
+    if (m.role === 'tool') return m.results.map((r) => ({ role: 'tool', tool_call_id: r.id, content: r.content }))
+    if (m.role === 'assistant' && m.toolCalls?.length)
+      return [
+        {
+          role: 'assistant',
+          content: m.content || null,
+          tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input) } })),
+        },
+      ]
+    return [{ role: m.role, content: m.content }]
+  })
+}
+
+function anthropicMessages(messages: readonly ChatMessage[]): unknown[] {
+  return messages.map((m) => {
+    if (m.role === 'tool')
+      return { role: 'user', content: m.results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, content: r.content, ...(r.isError ? { is_error: true } : {}) })) }
+    if (m.role === 'assistant' && m.toolCalls?.length)
+      return {
+        role: 'assistant',
+        // 空白的 text 區塊會被拒絕
+        content: [...(m.content.trim() ? [{ type: 'text', text: m.content }] : []), ...m.toolCalls.map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.input }))],
+      }
+    return { role: m.role, content: m.content }
+  })
+}
+
+function toolFields(protocol: GenerativeProtocol, input: ChatInput): Record<string, unknown> {
+  if (!input.tools?.length) return {}
+  if (protocol === 'openai')
+    return {
+      tools: input.tools.map((d) => ({ type: 'function', function: { name: d.name, description: d.description, parameters: d.parameters } })),
+      ...(input.toolChoice === 'none' ? { tool_choice: 'none' } : {}),
+    }
+  return {
+    tools: input.tools.map((d) => ({ name: d.name, description: d.description, input_schema: d.parameters })),
+    ...(input.toolChoice === 'none' ? { tool_choice: { type: 'none' } } : {}),
+  }
 }
 
 /**
@@ -97,16 +168,17 @@ export const STREAM_IDLE_TIMEOUT_MS = 120_000
  * OpenAI 相容不送 `max_tokens`（選填；各家模型上限不一樣，讓伺服器用自己的預設）。
  */
 export function chatStreamRequest(t: GenerativeTarget, input: ChatInput, browser: boolean): AiRequest {
-  const messages = input.messages.map((m) => ({ role: m.role, content: m.content }))
   const system = input.system?.trim()
+  const tools = toolFields(t.protocol, input)
   if (t.protocol === 'openai') {
+    const messages = openaiMessages(input.messages)
     return {
       slot: 'generative',
       url: joinUrl(t.baseUrl, 'chat/completions'),
       method: 'POST',
       auth: 'bearer',
       headers: { accept: 'text/event-stream' },
-      body: JSON.stringify({ model: t.model, stream: true, messages: system ? [{ role: 'system', content: system }, ...messages] : messages }),
+      body: JSON.stringify({ model: t.model, stream: true, messages: system ? [{ role: 'system', content: system }, ...messages] : messages, ...tools }),
       timeoutMs: STREAM_IDLE_TIMEOUT_MS,
     }
   }
@@ -116,7 +188,14 @@ export function chatStreamRequest(t: GenerativeTarget, input: ChatInput, browser
     method: 'POST',
     auth: 'x-api-key',
     headers: { ...anthropicHeaders(browser), accept: 'text/event-stream' },
-    body: JSON.stringify({ model: t.model, max_tokens: ANTHROPIC_STREAM_MAX_TOKENS, stream: true, ...(system ? { system } : {}), messages }),
+    body: JSON.stringify({
+      model: t.model,
+      max_tokens: ANTHROPIC_STREAM_MAX_TOKENS,
+      stream: true,
+      ...(system ? { system } : {}),
+      messages: anthropicMessages(input.messages),
+      ...tools,
+    }),
     timeoutMs: STREAM_IDLE_TIMEOUT_MS,
   }
 }
@@ -138,10 +217,21 @@ export interface StreamDelta {
  * SSE 串流的解析器：把收到的原始文字一段一段餵進來（可能斷在一行的中間、一個字的中間由 Host 的解碼器處理），
  * 回傳這一段多出來的文字。兩種協定都是每個 `data:` 一行 JSON：
  * - OpenAI：`choices[0].delta.content`，最後是 `data: [DONE]`；`finish_reason: "length"` 是被截斷。
- * - Anthropic：`content_block_delta` 的 `text_delta`（思考、工具的 delta 不顯示）；`message_delta` 帶 `stop_reason`；`error` 事件。
+ *   工具呼叫在 `delta.tool_calls[]`（照 `index` 一段一段拼起來，`function.arguments` 是 JSON 字串的片段）。
+ * - Anthropic：`content_block_delta` 的 `text_delta`（思考的 delta 不顯示）；`message_delta` 帶 `stop_reason`；`error` 事件。
+ *   工具呼叫是 `content_block_start` 的 `tool_use` 區塊，參數是之後同一個 index 的 `input_json_delta`。
+ *
+ * 模型要求的工具呼叫在串流結束後用 `toolCalls()` 拿。
  */
-export function createStreamParser(protocol: GenerativeProtocol): { push(chunk: string): StreamDelta; end(): StreamDelta } {
+export function createStreamParser(protocol: GenerativeProtocol): { push(chunk: string): StreamDelta; end(): StreamDelta; toolCalls(): ToolCall[] } {
   let buffer = ''
+  /** index → 拼到一半的工具呼叫。 */
+  const calls = new Map<number, { id: string; name: string; args: string }>()
+  const call = (index: number) => {
+    let c = calls.get(index)
+    if (!c) calls.set(index, (c = { id: '', name: '', args: '' }))
+    return c
+  }
   const line = (raw: string, out: StreamDelta) => {
     const l = raw.replace(/\r$/, '')
     if (!l.startsWith('data:')) return
@@ -159,17 +249,31 @@ export function createStreamParser(protocol: GenerativeProtocol): { push(chunk: 
       return
     }
     if (protocol === 'openai') {
-      const choice = (j.choices as { delta?: { content?: unknown }; finish_reason?: unknown }[] | undefined)?.[0]
+      type DeltaCall = { index?: unknown; id?: unknown; function?: { name?: unknown; arguments?: unknown } }
+      const choice = (j.choices as { delta?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[] | undefined)?.[0]
       const c = choice?.delta?.content
       if (typeof c === 'string') out.text += c
       else if (Array.isArray(c)) out.text += c.map((p: { text?: unknown }) => (typeof p?.text === 'string' ? p.text : '')).join('')
+      const tc = choice?.delta?.tool_calls
+      if (Array.isArray(tc))
+        (tc as DeltaCall[]).forEach((d, i) => {
+          const x = call(typeof d?.index === 'number' ? d.index : i)
+          if (typeof d?.id === 'string' && d.id) x.id = d.id
+          if (typeof d?.function?.name === 'string') x.name += d.function.name
+          if (typeof d?.function?.arguments === 'string') x.args += d.function.arguments
+        })
       if (choice?.finish_reason === 'length') out.stop = 'length'
       else if (choice?.finish_reason === 'content_filter') out.stop = 'refusal'
       return
     }
-    if (j.type === 'content_block_delta') {
-      const d = j.delta as { type?: unknown; text?: unknown } | undefined
+    const index = typeof j.index === 'number' ? j.index : 0
+    if (j.type === 'content_block_start') {
+      const b = j.content_block as { type?: unknown; id?: unknown; name?: unknown } | undefined
+      if (b?.type === 'tool_use') Object.assign(call(index), { id: typeof b.id === 'string' ? b.id : '', name: typeof b.name === 'string' ? b.name : '' })
+    } else if (j.type === 'content_block_delta') {
+      const d = j.delta as { type?: unknown; text?: unknown; partial_json?: unknown } | undefined
       if (d?.type === 'text_delta' && typeof d.text === 'string') out.text += d.text
+      else if (d?.type === 'input_json_delta' && typeof d.partial_json === 'string' && calls.has(index)) call(index).args += d.partial_json
     } else if (j.type === 'message_delta') {
       const reason = (j.delta as { stop_reason?: unknown } | undefined)?.stop_reason
       if (reason === 'max_tokens') out.stop = 'length'
@@ -190,7 +294,37 @@ export function createStreamParser(protocol: GenerativeProtocol): { push(chunk: 
     },
     /** 串流結束：最後一行沒有換行結尾也要處理。 */
     end: () => drain(true),
+    toolCalls: () =>
+      [...calls.entries()]
+        .sort(([a], [b]) => a - b)
+        .filter(([, c]) => c.name)
+        .map(([i, c]) => ({ id: c.id || `call_${i}`, name: c.name, input: parseArgs(c.args) })),
   }
+}
+
+/** 工具的參數（JSON 字串）→ 物件；空的、壞掉的、不是物件的都當成空物件。 */
+function parseArgs(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>
+  if (typeof raw !== 'string' || !raw.trim()) return {}
+  const v = parse(raw)
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+}
+
+/** 不是串流的回應（伺服器不理 `stream: true`）裡的工具呼叫。 */
+export function parseToolCalls(protocol: GenerativeProtocol, body: string): ToolCall[] {
+  const j = parse(body) as Record<string, unknown> | null
+  if (!j) return []
+  if (protocol === 'openai') {
+    const calls = (j.choices as { message?: { tool_calls?: unknown } }[] | undefined)?.[0]?.message?.tool_calls
+    if (!Array.isArray(calls)) return []
+    return (calls as { id?: unknown; function?: { name?: unknown; arguments?: unknown } }[])
+      .filter((c) => typeof c?.function?.name === 'string' && c.function.name)
+      .map((c, i) => ({ id: typeof c.id === 'string' && c.id ? c.id : `call_${i}`, name: c.function!.name as string, input: parseArgs(c.function!.arguments) }))
+  }
+  const content = j.content as { type?: unknown; id?: unknown; name?: unknown; input?: unknown }[] | undefined
+  return (Array.isArray(content) ? content : [])
+    .filter((b) => b?.type === 'tool_use' && typeof b.name === 'string' && b.name)
+    .map((b, i) => ({ id: typeof b.id === 'string' && b.id ? b.id : `call_${i}`, name: b.name as string, input: parseArgs(b.input) }))
 }
 
 const parse = (body: string): unknown => {

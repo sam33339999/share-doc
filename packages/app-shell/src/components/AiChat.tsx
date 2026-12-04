@@ -10,17 +10,19 @@ import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/compo
 import { Tabs, TabsList, TabsTrigger } from '@share-doc/ui-kit/components/tabs'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Sparkles, Square, SquarePen, Trash2, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Globe, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
   attachOf, conversationsIn, currentChatId, deleteChat, globalSlot, loadChats, newChat, pageSlot, purgePageChats, quickSlot, renameChat, resetSlot,
   selectChat, sendChat, setAttach, stopChat, treeIsComplete, UNDO_MS, useAiChat, type AttachedPage, type ChatScope, type ChatSlot, type ChatTurn, type Conversation,
+  type SearchCall,
 } from '../ai/chat'
 import { gatherPageContext } from '../ai/context'
-import { connectionState, useAiConnection } from '../ai/hooks'
+import { connectionState, useAiConnection, useWebSearch } from '../ai/hooks'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { editorTarget, runCommand, useCommand } from '../commands'
+import { openSettings } from '../settings-nav'
 import { useHost } from '../host-context'
 import { matchShortcut, shortcutText } from '../shortcuts'
 import { useNav } from '../stores'
@@ -82,12 +84,20 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
     )
   }
   const streaming = turn.status === 'streaming'
+  const searching = !!turn.searches?.some((x) => x.status === 'running')
   return (
     <div className="group/turn min-w-0" data-testid="ai-turn" data-role="assistant" data-status={turn.status}>
+      {!!turn.searches?.length && (
+        <div className="mb-2 flex flex-col gap-1" data-testid="ai-searches">
+          {turn.searches.map((x) => (
+            <SearchItem key={x.id} search={x} />
+          ))}
+        </div>
+      )}
       {turn.content ? (
         <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" />
       ) : (
-        streaming && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
+        streaming && !searching && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
       )}
       {streaming && turn.content && <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-foreground/50 align-middle" aria-hidden />}
       {turn.status === 'stopped' && <div className="mt-1 text-xs text-muted-foreground">{t('ai.chat.stopped')}</div>}
@@ -134,6 +144,54 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
 }
 
 /** 這個位置目前的對話 ID（null 是空的新對話）和對話本身。 */
+const hostname = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+/** 回答中的一次網路搜尋：搜尋中、找到幾筆（點開列出來源）、失敗。 */
+function SearchItem({ search }: { search: SearchCall }) {
+  const t = useT()
+  const results = search.results ?? []
+  if (search.status === 'running')
+    return (
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="ai-search" data-status="running">
+        <Loader2 className="size-3.5 shrink-0 animate-spin" />
+        <span className="truncate">{t('ai.chat.searching', { query: search.query })}</span>
+      </div>
+    )
+  if (search.status === 'error')
+    return (
+      <div className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-testid="ai-search" data-status="error">
+        <TriangleAlert className="mt-px size-3.5 shrink-0" />
+        <span className="min-w-0 break-words">{t('ai.chat.searchFailed', { query: search.query, error: search.error ?? '' })}</span>
+      </div>
+    )
+  return (
+    <details className="group/search text-xs text-muted-foreground" data-testid="ai-search" data-status="done" data-count={results.length}>
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 hover:text-foreground">
+        <Search className="size-3.5 shrink-0" />
+        <span className="truncate">{t('ai.chat.searched', { query: search.query, count: results.length })}</span>
+        <ChevronDown className="size-3 shrink-0 transition-transform group-open/search:rotate-180" />
+      </summary>
+      {results.length > 0 && (
+        <ol className="mt-1 ml-5 flex flex-col gap-0.5" data-testid="ai-search-results">
+          {results.map((r, i) => (
+            <li key={`${i}:${r.url}`} className="min-w-0 truncate">
+              <a className="hover:underline" href={r.url} target="_blank" rel="noreferrer" title={r.url}>
+                <span className="text-foreground">{r.title}</span> <span>· {hostname(r.url)}</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
+    </details>
+  )
+}
+
 function useCurrent(slot: ChatSlot) {
   const id = useAiChat((s) => currentChatId(s, slot))
   const conv = useAiChat((s) => (id ? s.convs[id] : undefined))
@@ -174,6 +232,8 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
   const { id, conv, busy } = useCurrent(slot)
   const turns = conv?.turns ?? EMPTY
   const { state, conn } = useGenerativeReady()
+  const webSearch = useWebSearch()
+  const search = webSearch.target
   const [draft, setDraft] = useState(seed ?? '')
   const input = useRef<HTMLTextAreaElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -202,8 +262,8 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
     if (!text || busy || state !== 'ready') return
     setDraft('')
     stick.current = true
-    void sendChat(slot, text, { host, target: conn, page: getPage })
-  }, [draft, busy, state, slot, host, conn, getPage])
+    void sendChat(slot, text, { host, target: conn, page: getPage, search })
+  }, [draft, busy, state, slot, host, conn, getPage, search])
 
   return (
     <div className={cn('flex min-h-0 flex-col', className)} data-testid="ai-conversation" data-conversation={id ?? ''}>
@@ -269,8 +329,23 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
               </Button>
             )}
           </div>
-          <div className="mt-1.5 truncate text-[11px] text-muted-foreground" data-testid="ai-model">
-            {conn.model}
+          <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span className="truncate" data-testid="ai-model">
+              {conn.model}
+            </span>
+            {webSearch.enabled && (
+              <button
+                type="button"
+                className={cn('flex shrink-0 items-center gap-1 hover:text-foreground', !search && 'text-amber-700 dark:text-amber-400')}
+                onClick={() => openSettings('ai', 'webSearch')}
+                title={search ? t('ai.chat.webSearchOn', { engine: t(`ai.search.engines.${search.engine}`) }) : t('ai.chat.webSearchSetup')}
+                data-testid="ai-web-search"
+                data-ready={!!search}
+              >
+                <Globe className="size-3" />
+                {search ? t(`ai.search.engines.${search.engine}`) : t('ai.chat.webSearchNotReady')}
+              </button>
+            )}
           </div>
           {turns.length === 0 && belowEmpty}
         </div>

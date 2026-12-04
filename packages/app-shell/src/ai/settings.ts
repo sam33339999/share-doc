@@ -3,6 +3,7 @@
 // 生成模型存成「連線清單＋預設那一組」，介面目前只做一組；之後要加第二組（例如本機 Ollama 加一組雲端）不用搬資料。
 import { create } from 'zustand'
 import { DEFAULT_BASE_URL, SUGGESTED_MODEL, type GenerativeProtocol } from './protocols'
+import { DEFAULT_SEARCH_RESULTS, MAX_SEARCH_RESULTS, SEARCH_BASE_URL, SEARCH_ENGINES, type SearchEngine, type SearchTarget } from './search'
 
 export interface GenerativeConnection {
   id: string
@@ -17,9 +18,20 @@ export interface DecisionConnection {
   model: string
 }
 
+/** 網路搜尋：AI 對話可以呼叫 `web_search` 工具。每個引擎各自記住 Base URL（key 也是各自一組），換來換去不用重填。 */
+export interface SearchConfig {
+  /** 讓 AI 對話可以搜尋網路（模型自己決定要不要搜）。 */
+  enabled: boolean
+  engine: SearchEngine
+  baseUrls: Record<SearchEngine, string>
+  /** 每次搜尋拿幾筆結果（1–20）。 */
+  maxResults: number
+}
+
 export interface AiConfig {
   generative: { connections: GenerativeConnection[]; defaultId: string }
   decision: DecisionConnection
+  search: SearchConfig
 }
 
 const KEY = 'sd:ai'
@@ -28,13 +40,29 @@ export function defaultAiConfig(): AiConfig {
   return {
     generative: { connections: [{ id: 'default', protocol: 'openai', baseUrl: DEFAULT_BASE_URL.openai, model: SUGGESTED_MODEL.openai }], defaultId: 'default' },
     decision: { provider: 'jev', baseUrl: DEFAULT_BASE_URL.jev, model: SUGGESTED_MODEL.jev },
+    search: { enabled: false, engine: 'tavily', baseUrls: { ...SEARCH_BASE_URL }, maxResults: DEFAULT_SEARCH_RESULTS },
+  }
+}
+
+const isEngine = (v: unknown): v is SearchEngine => (SEARCH_ENGINES as readonly unknown[]).includes(v)
+
+function normalizeSearch(raw: unknown): SearchConfig {
+  const d = defaultAiConfig().search
+  const r = (raw ?? {}) as Partial<Record<keyof SearchConfig, unknown>>
+  const urls = (r.baseUrls ?? {}) as Partial<Record<SearchEngine, unknown>>
+  const n = typeof r.maxResults === 'number' && Number.isFinite(r.maxResults) ? Math.round(r.maxResults) : d.maxResults
+  return {
+    enabled: r.enabled === true,
+    engine: isEngine(r.engine) ? r.engine : d.engine,
+    baseUrls: Object.fromEntries(SEARCH_ENGINES.map((e) => [e, typeof urls[e] === 'string' ? (urls[e] as string) : d.baseUrls[e]])) as Record<SearchEngine, string>,
+    maxResults: Math.max(1, Math.min(MAX_SEARCH_RESULTS, n)),
   }
 }
 
 /** 讀進來的設定（壞掉、缺欄位的補上預設值）。 */
 export function normalizeAiConfig(raw: unknown): AiConfig {
   const d = defaultAiConfig()
-  const r = (raw ?? {}) as { generative?: { connections?: unknown; defaultId?: unknown }; decision?: Partial<DecisionConnection> }
+  const r = (raw ?? {}) as { generative?: { connections?: unknown; defaultId?: unknown }; decision?: Partial<DecisionConnection>; search?: unknown }
   const conns = Array.isArray(r.generative?.connections)
     ? (r.generative.connections as Partial<GenerativeConnection>[])
         .filter((c) => c && typeof c.id === 'string' && (c.protocol === 'openai' || c.protocol === 'anthropic'))
@@ -49,6 +77,7 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
       baseUrl: typeof r.decision?.baseUrl === 'string' && r.decision.baseUrl.trim() ? r.decision.baseUrl : d.decision.baseUrl,
       model: typeof r.decision?.model === 'string' && r.decision.model.trim() ? r.decision.model : d.decision.model,
     },
+    search: normalizeSearch(r.search),
   }
 }
 
@@ -72,6 +101,8 @@ interface AiSettingsState extends AiConfig {
   /** 改預設的那組生成模型連線。 */
   setGenerative(patch: Partial<Omit<GenerativeConnection, 'id'>>): void
   setDecision(patch: Partial<Omit<DecisionConnection, 'provider'>>): void
+  /** 改搜尋的設定；`baseUrl` 改的是目前選的引擎的位址。 */
+  setSearch(patch: Partial<Omit<SearchConfig, 'baseUrls'>> & { baseUrl?: string }): void
 }
 
 export const useAiSettings = create<AiSettingsState>((set, get) => {
@@ -82,18 +113,24 @@ export const useAiSettings = create<AiSettingsState>((set, get) => {
   return {
     ...load(),
     setGenerative(patch) {
-      const { generative, decision } = get()
+      const { generative, decision, search } = get()
       const connections = generative.connections.map((c) => {
         if (c.id !== generative.defaultId) return c
         const switched = patch.protocol ? switchProtocol(c, patch.protocol) : c
         const { protocol: _p, ...rest } = patch
         return { ...switched, ...rest }
       })
-      save({ generative: { ...generative, connections }, decision })
+      save({ generative: { ...generative, connections }, decision, search })
     },
     setDecision(patch) {
-      const { generative, decision } = get()
-      save({ generative, decision: { ...decision, ...patch } })
+      const { generative, decision, search } = get()
+      save({ generative, decision: { ...decision, ...patch }, search })
+    },
+    setSearch({ baseUrl, ...patch }) {
+      const { generative, decision, search } = get()
+      const next = { ...search, ...patch }
+      if (baseUrl !== undefined) next.baseUrls = { ...search.baseUrls, [next.engine]: baseUrl }
+      save({ generative, decision, search: normalizeSearch(next) })
     },
   }
 })
@@ -101,4 +138,9 @@ export const useAiSettings = create<AiSettingsState>((set, get) => {
 /** 預設的那組生成模型連線。 */
 export function defaultGenerative(c: Pick<AiConfig, 'generative'>): GenerativeConnection {
   return c.generative.connections.find((x) => x.id === c.generative.defaultId) ?? c.generative.connections[0]!
+}
+
+/** 目前選的搜尋引擎（引擎、位址、筆數）。 */
+export function searchTarget(c: Pick<AiConfig, 'search'>): SearchTarget {
+  return { engine: c.search.engine, baseUrl: c.search.baseUrls[c.search.engine], maxResults: c.search.maxResults }
 }

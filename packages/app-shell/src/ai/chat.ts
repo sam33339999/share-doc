@@ -7,9 +7,10 @@
 // - 開多個視窗時共用同一個 IndexedDB，寫入後用 BroadcastChannel 通知其他視窗重讀。同一段對話兩邊同時寫：後寫的蓋掉先寫的。
 import type { Host, SyncStatus } from '@share-doc/host-api'
 import { create } from 'zustand'
-import { streamChat } from './client'
-import { systemPrompt, type PageContext } from './context'
-import type { ChatMessage, ChatStop, GenerativeTarget } from './protocols'
+import { chatWithTools, webSearch, type ToolHandler } from './client'
+import { systemPrompt, WEB_SEARCH_TOOL, type PageContext } from './context'
+import type { ChatMessage, ChatStop, GenerativeTarget, ToolCall } from './protocols'
+import { formatSearchResults, type SearchResult, type SearchTarget } from './search'
 
 /** 使用者的回合送出時附了哪一頁。存標題是因為頁面之後可能改名或刪掉。 */
 export interface Attached {
@@ -29,6 +30,17 @@ export interface ChatTurn {
   stop?: ChatStop
   /** 只有使用者的回合有：送出時附上的頁面（沒附就沒有）。 */
   attached?: Attached
+  /** 只有助理的回合有：這次回答搜尋了什麼（模型呼叫 web_search 工具）。 */
+  searches?: SearchCall[]
+}
+
+/** 回答中的一次網路搜尋。結果只存標題和網址（畫面上列出來源）；交給模型的內容不存。 */
+export interface SearchCall {
+  id: string
+  query: string
+  status: 'running' | 'done' | 'error'
+  results?: { title: string; url: string }[]
+  error?: string
 }
 
 export type ChatScope = 'global' | 'page'
@@ -348,9 +360,35 @@ const patchConv = (id: string, f: (c: Conversation) => Conversation) =>
 const patchTurn = (id: string, turnId: string, f: (t: ChatTurn) => ChatTurn) =>
   patchConv(id, (c) => ({ ...c, turns: c.turns.map((t) => (t.id === turnId ? f(t) : t)) }))
 
-/** 要送給模型的歷史：有內容的回合（失敗、被清空的助理回合不送）。 */
-export function historyOf(turns: readonly ChatTurn[]): ChatMessage[] {
+/** 要送給模型的歷史：有內容的回合（失敗、被清空的助理回合不送）。之前的回答搜尋過什麼不送（回答裡已經引用了來源）。 */
+export function historyOf(turns: readonly ChatTurn[]): (ChatMessage & { role: 'user' | 'assistant' })[] {
   return turns.filter((t) => t.content.trim()).map((t) => ({ role: t.role, content: t.content }))
+}
+
+const today = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** `web_search` 工具：用設定的搜尋引擎搜尋。`onResults` 拿到每次搜尋的結果（畫面上列出來源）。 */
+export function webSearchTool(host: Host, target: SearchTarget, onResults?: (callId: string, results: SearchResult[]) => void): ToolHandler {
+  return {
+    def: {
+      name: WEB_SEARCH_TOOL,
+      description: 'Search the web. Returns the top results with title, URL, date and a relevant excerpt.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string', description: 'The search query (keywords or a short question).' } },
+        required: ['query'],
+      },
+    },
+    run: async (input, { call }) => {
+      const query = typeof input.query === 'string' ? input.query : ''
+      const results = await webSearch(host, target, query)
+      onResults?.(call.id, results)
+      return formatSearchResults(query, results)
+    },
+  }
 }
 
 /** 要附上的頁面：內容和頁面的節點 ID。 */
@@ -361,6 +399,8 @@ export interface SendOptions {
   target: GenerativeTarget
   /** 送出的當下才讀要附上的頁面（最新的內容）；不附就不給或回傳 null。 */
   page?: () => Promise<AttachedPage | null> | AttachedPage | null
+  /** 可以搜尋網路時的搜尋引擎（模型自己決定要不要搜）；沒給就不提供工具。 */
+  search?: SearchTarget | null
 }
 
 const controllers = new Map<string, AbortController>()
@@ -416,11 +456,28 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
       // 使用者的回合先存起來（回答中 App 被關掉，下次還看得到問了什麼）
       await save(id)
     }
-    const r = await streamChat(
+    const search = opts.search ?? null
+    const found = new Map<string, SearchResult[]>()
+    const tools = search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : []
+    const onTool = (call: ToolCall, result?: { content: string; isError: boolean }) => {
+      if (call.name !== WEB_SEARCH_TOOL) return
+      const query = typeof call.input.query === 'string' ? call.input.query : ''
+      patchTurn(id, reply.id, (t) => {
+        const list = t.searches ?? []
+        if (!result) return { ...t, searches: [...list, { id: call.id, query, status: 'running' }] }
+        const done: SearchCall = result.isError
+          ? { id: call.id, query, status: 'error', error: result.content.replace(/^Error: /, '') }
+          : { id: call.id, query, status: 'done', results: (found.get(call.id) ?? []).map((x) => ({ title: x.title, url: x.url })) }
+        return { ...t, searches: list.map((x) => (x.id === call.id ? done : x)) }
+      })
+    }
+    const r = await chatWithTools(
       opts.host,
       opts.target,
-      { system: systemPrompt(page), messages: [...historyOf(before), { role: 'user', content }] },
+      { system: systemPrompt(page, search ? { search: { today: today() } } : {}), messages: [...historyOf(before), { role: 'user', content }] },
+      tools,
       (delta) => patchTurn(id, reply.id, (t) => ({ ...t, content: t.content + delta })),
+      onTool,
       ctrl.signal,
     )
     patchTurn(id, reply.id, (t) => ({ ...t, status: r.aborted ? 'stopped' : 'done', stop: r.stop }))

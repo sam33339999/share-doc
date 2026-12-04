@@ -55,7 +55,7 @@ export const COMMANDS = [
   { id: 'openInWindow', group: 'page', keywords: 'open new window tab' },
   { id: 'trashPage', group: 'page', keywords: 'delete trash remove page' },
   { id: 'settings', group: 'workspace', keywords: 'settings preferences display name cursor color about' },
-  { id: 'aiSettings', group: 'workspace', keywords: 'ai llm openai anthropic claude model api key jev settings' },
+  { id: 'aiSettings', group: 'workspace', keywords: 'ai llm openai anthropic claude model api key jev settings web search exa tavily searxng deepseek' },
   { id: 'labelSettings', group: 'workspace', keywords: 'labels tags classify classification categories settings' },
   { id: 'sync', group: 'workspace', keywords: 'sync relay server account login' },
   { id: 'themeLight', group: 'workspace', keywords: 'theme light appearance' },

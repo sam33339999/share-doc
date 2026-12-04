@@ -144,7 +144,7 @@ describe('串流的對話', () => {
   it('streamChat：文字一段一段出來；錯誤的狀態碼丟出訊息；串流裡的錯誤也是', async () => {
     const got: string[] = []
     const r = await streamChat(hostWith(async (_req, onChunk) => (onChunk(sse('a', 'b')), { status: 200, body: '' })), openai, { messages: [{ role: 'user', content: 'hi' }] }, (t) => got.push(t))
-    expect(r).toEqual({ aborted: false, stop: undefined })
+    expect(r).toEqual({ aborted: false, stop: undefined, toolCalls: [] })
     expect(got.join('')).toBe('ab')
     await expect(streamChat(hostWith(async () => ({ status: 429, body: '{"error":{"message":"slow down"}}' })), openai, { messages: [] }, () => {})).rejects.toThrow('HTTP 429：slow down')
     await expect(

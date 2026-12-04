@@ -1,7 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AI_ABORTED, NOT_AUTHORIZED, nextAiConnection, performAiRequest, performAiStream, validateAiRequest } from '../src/ai'
+import { AI_ABORTED, AI_SLOTS, aiKeyName, isAiSlot, NOT_AUTHORIZED, nextAiConnection, performAiRequest, performAiStream, searchSlot, validateAiRequest } from '../src/ai'
 
 const ok = (body = '{}', status = 200) => vi.fn(async () => new Response(body, { status }))
+
+describe('連線的種類', () => {
+  it('每個搜尋引擎各自一組 key', () => {
+    expect(AI_SLOTS).toEqual(['generative', 'decision', 'search-exa', 'search-tavily', 'search-searxng', 'search-deepseek'])
+    expect(isAiSlot(searchSlot('searxng'))).toBe(true)
+    expect(isAiSlot('search-google')).toBe(false)
+    expect(isAiSlot('search')).toBe(false)
+    expect(aiKeyName('search-exa')).toBe('ai-key:search-exa')
+    expect(() => validateAiRequest({ slot: 'search-tavily', url: 'https://api.tavily.com/search', method: 'POST', auth: 'bearer' })).not.toThrow()
+  })
+})
 
 describe('AI 請求', () => {
   it('Bearer：key 放進 Authorization；有 body 時補上 content-type', async () => {

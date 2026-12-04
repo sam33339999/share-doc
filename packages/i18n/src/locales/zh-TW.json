@@ -342,7 +342,8 @@
       "people": "人員",
       "labels": "分類",
       "generative": "生成模型",
-      "decision": "決策模型"
+      "decision": "決策模型",
+      "webSearch": "網路搜尋"
     }
   },
   "presence": {
@@ -968,7 +969,13 @@
       "today": "今天 {{time}}",
       "yesterday": "昨天",
       "answering": "回答中",
-      "emptyGlobal": "問任何問題。這段對話不屬於哪一頁，切換文章也不會換掉；要針對目前打開的頁面，勾選下面的「附上目前頁面」。"
+      "emptyGlobal": "問任何問題。這段對話不屬於哪一頁，切換文章也不會換掉；要針對目前打開的頁面，勾選下面的「附上目前頁面」。",
+      "searching": "正在搜尋「{{query}}」…",
+      "searched": "搜尋了「{{query}}」：{{count}} 筆結果",
+      "searchFailed": "搜尋「{{query}}」失敗：{{error}}",
+      "webSearchOn": "網路搜尋：{{engine}}（模型需要時會自己搜尋）",
+      "webSearchSetup": "網路搜尋還沒設定好：到設定填好搜尋引擎的 Base URL、key，並按「儲存連線」",
+      "webSearchNotReady": "網路搜尋沒設定好"
     },
     "chats": {
       "title": "AI 對話",
@@ -977,6 +984,29 @@
       "deleteAllTitle": "刪除全部 AI 對話？",
       "deleteAllConfirm": "這台裝置上所有工作區的 {{count}} 段 AI 對話都會刪掉，刪除後無法復原。",
       "deletedAll": "已刪除 {{count}} 段 AI 對話"
+    },
+    "search": {
+      "hint": "讓 AI 對話可以搜尋網路：模型覺得需要最新或不確定的資料時，會自己呼叫搜尋工具，再根據結果回答並附上來源。生成模型要支援工具呼叫（function calling）。",
+      "enable": "讓 AI 可以搜尋網路",
+      "enableHint": "打開後，問題會交給模型自己決定要不要搜尋；搜尋的關鍵字會送到下面選的搜尋引擎。",
+      "engine": "搜尋引擎",
+      "engines": {
+        "exa": "Exa",
+        "tavily": "Tavily",
+        "searxng": "SearXNG",
+        "deepseek": "DeepSeek Search"
+      },
+      "engineHints": {
+        "exa": "到 dashboard.exa.ai 申請 API key。",
+        "tavily": "到 app.tavily.com 申請 API key（tvly- 開頭）。",
+        "searxng": "自己架設的 SearXNG：Base URL 填實例的位址，settings.yml 的 search.formats 要加上 json。通常不需要 key。",
+        "deepseek": "用 DeepSeek 的 API key（platform.deepseek.com），走 DeepSeek 的 Search API。"
+      },
+      "maxResults": "每次搜尋的結果數",
+      "maxResultsHint": "1–{{max}} 筆。越多模型看到的資料越多，也越花 token。",
+      "testOk": "連線成功：找到 {{count}} 筆，第一筆是「{{title}}」",
+      "testEmpty": "連線成功，但這次沒有搜尋結果。",
+      "corsHint": "Web 版從瀏覽器直接連線：搜尋引擎不允許跨來源（CORS）的話會連不上，請改用桌面版或自架的 SearXNG。"
     }
   },
   "classify": {
