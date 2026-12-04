@@ -13,6 +13,7 @@ import { Input } from '@share-doc/ui-kit/components/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/components/popover'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { showLabel } from '../label-filter'
 import { useLabelCounts, useLabels } from '../labels'
 import { useWorkspace } from '../workspace-context'
 import { SuggestLabels } from './SuggestLabels'
@@ -110,9 +111,15 @@ function LabelRow({ label: l, count, first, last, readOnly }: { label: Label; co
           onCommit={(name) => updateLabel(doc, l.id, { name })}
           data-testid="labels-name"
         />
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums" data-testid="labels-count">
+        <button
+          type="button"
+          className="shrink-0 text-xs text-muted-foreground tabular-nums underline-offset-2 hover:text-foreground hover:underline"
+          title={t('labels.filter.show', { name: l.name })}
+          onClick={() => showLabel(l.id)}
+          data-testid="labels-count"
+        >
           {t('labels.count', { count })}
-        </span>
+        </button>
         {!readOnly && (
           <>
             <Button variant="ghost" size="icon-sm" disabled={first} aria-label={t('labels.moveUp')} onClick={() => moveLabel(doc, l.id, -1)}>

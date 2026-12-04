@@ -40,6 +40,22 @@ test('筆記的標籤：建立、貼上、拿掉；每個模式都看得到；�
     await expect(page.getByTestId('note-labels').getByTestId('note-label'), m).toHaveText(['工作'])
   }
 
+  // 側欄：這篇後面有標籤的色點；點筆記上的標籤，側欄改成列出貼著它的筆記
+  const tree = page.locator('[data-testid="tree-item"]')
+  await expect(tree.filter({ hasText: '週會' }).locator('[data-testid="tree-label-dots"] [data-label="工作"]')).toHaveCount(1)
+  await expect(tree.filter({ hasText: '開始使用' }).getByTestId('tree-label-dots')).toHaveCount(0)
+  await chips.first().getByTestId('note-label-show').click()
+  await expect(page.getByTestId('label-note')).toHaveText(['週會'])
+  await expect(page.getByTestId('label-filter-button')).toContainText('工作')
+  await expect(page.getByTestId('label-filter-button')).toContainText('1 篇')
+  await expect(tree).toHaveCount(0)
+  // 從選單換一個沒有筆記的標籤；取消篩選回到整棵樹
+  await page.getByTestId('label-filter-button').click()
+  await page.locator('[data-testid="label-filter-option"][data-label="生活"]').click()
+  await expect(page.getByTestId('label-notes-empty')).toContainText('生活')
+  await page.getByTestId('label-filter-clear').click()
+  await expect(tree.filter({ hasText: '開始使用' })).toBeVisible()
+
   // 設定「工作區 › 分類」：改名、寫說明
   await page.getByTestId('open-settings').click()
   const settings = page.getByTestId('settings-dialog')
@@ -62,6 +78,18 @@ test('筆記的標籤：建立、貼上、拿掉；每個模式都看得到；�
   await expect(items.nth(1).getByTestId('labels-name')).toHaveValue('生活')
   await items.nth(1).getByTestId('labels-delete').click()
   await expect(items).toHaveCount(2)
+  // 點標籤的篇數：關掉設定，側欄列出貼著它的筆記；清單裡點了就打開
+  await expect(items.nth(0).getByTestId('labels-count')).toHaveText('1 篇')
+  await items.nth(0).getByTestId('labels-count').click()
+  await expect(settings).toBeHidden()
+  await page.getByTestId('label-note').click()
+  await expect(chips).toHaveText(['公司'])
+  // 拿掉標籤，清單跟著空了
+  await chips.first().getByTestId('note-label-remove').click()
+  await expect(page.getByTestId('label-notes-empty')).toBeVisible()
+  await page.getByTestId('label-filter-clear').click()
+  await bar.getByTestId('note-label-add').click()
+  await menu.locator('[data-testid="note-label-option"][data-label="公司"]').click()
   await page.keyboard.press('Escape')
   await expect(chips).toHaveText(['公司'])
 

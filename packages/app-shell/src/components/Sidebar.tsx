@@ -11,6 +11,7 @@ import { useNav } from '../stores'
 import { TASKS_PAGE } from '../tasks'
 import { useWorkspace } from '../workspace-context'
 import { openPalette } from './CommandPalette'
+import { LabelFilterBar, LabelNotes, useActiveLabel } from './LabelFilter'
 import { NotificationsButton } from './Notifications'
 import { openShortcuts } from './ShortcutsDialog'
 import { SettingsButton } from './SettingsDialog'
@@ -95,6 +96,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const { info } = useWorkspace()
   const readOnly = useReadOnly()
   const { collapsed, width, toggle } = useSidebar()
+  const activeLabel = useActiveLabel()
   useToggleShortcut()
   useCommand('switcher', () => setSwitcherOpen(true))
   useCommand('search', () => setSearchOpen(true))
@@ -182,9 +184,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
           <ListTodo />
         </IconButton>
       </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <TreeView />
-      </ScrollArea>
+      <LabelFilterBar />
+      {/* 依標籤篩選時，檔案樹換成貼著那個標籤的筆記清單 */}
+      <ScrollArea className="min-h-0 flex-1">{activeLabel ? <LabelNotes labelId={activeLabel.id} name={activeLabel.name} /> : <TreeView />}</ScrollArea>
       <TrashSection />
       <div className="flex flex-wrap items-center gap-1 border-t p-2">
         <SettingsButton />

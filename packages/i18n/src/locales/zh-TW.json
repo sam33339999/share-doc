@@ -910,7 +910,14 @@
       "alsoAuto": "以後寫的筆記也自動分類",
       "alsoAutoHint": "寫完停下來一會兒就會自動貼上標籤；筆記的標題和內容會送到 {{url}} 做判斷（端對端加密的工作區也一樣）。之後可以在這一頁的「自動分類筆記」關掉。"
     },
-    "count": "{{count}} 篇"
+    "count": "{{count}} 篇",
+    "filter": {
+      "button": "依標籤篩選",
+      "clear": "取消篩選，回到全部頁面",
+      "showing": "貼著「{{name}}」的筆記",
+      "empty": "沒有筆記貼著「{{name}}」。",
+      "show": "在側欄列出貼著「{{name}}」的筆記"
+    }
   },
   "ai": {
     "generativeHint": "產生文字的模型（改寫、摘要、問答）。可以是自己架設的伺服器（Ollama、vLLM、LiteLLM…），只要相容 OpenAI 或 Anthropic 的 API。",

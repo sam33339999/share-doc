@@ -910,7 +910,14 @@
       "alsoAuto": "Also label notes I write from now on",
       "alsoAutoHint": "Notes get labeled shortly after you stop writing; their titles and content are sent to {{url}} (this also applies to end-to-end encrypted workspaces). You can turn this off under “Label notes automatically” on this page."
     },
-    "count": "{{count}} notes"
+    "count": "{{count}} notes",
+    "filter": {
+      "button": "Filter by label",
+      "clear": "Clear filter and show all pages",
+      "showing": "Notes labeled “{{name}}”",
+      "empty": "No notes are labeled “{{name}}”.",
+      "show": "List notes labeled “{{name}}” in the sidebar"
+    }
   },
   "ai": {
     "generativeHint": "A model that writes text (rewrite, summarize, answer). It can be your own server (Ollama, vLLM, LiteLLM…) as long as it speaks the OpenAI or Anthropic API.",

@@ -188,6 +188,21 @@ export function nodesWithLabel(doc: Y.Doc, labelId: string): string[] {
   return out
 }
 
+/** 每個節點貼著哪些標籤（節點 ID → 標籤 ID；沒貼的節點不在裡面）。側欄的色點用：一次掃完，不要每個節點各掃一次。 */
+export function labelsByNode(doc: Y.Doc): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  nodesMap(doc).forEach((m, id) => {
+    if (!(m instanceof Y.Map)) return
+    for (const key of m.keys()) {
+      if (!key.startsWith(LABEL_KEY)) continue
+      const list = out.get(id)
+      if (list) list.push(key.slice(LABEL_KEY.length))
+      else out.set(id, [key.slice(LABEL_KEY.length)])
+    }
+  })
+  return out
+}
+
 // ── 自動分類 ──
 
 /** 送給決策模型的「都不符合」選項（固定的鍵，不會跟標籤 ID 撞到：標籤 ID 是 UUID）。 */

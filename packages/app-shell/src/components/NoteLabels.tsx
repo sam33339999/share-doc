@@ -13,6 +13,7 @@ import { useDecisionReady } from '../ai/hooks'
 import { useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
 import { useState } from 'react'
+import { showLabel } from '../label-filter'
 import { useLabels, useNodeLabels } from '../labels'
 import { openSettings } from '../settings-nav'
 import { useWorkspace } from '../workspace-context'
@@ -33,7 +34,9 @@ export function NoteLabels({ nodeId }: { nodeId: string }) {
       {attached.map((l) => (
         <span key={l.id} className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${optionClass(l.color)}`} data-testid="note-label" data-label={l.name}>
           {mine.labels.get(l.id) === 'auto' && <Sparkles className="size-3 opacity-70" aria-label={t('labels.autoApplied')} data-testid="note-label-auto" />}
-          {l.name}
+          <button type="button" className="rounded hover:underline" title={t('labels.filter.show', { name: l.name })} onClick={() => showLabel(l.id)} data-testid="note-label-show">
+            {l.name}
+          </button>
           {!readOnly && (
             <button
               type="button"

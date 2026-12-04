@@ -9,6 +9,8 @@ import { externalLink, formatRoute } from '@share-doc/host-api'
 import { createContext, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react'
 import { toast } from 'sonner'
 import { useHost } from '../host-context'
+import { dotClass } from '../label-filter'
+import { useLabelDots } from '../labels'
 import { useNav } from '../stores'
 import { useWorkspace, useWorkspaceDoc } from '../workspace-context'
 import { ShareDialog } from './ShareDialog'
@@ -100,6 +102,35 @@ class ChildrenStore {
   }
 }
 const ChildrenCtx = createContext<ChildrenStore | null>(null)
+
+/** 每個節點的標籤色點（useLabelDots 的字串）：項目只在自己的色點變了的時候重畫。 */
+class DotsStore {
+  map: Record<string, string> = {}
+  listeners = new Set<() => void>()
+  subscribe = (cb: () => void) => {
+    this.listeners.add(cb)
+    return () => void this.listeners.delete(cb)
+  }
+  emit() {
+    for (const l of this.listeners) l()
+  }
+}
+const DotsCtx = createContext<DotsStore | null>(null)
+
+/** 標題後面的色點：這一頁貼著哪些標籤（滑過去看得到名稱）。 */
+function LabelDots({ id }: { id: string }) {
+  const store = useContext(DotsCtx)!
+  const raw = useSyncExternalStore(store.subscribe, () => store.map[id] ?? '')
+  if (!raw) return null
+  const dots = JSON.parse(raw) as [string, string][]
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-0.5 pl-1" title={dots.map(([, name]) => name).join('、')} data-testid="tree-label-dots">
+      {dots.map(([color, name]) => (
+        <span key={name} className={cn('size-2 rounded-full', dotClass(color))} data-label={name} />
+      ))}
+    </span>
+  )
+}
 
 function useChildren(id: string): TreeNode[] {
   const store = useContext(ChildrenCtx)!
@@ -202,6 +233,7 @@ const TreeItem = memo(function TreeItem({ node, depth }: { node: TreeNode; depth
             ) : (
               <span className={cn('sd-tree-title truncate', !node.title && 'text-muted-foreground')}>{label}</span>
             )}
+            {!isFolder && !isRenaming && <LabelDots id={node.id} />}
           </div>
   )
   return (
@@ -275,6 +307,10 @@ export function TreeView() {
   store.map = byParent
   useLayoutEffect(() => store.emit(), [store, byParent])
   const roots = byParent.get('') ?? EMPTY
+  const [dotsStore] = useState(() => new DotsStore())
+  const dots = useLabelDots(doc)
+  dotsStore.map = dots
+  useLayoutEffect(() => dotsStore.emit(), [dotsStore, dots])
   const [over, setOver] = useState(false)
   const readOnly = useReadOnly()
   return (
@@ -297,6 +333,7 @@ export function TreeView() {
         <p className="px-3 py-2 text-xs text-muted-foreground">{t('tree.empty')}</p>
       ) : (
         <ChildrenCtx.Provider value={store}>
+        <DotsCtx.Provider value={dotsStore}>
         <ul role="tree" aria-label={t('tree.label')} data-region="tree" className="px-1">
           {roots.map((n, i) => (
             <Fragment key={n.id}>
@@ -308,6 +345,7 @@ export function TreeView() {
             </Fragment>
           ))}
         </ul>
+        </DotsCtx.Provider>
         </ChildrenCtx.Provider>
       )}
     </div>

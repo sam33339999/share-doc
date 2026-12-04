@@ -1,5 +1,5 @@
 // 標籤的 React hooks：工作區的標籤清單、某篇筆記貼著的標籤、分類設定。資料結構見 packages/model/src/labels.ts。
-import { isInTrash, labelsMap, nodesMap, nodesWithLabel, readClassifySettings, readLabels, readNodeLabels, readTree, type ClassifySettings, type Label, type NodeLabels } from '@share-doc/model'
+import { isInTrash, labelsByNode, labelsMap, nodesMap, nodesWithLabel, readClassifySettings, readLabels, readNodeLabels, readTree, type ClassifySettings, type Label, type NodeLabels } from '@share-doc/model'
 import { useEffect, useMemo, useState } from 'react'
 import type * as Y from 'yjs'
 
@@ -64,6 +64,33 @@ export function useLabelCounts(doc: Y.Doc): Record<string, number> {
     () => {
       const tree = readTree(doc)
       return Object.fromEntries(labels.map((l) => [l.id, nodesWithLabel(doc, l.id).filter((id) => !isInTrash(tree, id)).length]))
+    },
+    (v) => JSON.stringify(v),
+    (cb) => {
+      const m = nodesMap(doc)
+      m.observeDeep(cb)
+      return () => m.unobserveDeep(cb)
+    },
+    [labels],
+  )
+}
+
+/**
+ * 側欄的色點：節點 ID → 這個節點貼著的標籤（照標籤清單的順序），編成一個字串（`[[顏色, 名稱], …]` 的 JSON）。
+ * 用字串是為了讓檔案樹的項目可以直接比較：內容沒變就不重畫。
+ */
+export function useLabelDots(doc: Y.Doc): Record<string, string> {
+  const labels = useLabels(doc)
+  return useDerived(
+    doc,
+    () => {
+      const out: Record<string, string> = {}
+      if (!labels.length) return out
+      for (const [id, ids] of labelsByNode(doc)) {
+        const mine = labels.filter((l) => ids.includes(l.id)).map((l) => [l.color, l.name])
+        if (mine.length) out[id] = JSON.stringify(mine)
+      }
+      return out
     },
     (v) => JSON.stringify(v),
     (cb) => {

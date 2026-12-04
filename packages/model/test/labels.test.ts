@@ -160,3 +160,21 @@ describe('同時貼標籤', () => {
     }
   })
 })
+
+describe('labelsByNode', () => {
+  it('每個節點貼著的標籤；沒貼的不在裡面；建議和拿掉過的不算', async () => {
+    const { labelsByNode, addLabel, addNodeLabel, createNode, dismissSuggestion } = await import('../src')
+    const Y = await import('yjs')
+    const ws = new Y.Doc()
+    const a = createNode(ws, { kind: 'note', title: 'a' })
+    const b = createNode(ws, { kind: 'note', title: 'b' })
+    const work = addLabel(ws, { name: '工作' })
+    const life = addLabel(ws, { name: '生活' })
+    addNodeLabel(ws, a, work)
+    addNodeLabel(ws, a, life)
+    dismissSuggestion(ws, b, work)
+    const m = labelsByNode(ws)
+    expect([...m.keys()]).toEqual([a])
+    expect(m.get(a)!.sort()).toEqual([work, life].sort())
+  })
+})
