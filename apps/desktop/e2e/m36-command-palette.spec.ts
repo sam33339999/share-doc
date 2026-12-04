@@ -23,6 +23,9 @@ async function run(page: Page, query: string, key: string) {
   await expect(command(page, key)).toHaveAttribute('data-selected', 'true')
   await page.keyboard.press('Enter')
   await expect(palette(page)).toBeHidden()
+  // 插入、格式：面板關掉後焦點才回到編輯器（onCloseAutoFocus），等它回來再打字，
+  // 不然慢一點的機器（CI 的 macOS、Windows）第一個字會打到別的地方
+  if (/^(insert|format):/.test(key)) await expect(page.locator('[data-testid="markdown-editor"]:focus-within')).toHaveCount(1)
 }
 
 test('新的工作區自動放一篇「開始使用」並打開；刪掉後從指令面板再叫出來', async () => {
