@@ -20,6 +20,7 @@ import {
 } from '../ai/chat'
 import { gatherPageContext } from '../ai/context'
 import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_RATIO, AI_PANEL_MIN_WIDTH, useAiPanelWidth } from '../ai/panel-width'
+import { AI_QUICK_DEFAULT_SIZE, AI_QUICK_MAX_RATIO, useAiQuickSize } from '../ai/quick-size'
 import { useGenerativeReady, useWebSearch } from '../ai/hooks'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { editorTarget, runCommand, useCommand } from '../commands'
@@ -746,11 +747,15 @@ export function AiQuick() {
   const { id, conv } = useCurrent(slot)
   const attach = useAiChat((s) => attachOf(s, slot))
   const hasTurns = !!conv?.turns.length
+  const width = useAiQuickSize((s) => s.width)
+  const height = useAiQuickSize((s) => s.height)
   return (
     <Dialog open={open} onOpenChange={(o) => setOpen(o)}>
       <DialogContent
         showCloseButton={false}
-        className="top-[12vh] flex max-h-[76vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        className="top-[8vh] flex translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
+        // 還沒有對話內容：高度跟著內容（只有輸入框和最近的對話）；有內容後用記住的高度
+        style={{ width, maxWidth: `${AI_QUICK_MAX_RATIO.width * 100}vw`, height: hasTurns ? height : undefined, maxHeight: `${AI_QUICK_MAX_RATIO.height * 100}vh` }}
         data-testid="ai-quick"
         data-conversation={id ?? ''}
       >
@@ -782,10 +787,71 @@ export function AiQuick() {
           belowEmpty={<QuickRecent slot={slot} />}
           seed={seed}
           autoFocus
-          className={cn('min-h-0', hasTurns ? 'h-[60vh]' : '')}
+          className={cn('min-h-0', hasTurns ? 'flex-1' : '')}
         />
+        <QuickResizeHandle axis="x" />
+        {hasTurns && <QuickResizeHandle axis="y" />}
+        {hasTurns && <QuickResizeHandle axis="xy" />}
       </DialogContent>
     </Dialog>
+  )
+}
+
+const QUICK_HANDLE_CLASS = {
+  x: 'inset-y-0 right-0 w-1.5 cursor-ew-resize',
+  y: 'inset-x-0 bottom-0 h-1.5 cursor-ns-resize',
+  xy: 'right-0 bottom-0 size-3.5 cursor-nwse-resize',
+} as const
+
+/**
+ * AI 懸浮視窗的拖曳把手：右邊改寬度、下邊改高度、右下角兩個一起改，按兩下恢復預設。
+ * 視窗水平置中、上緣固定：寬度兩邊一起長（游標移 1px 寬度加 2px，邊才會跟著游標），高度只往下長。
+ */
+function QuickResizeHandle({ axis }: { axis: 'x' | 'y' | 'xy' }) {
+  const t = useT()
+  const setSize = useAiQuickSize((s) => s.setSize)
+  const save = useAiQuickSize((s) => s.save)
+  const drag = useRef<{ x: number; y: number; width: number; height: number } | null>(null)
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    // 從畫面上實際的大小開始算（視窗小的時候 max-width／max-height 會讓它比存的數字小）
+    const r = e.currentTarget.parentElement?.getBoundingClientRect()
+    const s = useAiQuickSize.getState()
+    drag.current = { x: e.clientX, y: e.clientY, width: r?.width ?? s.width, height: r?.height ?? s.height }
+  }
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current
+    if (!d) return
+    const s = useAiQuickSize.getState()
+    setSize({
+      width: axis === 'y' ? s.width : d.width + (e.clientX - d.x) * 2,
+      height: axis === 'x' ? s.height : d.height + (e.clientY - d.y),
+    })
+  }
+  const end = () => {
+    if (!drag.current) return
+    drag.current = null
+    save()
+  }
+  return (
+    <div
+      role="separator"
+      aria-orientation={axis === 'y' ? 'horizontal' : 'vertical'}
+      aria-label={t('ai.chat.resizeQuick')}
+      title={t('ai.chat.resizeQuick')}
+      className={cn('absolute z-10 touch-none transition-colors hover:bg-ring/40 active:bg-ring/60', axis === 'xy' && 'rounded-tl-md', QUICK_HANDLE_CLASS[axis])}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => {
+        setSize(AI_QUICK_DEFAULT_SIZE)
+        save()
+      }}
+      data-testid={`ai-quick-resize-${axis}`}
+    />
   )
 }
 

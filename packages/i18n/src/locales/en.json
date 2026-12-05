@@ -965,6 +965,7 @@
     "chat": {
       "panel": "AI assistant",
       "resize": "Drag to resize the AI panel, double-click to reset",
+      "resizeQuick": "Drag to resize the window, double-click to reset",
       "button": "AI",
       "quick": "Ask AI",
       "quickDescription": "Ask the generative model a question; the answer streams in",

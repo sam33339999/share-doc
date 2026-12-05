@@ -300,6 +300,48 @@ test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視�
   await page.keyboard.press('ControlOrMeta+p')
   await expect(quick).toBeVisible()
   await expect(quick.getByTestId('ai-turn')).toHaveCount(4)
+
+  // 拖曳右下角調整大小（視窗置中：往左上拖變小，寬度兩邊一起縮）
+  const size = async () => {
+    const b = (await quick.boundingBox())!
+    return { w: b.width, h: b.height }
+  }
+  const viewport = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }))
+  // 剛打開有縮放的動畫：等到穩定的大小再量
+  await expect.poll(async () => (await size()).w, { message: '比以前的 672px 寬' }).toBeGreaterThan(Math.min(870, viewport.w * 0.9))
+  const before = await size()
+  const corner = (await quick.getByTestId('ai-quick-resize-xy').boundingBox())!
+  const cx = corner.x + corner.width / 2
+  const cy = corner.y + corner.height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx - 100, cy - 120, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await size()).w).toBeLessThan(before.w - 150)
+  await expect.poll(async () => (await size()).h).toBeLessThan(before.h - 90)
+  const small = await size()
+  // 只拖右邊：只改寬度
+  const edge = (await quick.getByTestId('ai-quick-resize-x').boundingBox())!
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(edge.x + edge.width / 2 + 30, edge.y + edge.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await size()).w).toBeGreaterThan(small.w + 40)
+  expect(Math.abs((await size()).h - small.h)).toBeLessThanOrEqual(2)
+  const resized = await size()
+  // 關掉再打開：大小還在
+  await page.keyboard.press('Escape')
+  await expect(quick).toBeHidden()
+  await page.keyboard.press('ControlOrMeta+p')
+  await page.keyboard.press('ControlOrMeta+p')
+  await expect(quick).toBeVisible()
+  await expect(quick.getByTestId('ai-turn')).toHaveCount(4)
+  await expect.poll(async () => Math.abs((await size()).w - resized.w)).toBeLessThanOrEqual(2)
+  await expect.poll(async () => Math.abs((await size()).h - resized.h)).toBeLessThanOrEqual(2)
+  // 按兩下把手恢復預設
+  await quick.getByTestId('ai-quick-resize-xy').dblclick()
+  await expect.poll(async () => (await size()).w).toBeGreaterThan(resized.w + 100)
+
   await quick.getByTestId('ai-quick-new').click()
   await expect(quick.getByTestId('ai-turn')).toHaveCount(0)
 
