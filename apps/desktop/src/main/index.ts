@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { appLinkToHash, APP_SCHEME, formatRoute } from '@share-doc/host-api'
 import { DesktopBackend, MemorySecrets, type SecretStore } from '@share-doc/host-electron/backend'
+// electron-vite 把圖檔複製到 out/ 並換成它的路徑（asar 裡也讀得到）
+import appIcon from '../../build/icon.png?asset'
 import { AI_STREAM_CHANNEL, AWARENESS_CHANNEL, CALL_CHANNEL, createAiStreams, dispatch, NAVIGATE_CHANNEL, SYNC_STATUS_CHANNEL, UPDATE_CHANNEL, type Dialogs } from '@share-doc/host-electron/bridge'
 
 // 測試時用環境變數指定獨立的資料目錄。
@@ -32,6 +34,8 @@ function createWindow(hash = '') {
     height: 820,
     show: false,
     title: 'share-doc',
+    // Linux 的視窗／工作列圖示要自己給（沒裝 .desktop 時桌面環境找不到）；macOS、Windows 用打包進去的
+    ...(process.platform === 'linux' ? { icon: appIcon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- 小尺寸用的簡化版（分頁、書籤）；完整版在 apps/desktop/build/icon.svg -->
+  <rect width="1024" height="1024" rx="228" fill="#1c1c20"/>
+  <path d="M276 112H600L800 312V852a60 60 0 0 1-60 60H276a60 60 0 0 1-60-60V172a60 60 0 0 1 60-60Z" fill="#fff"/>
+  <path d="M600 112V252a60 60 0 0 0 60 60H800Z" fill="#b4b4be"/>
+  <rect x="310" y="400" width="250" height="84" rx="42" fill="#1c1c20"/>
+  <rect x="310" y="572" width="250" height="72" rx="36" fill="#b4b4be"/>
+  <rect x="604" y="528" width="72" height="160" rx="36" fill="#f59e0b"/>
+  <rect x="310" y="740" width="130" height="72" rx="36" fill="#b4b4be"/>
+  <rect x="484" y="696" width="72" height="160" rx="36" fill="#3b82f6"/>
+</svg>

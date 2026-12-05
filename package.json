@@ -25,6 +25,7 @@
     "start:mac:unsigned": "pnpm build && pnpm --filter @share-doc/desktop package:mac:unsigned && pnpm start:mac",
     "test:packaged": "pnpm --filter @share-doc/desktop package:dir && pnpm --filter @share-doc/desktop test:packaged",
     "relay": "cargo run -p sd-relay --release --",
+    "icons": "node scripts/icons.mjs",
     "release": "node scripts/version.mjs release",
     "version:check": "node scripts/version.mjs check"
   },

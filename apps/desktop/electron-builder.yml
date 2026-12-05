@@ -29,6 +29,8 @@ linux:
   syncDesktopName: true
 mac:
   target: [dmg]
+  # macOS 的圖示四周要留白；其他平台用滿版的 build/icon.png（electron-builder 自己找）。兩張都由 `pnpm icons` 產生
+  icon: build/icon-mac.png
   category: public.app-category.productivity
 win:
   target: [nsis]
