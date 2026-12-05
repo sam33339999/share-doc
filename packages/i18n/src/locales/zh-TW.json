@@ -161,6 +161,8 @@
     "untitled": "未命名",
     "openRow": "打開",
     "deleteRow": "刪除這一列",
+    "expandRow": "展開成整頁",
+    "backToDatabase": "回到 {{name}}",
     "rows": "{{count}} 筆",
     "filteredRows": "{{shown}} / {{total}} 筆",
     "hide": "隱藏",

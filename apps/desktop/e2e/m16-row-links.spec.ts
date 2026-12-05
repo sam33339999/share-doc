@@ -53,10 +53,11 @@ test('連到資料列：先選資料庫再選列；點了打開那一列；資�
   await page.keyboard.type('，另外看 [[任務]]')
   await settle(page)
 
-  // 點連結：打開那一列
+  // 點連結：打開那一列（整頁，不是蓋在資料庫上的彈窗）
   await page.getByTestId('note-title').click() // 讓連結渲染成可以點的樣子
   await page.locator('.cm-sd-wikilink', { hasText: '任務/開會' }).click()
-  await expect(page.getByTestId('database-page')).toBeVisible()
+  await expect(rowPage(page)).toHaveAttribute('data-layout', 'page')
+  await expect(page.getByTestId('database-page')).toBeHidden()
   await expect(rowPage(page).getByTestId('row-title')).toHaveValue('開會')
 
   // 資料列頁面的反向連結
@@ -64,7 +65,9 @@ test('連到資料列：先選資料庫再選列；點了打開那一列；資�
   await expect(rowLinks).toHaveCount(1)
   await expect(rowLinks.first()).toContainText('週會')
   await expect(rowLinks.first()).toContainText('[[任務/開會]]')
-  await page.keyboard.press('Escape')
+  // 回到資料庫
+  await rowPage(page).getByTestId('row-back').click()
+  await expect(rowPage(page)).toBeHidden()
 
   // 資料庫頁面的反向連結（[[任務]]）
   const dbLinks = page.getByTestId('database-page').getByTestId('backlink-item')

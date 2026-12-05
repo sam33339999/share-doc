@@ -1,6 +1,6 @@
 import type { DocRegistry, Host } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
-import { addRow, initDatabase, peopleMap, readPeople, readProps, readViews, type Person } from '@share-doc/model'
+import { addRow, initDatabase, peopleMap, readPeople, readProps, readRow, readViews, type Person } from '@share-doc/model'
 import type * as Y from 'yjs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BoardView } from './BoardView'
@@ -9,7 +9,7 @@ import { GalleryView } from './GalleryView'
 import { ListView } from './ListView'
 import { DbContext, type DatabaseInfo, type DbContextValue, type WorkspaceMember } from './context'
 import { useLiveDoc, useLiveDocs, useViewQuery } from './hooks'
-import { RowPage } from './RowPage'
+import { RowPage, RowProperties, RowTitle } from './RowPage'
 import { TableView } from './TableView'
 import { Toolbar } from './Toolbar'
 
@@ -30,6 +30,12 @@ export interface DatabaseViewProps {
    */
   openRow?: string | null
   onOpenRowChange?: (rowId: string | null) => void
+  /** 點開的資料列怎麼顯示：`peek` 蓋在資料庫上的彈窗（預設）、`page` 整頁（取代檢視，要給 `renderRowPage`）。 */
+  rowLayout?: 'peek' | 'page'
+  /** 彈窗上的「展開成整頁」；沒給就沒有那顆按鈕。 */
+  onExpandRow?: (rowId: string) => void
+  /** 整頁的資料列：標題和欄位由這裡給，版面（工具列、正文、留言…）由外面排。 */
+  renderRowPage?: (rowId: string, parts: RowPageParts) => ReactNode
   /** Workspace Doc（人員清單）。 */
   workspace: Y.Doc
   /** 目前在線的共編者名稱。 */
@@ -38,6 +44,15 @@ export interface DatabaseViewProps {
   members?: WorkspaceMember[]
   /** 只能檢視（工作區的 viewer）。 */
   readOnly?: boolean
+}
+
+export interface RowPageParts {
+  /** 標題輸入框和刪除按鈕。 */
+  title: ReactNode
+  /** 欄位。 */
+  properties: ReactNode
+  /** 回到資料庫。 */
+  onClose: () => void
 }
 
 /** 人員清單（人員改名、新增時更新）。 */
@@ -58,7 +73,8 @@ const NO_MEMBERS: WorkspaceMember[] = []
 const viewKey = (db: string) => `sd:db-view:${db}`
 
 export function DatabaseView({
-  host, registry, dbId, databases, header, footer, renderRowBody, openRow, onOpenRowChange, workspace, onlineNames, members = NO_MEMBERS, readOnly = false,
+  host, registry, dbId, databases, header, footer, renderRowBody, openRow, onOpenRowChange, rowLayout = 'peek', onExpandRow, renderRowPage, workspace, onlineNames,
+  members = NO_MEMBERS, readOnly = false,
 }: DatabaseViewProps) {
   const t = useT()
   const { doc, version } = useLiveDoc(registry, dbId)
@@ -107,6 +123,19 @@ export function DatabaseView({
     : null
 
   if (!ctx || !view) return <div className="p-8 text-muted-foreground">{t('app.loading')}</div>
+  // 整頁的資料列：取代整個資料庫畫面。這一列不存在（刪掉了、還沒同步到）就照常顯示資料庫
+  if (rowLayout === 'page' && renderRowPage && openRowId && readRow(ctx.doc, openRowId)) {
+    const onClose = () => setOpenRowId(null)
+    return (
+      <DbContext.Provider value={ctx}>
+        {renderRowPage(openRowId, {
+          title: <RowTitle rowId={openRowId} onClose={onClose} large />,
+          properties: <RowProperties rowId={openRowId} />,
+          onClose,
+        })}
+      </DbContext.Provider>
+    )
+  }
   return (
     <DbContext.Provider value={ctx}>
       <div className="flex h-full flex-col" data-region="database" data-testid="database-page" data-readonly={readOnly || undefined}>
@@ -133,7 +162,7 @@ export function DatabaseView({
             <TableView view={view} result={result} />
           ))}
         {footer && <div className="max-h-[35vh] shrink-0 overflow-auto border-t">{footer}</div>}
-        <RowPage rowId={openRowId} onClose={() => setOpenRowId(null)} renderBody={renderRowBody} />
+        <RowPage rowId={openRowId} onClose={() => setOpenRowId(null)} renderBody={renderRowBody} onExpand={onExpandRow} />
       </div>
     </DbContext.Provider>
   )

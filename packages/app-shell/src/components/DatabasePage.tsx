@@ -1,19 +1,20 @@
-import { DatabaseView } from '@share-doc/database-view'
+import { DatabaseView, type RowPageParts } from '@share-doc/database-view'
 import { useT } from '@share-doc/i18n'
-import { isInTrash, rowLinkPath, type TreeNode } from '@share-doc/model'
-import { useMemo } from 'react'
+import { ancestors, isInTrash, rowLinkPath, type TreeNode } from '@share-doc/model'
+import { ArrowLeft } from 'lucide-react'
+import { useMemo, type ReactNode } from 'react'
 import { useHost, useYDoc } from '../host-context'
 import { useRowRenameTracking } from '../link-maintenance'
 import { useAssignmentNotifications } from '../tasks'
 import { useDbRows } from '../links'
-import { useAwareness } from '../presence'
+import { PresenceAvatars, useAwareness } from '../presence'
 import { useNav } from '../stores'
 import { useWorkspace } from '../workspace-context'
 import { AiButton } from './AiChat'
 import { Backlinks, RowBacklinks } from './Backlinks'
 import { CommentsButton, CommentsPanel } from './CommentsPanel'
 import { useCommentsUi, useWorkspaceMembers } from '../comments'
-import { EditableMarkdown } from './EditorModes'
+import { EditableMarkdown, ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
 import { ShareButton } from './ShareDialog'
 import { HistoryButton } from './VersionHistory'
 import { useReadOnly } from './SyncPanel'
@@ -50,12 +51,114 @@ function RowBody({ dbId, rowId }: { dbId: string; rowId: string }) {
   )
 }
 
+/**
+ * 整頁的資料列（從連結、搜尋、通知進來，或在彈窗按了展開）：版面跟筆記頁一樣，四種編輯模式都有；
+ * 標題和欄位由 DatabaseView 給（要用資料庫的 context）。
+ */
+function RowFullPage({ node, rowId, parts }: { node: TreeNode; rowId: string; parts: RowPageParts }) {
+  const t = useT()
+  const doc = useYDoc(rowId)
+  const awareness = useAwareness(rowId, doc)
+  const { tree } = useWorkspace()
+  const rows = useDbRows(node.id)
+  const dbTitle = node.title.trim()
+  const rowTitle = rows?.find((r) => r.id === rowId)?.title.trim() ?? ''
+  const linkPath = dbTitle && rowTitle ? rowLinkPath(dbTitle, rowTitle) : ''
+  const commentsOpen = useCommentsUi((s) => !!s.open[rowId])
+  const setCommentsOpen = useCommentsUi((s) => s.setOpen)
+  const readOnly = useReadOnly(rowId)
+  const [mode, setMode] = useEditorMode(rowId)
+  const text = doc?.getText('body') ?? null
+  const dbName = node.title || t('note.titlePlaceholder')
+  const back = (
+    <button
+      className="inline-flex max-w-full items-center gap-1 rounded text-muted-foreground hover:text-foreground"
+      onClick={parts.onClose}
+      title={t('database.backToDatabase', { name: dbName })}
+      aria-label={t('database.backToDatabase', { name: dbName })}
+      data-testid="row-back"
+    >
+      <ArrowLeft className="size-3.5 shrink-0" />
+      <span className="truncate">{dbName}</span>
+    </button>
+  )
+  const crumbs = (
+    <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" data-region="breadcrumbs">
+      {ancestors(tree, node.id).map((p) => (
+        <span key={p.id} className="shrink-0">{p.title} /</span>
+      ))}
+      {back}
+    </div>
+  )
+  const tools = (
+    <>
+      <CommentsButton docId={rowId} doc={doc} />
+      <HistoryButton docId={rowId} text={text} />
+      <AiButton />
+      <PresenceAvatars awareness={awareness} />
+      <ModeSwitch mode={mode} onChange={setMode} />
+    </>
+  )
+  const comments = commentsOpen && doc && (
+    <CommentsPanel docId={rowId} doc={doc} readOnly={readOnly} title={linkPath} dbId={node.id} onClose={() => setCommentsOpen(rowId, false)} className="w-80 shrink-0 overflow-auto border-l px-4 py-3" />
+  )
+  const loading = <div className="flex-1 p-8 text-muted-foreground">{t('app.loading')}</div>
+  // data-doc-id / data-link-path：GIF 時間點連結（跳轉、複製連結）用
+  const shell = (children: ReactNode) => (
+    <div className="flex h-full flex-col" data-region="row" data-testid="row-page" data-layout="page" data-doc-id={rowId} data-link-path={linkPath}>
+      <TrashBanner node={node} />
+      {children}
+    </div>
+  )
+  if (mode === 'split') {
+    // 分割模式：標題和欄位固定在上面，下面左右兩欄各自捲動
+    return shell(
+      <>
+        <div className="flex items-center gap-3 px-6 pt-3">
+          <div className="min-w-0 flex-1">{crumbs}</div>
+          {tools}
+        </div>
+        <div className="max-h-[40vh] shrink-0 overflow-auto px-6 pt-2 pb-2">
+          {parts.title}
+          <div className="pt-2">{parts.properties}</div>
+        </div>
+        <div className="flex min-h-0 flex-1 border-t">
+          {text && awareness ? <SplitEditor docId={rowId} text={text} awareness={awareness} placeholder={t('note.bodyPlaceholder')} /> : loading}
+          {comments}
+        </div>
+      </>,
+    )
+  }
+  return shell(
+    <div className="flex min-h-0 flex-1">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <div className="sticky top-0 z-10 flex items-center gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
+          <div className="min-w-0 flex-1 pl-4">{crumbs}</div>
+          {tools}
+        </div>
+        <div className="mx-auto max-w-[820px] px-8 pt-6">
+          {parts.title}
+          <div className="pt-3 pb-2">{parts.properties}</div>
+        </div>
+        <div className="border-t">
+          {text && awareness ? <ModalEditor docId={rowId} text={text} awareness={awareness} mode={mode} placeholder={t('note.bodyPlaceholder')} /> : loading}
+        </div>
+        <RowBacklinks dbId={node.id} rowId={rowId} />
+      </div>
+      {comments}
+    </div>,
+  )
+}
+
 export function DatabasePage({ node }: { node: TreeNode }) {
   const readOnly = useReadOnly(node.id)
   const { host, registry, presence } = useHost()
   const { tree, doc: workspace } = useWorkspace()
   const row = useNav((s) => (s.current === node.id ? s.row : null))
+  const rowPeek = useNav((s) => s.rowPeek)
   const setRow = useNav((s) => s.setRow)
+  const peekRow = useNav((s) => s.peekRow)
+  const expandRow = useNav((s) => s.expandRow)
   const dbDoc = useYDoc(node.id)
   useRowRenameTracking(node.id, dbDoc)
   useAssignmentNotifications(node.id, dbDoc)
@@ -79,7 +182,11 @@ export function DatabasePage({ node }: { node: TreeNode }) {
       readOnly={readOnly}
       renderRowBody={(rowId) => <RowBody dbId={node.id} rowId={rowId} />}
       openRow={row}
-      onOpenRowChange={setRow}
+      // 在資料庫裡點開的是彈窗；從連結、搜尋進來（useNav.openRow）或按了展開的是整頁
+      onOpenRowChange={(id) => (id && !row ? peekRow(id) : setRow(id))}
+      rowLayout={rowPeek ? 'peek' : 'page'}
+      onExpandRow={expandRow}
+      renderRowPage={(rowId, parts) => <RowFullPage key={rowId} node={node} rowId={rowId} parts={parts} />}
       footer={<Backlinks node={node} className="mx-0 mt-0 mb-4 max-w-none px-6" />}
       header={
         <>

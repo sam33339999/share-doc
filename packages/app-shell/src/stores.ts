@@ -13,10 +13,17 @@ interface NavState {
   switcherSeed: string | null
   /** 目前的資料庫裡點開的資料列（網址的最後一段）。 */
   row: string | null
+  /** 資料列是蓋在資料庫上的彈窗（在資料庫裡點開的），還是整頁（從連結、搜尋進來，或在彈窗按了展開）。不在網址裡，記在 history.state。 */
+  rowPeek: boolean
   open: (id: string | null) => void
+  /** 打開某個資料庫的一列，整頁顯示（連結、搜尋結果、通知…）。 */
   openRow: (db: string, row: string) => void
-  /** 在目前的資料庫裡點開、關掉資料列。 */
+  /** 在目前的資料庫裡關掉資料列（null），或換成另一列（維持目前是彈窗還是整頁）。 */
   setRow: (row: string | null) => void
+  /** 在目前的資料庫裡用彈窗點開一列。 */
+  peekRow: (row: string) => void
+  /** 彈窗裡的這一列展開成整頁。 */
+  expandRow: () => void
   setSearchOpen: (open: boolean) => void
   openSearch: (query: string) => void
   setRenaming: (id: string | null) => void
@@ -33,9 +40,12 @@ export const useNav = create<NavState>((set) => ({
   searchSeed: null,
   switcherSeed: null,
   row: null,
-  open: (current) => set((s) => (s.current === current ? {} : { current, row: null })),
-  openRow: (db, row) => set({ current: db, row }),
-  setRow: (row) => set({ row }),
+  rowPeek: false,
+  open: (current) => set((s) => (s.current === current ? {} : { current, row: null, rowPeek: false })),
+  openRow: (db, row) => set({ current: db, row, rowPeek: false }),
+  setRow: (row) => set((s) => ({ row, rowPeek: row ? s.rowPeek : false })),
+  peekRow: (row) => set({ row, rowPeek: true }),
+  expandRow: () => set({ rowPeek: false }),
   setSearchOpen: (searchOpen) => set({ searchOpen }),
   openSearch: (query) => set({ searchOpen: true, searchSeed: query, switcherOpen: false }),
   setRenaming: (renaming) => set({ renaming }),

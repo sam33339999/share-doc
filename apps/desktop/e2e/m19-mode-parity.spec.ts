@@ -328,3 +328,43 @@ test('資料列的正文也有一樣的編輯功能', async () => {
   await checkLinkOpens(page, ed.locator('.cm-sd-wikilink', { hasText: '目標' }).first(), '資料列正文', async () => {})
   await expect(editor(page)).toBeVisible()
 })
+
+test('資料列展開成整頁：每個模式的編輯器都有一樣的編輯功能，預覽看得到內容', async () => {
+  const { page } = s
+  await createNote(page, '目標')
+  await page.getByTestId('new-database').click()
+  await expect(page.getByTestId('database-page')).toBeVisible()
+  await page.getByTestId('note-title').fill('任務')
+  await page.getByTestId('new-row').click()
+  const row = page.getByTestId('row-page')
+  await row.getByTestId('row-title').fill('寫報告')
+  await row.getByTestId('row-expand').click()
+  await expect(row).toHaveAttribute('data-layout', 'page')
+
+  const modes = await row
+    .locator('[data-region="mode-switch"] [role="radio"]')
+    .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid!.replace(/^mode-/, '')))
+  expect(modes.length).toBeGreaterThanOrEqual(4)
+
+  let edited = false
+  for (const mode of modes) {
+    await row.getByTestId(`mode-${mode}`).click()
+    const editors = row.locator('[data-editor-display] .cm-content')
+    const previews = row.getByTestId('markdown-preview')
+    await expect(editors.or(previews).first(), `資料列整頁的 ${mode} 模式要有編輯器或預覽`).toBeVisible()
+    const nEditors = await editors.count()
+    for (let i = 0; i < nEditors; i++) {
+      const display = await row.locator('[data-editor-display]').nth(i).getAttribute('data-editor-display')
+      // 每個模式用的是同一列的正文：先清掉上一個模式寫的，檢查才不會數到上一輪的內容
+      await editors.nth(i).locator('.cm-line').first().click()
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.press('Backspace')
+      await checkEditing(page, editors.nth(i), `資料列整頁 ${mode} 模式的編輯器（${display}）`)
+      edited = true
+    }
+    // 前面的模式寫進去的內容，預覽渲染得出來
+    if (edited) for (const pv of await previews.all()) await expect(pv.locator('h2', { hasText: '小節' }).first(), `資料列整頁 ${mode} 模式的預覽`).toBeVisible()
+  }
+  // 標題、欄位每個模式都在
+  await expect(row.getByTestId('row-title')).toHaveValue('寫報告')
+})

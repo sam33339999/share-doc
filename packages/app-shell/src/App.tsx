@@ -33,6 +33,8 @@ const DatabasePage = lazy(() => import('./components/DatabasePage').then((m) => 
 
 const LAST_WS_KEY = 'sd:last-workspace'
 const lastDocKey = (ws: string) => `sd:last-doc:${ws}`
+/** 這筆瀏覽紀錄的資料列是不是彈窗（在資料庫裡點開的）；沒記的（連結、手動改網址）是整頁。 */
+const historyPeek = () => !!(history.state as { peek?: boolean } | null)?.peek
 
 /** 各種頁面的擴充點（Database、GIF 等之後的里程碑會用到）。 */
 export interface AppExtensions {
@@ -88,11 +90,12 @@ function PageCommands() {
   const t = useT()
   const { host } = useHost()
   const { doc, tree, info } = useWorkspace()
-  const { current, open } = useNav()
+  const { current, open, row } = useNav()
   const readOnly = useReadOnly()
   const node = current ? tree.get(current) : undefined
   const page = node && node.kind !== 'folder' ? node : null
-  const route = page ? { workspace: info.id, doc: page.id, row: null } : null
+  // 點開了資料列：連結、新視窗指到這一列
+  const route = page ? { workspace: info.id, doc: page.id, row: page.kind === 'database' ? row : null } : null
   const fail = (e: unknown) => toast.error(t('error.generic', { message: String(e) }))
   useCommand(
     'renamePage',
@@ -157,14 +160,19 @@ function Shell({ ext }: { ext: AppExtensions }) {
   const writeUrl = useCallback((how: 'push' | 'replace' | 'auto') => {
     const id = routeWs.current
     if (!id) return
-    const { current, row } = useNav.getState()
+    const { current, row, rowPeek } = useNav.getState()
     const hash = formatRoute({ workspace: id, doc: current, row })
-    if (location.hash === hash) return
+    // 資料列是彈窗還是整頁不在網址裡，記在 history.state（上一頁、重新整理時維持原樣）
+    const state = row && rowPeek ? { peek: true } : null
+    if (location.hash === hash) {
+      if (historyPeek() !== !!state) history.replaceState(state, '', hash)
+      return
+    }
     const old = parseRoute(location.hash)
     // 自動：從一頁換到另一頁（或點開、關掉資料列）才留下上一頁；從「沒開任何頁面」到開了一頁（例如開啟時回到上次那頁）用取代
     const push = how === 'push' || (how === 'auto' && old !== null && old.workspace === id && old.doc !== null)
-    if (push) history.pushState(null, '', hash)
-    else history.replaceState(null, '', hash)
+    if (push) history.pushState(state, '', hash)
+    else history.replaceState(state, '', hash)
   }, [])
 
   const openWs = useCallback(
@@ -172,10 +180,10 @@ function Shell({ ext }: { ext: AppExtensions }) {
       routeWs.current = null
       presence.clear()
       registry.clear()
-      useNav.setState({ current: null, renaming: null, expanded: new Set(), row: null })
+      useNav.setState({ current: null, renaming: null, expanded: new Set(), row: null, rowPeek: false })
       await host.openWorkspace(w.id)
       localStorage.setItem(LAST_WS_KEY, w.id)
-      if (route?.workspace === w.id && route.doc) useNav.setState({ current: route.doc, row: route.row })
+      if (route?.workspace === w.id && route.doc) useNav.setState({ current: route.doc, row: route.row, rowPeek: !!route.row && historyPeek() })
       routeWs.current = w.id
       writeUrl(how)
       setWs(w)
@@ -208,7 +216,7 @@ function Shell({ ext }: { ext: AppExtensions }) {
   useEffect(
     () =>
       useNav.subscribe((s, p) => {
-        if (s.current !== p.current || s.row !== p.row) writeUrl('auto')
+        if (s.current !== p.current || s.row !== p.row || s.rowPeek !== p.rowPeek) writeUrl('auto')
       }),
     [writeUrl],
   )
@@ -229,7 +237,8 @@ function Shell({ ext }: { ext: AppExtensions }) {
         return
       }
       const s = useNav.getState()
-      if (s.current !== r.doc || s.row !== r.row) useNav.setState({ current: r.doc, row: r.row })
+      const rowPeek = !!r.row && historyPeek()
+      if (s.current !== r.doc || s.row !== r.row || s.rowPeek !== rowPeek) useNav.setState({ current: r.doc, row: r.row, rowPeek })
     }
     addEventListener('popstate', follow)
     addEventListener('hashchange', follow)

@@ -57,6 +57,49 @@ test('資料列也在網址裡：關掉資料列後按上一頁會再打開', as
   await expect(row.getByTestId('row-title')).toHaveValue('寫測試')
 })
 
+test('資料列展開成整頁：網址不變；彈窗、整頁重新載入後都維持原樣；整頁可以回到資料庫', async () => {
+  const { page } = s
+  await page.getByTestId('new-database').click()
+  await expect(page.getByTestId('database-page')).toBeVisible()
+  await page.getByTestId('note-title').fill('任務')
+  await page.getByTestId('new-row').click()
+  const row = page.getByTestId('row-page')
+  await row.getByTestId('row-title').fill('寫測試')
+  // 在資料庫裡點開的是彈窗，後面還看得到資料庫
+  await expect(row).toHaveAttribute('data-layout', 'peek')
+  await expect(page.getByTestId('database-page')).toBeVisible()
+  await expect.poll(() => route(page).length).toBe(3)
+  const url = page.url()
+  await settle(page)
+  await page.reload()
+  await expect(row).toHaveAttribute('data-layout', 'peek')
+
+  // 展開：整頁取代資料庫畫面，有模式切換；網址還是這一列
+  await row.getByTestId('row-expand').click()
+  await expect(row).toHaveAttribute('data-layout', 'page')
+  await expect(page.getByTestId('database-page')).toBeHidden()
+  await expect(row.getByTestId('row-title')).toHaveValue('寫測試')
+  await expect(row.locator('[data-region="mode-switch"]')).toBeVisible()
+  expect(page.url()).toBe(url)
+  await page.reload()
+  await expect(row).toHaveAttribute('data-layout', 'page')
+  await expect(row.getByTestId('row-title')).toHaveValue('寫測試')
+
+  // 回到資料庫；上一頁再回到整頁的這一列
+  await row.getByTestId('row-back').click()
+  await expect(row).toBeHidden()
+  await expect(page.getByTestId('database-page')).toBeVisible()
+  await expect.poll(() => route(page).length).toBe(2)
+  await page.goBack()
+  await expect(row).toHaveAttribute('data-layout', 'page')
+
+  // 貼上這一列的網址（沒有瀏覽紀錄可以參考）：整頁
+  await row.getByTestId('row-back').click()
+  await expect(row).toBeHidden()
+  await page.evaluate((h) => (location.hash = h), new URL(url).hash)
+  await expect(row).toHaveAttribute('data-layout', 'page')
+})
+
 test('在新視窗開啟：兩個視窗同時編輯，互相看得到；Ctrl+點一下也是開新視窗', async () => {
   const { app, page } = s
   await createNote(page, '共用筆記', '第一個視窗寫的')

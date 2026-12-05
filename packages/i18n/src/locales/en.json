@@ -161,6 +161,8 @@
     "untitled": "Untitled",
     "openRow": "Open",
     "deleteRow": "Delete row",
+    "expandRow": "Open as full page",
+    "backToDatabase": "Back to {{name}}",
     "rows": "{{count}} rows",
     "filteredRows": "{{shown}} / {{total}} rows",
     "hide": "Hide",

@@ -41,7 +41,9 @@ test('全文搜尋：筆記、資料列正文，點結果直接打開資料列',
     // 丟進垃圾桶的不會出現
     // 先等搜尋對話框關閉的動畫跑完：還在關的時候按 Escape，會被它接走，Row Page 不會關
     await expect(page.getByTestId('search-dialog')).toBeHidden()
-    await page.keyboard.press('Escape')
+    // 從搜尋結果打開的是整頁：回到資料庫
+    await expect(page.getByTestId('row-page')).toHaveAttribute('data-layout', 'page')
+    await page.getByTestId('row-back').click()
     await expect(page.getByTestId('row-page')).toBeHidden()
     await treeItem(page, '週會').click({ button: 'right' })
     await page.getByRole('menuitem', { name: '移到垃圾桶' }).click()
