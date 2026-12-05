@@ -302,33 +302,43 @@ test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視�
   await expect(quick.getByTestId('ai-turn')).toHaveCount(4)
 
   // 拖曳右下角調整大小（視窗置中：往左上拖變小，寬度兩邊一起縮）
-  const size = async () => {
-    const b = (await quick.boundingBox())!
-    return { w: b.width, h: b.height }
+  // 版面上的大小（offsetWidth 不受打開時縮放動畫的 transform 影響；boundingBox 會）
+  const size = () => quick.evaluate((el) => ({ w: (el as HTMLElement).offsetWidth, h: (el as HTMLElement).offsetHeight }))
+  /** 等打開的動畫跑完、大小不再變（拖曳的最後幾步可能還沒畫上去），回傳穩定後的大小。把手的位置要等這之後才準。 */
+  const settled = async () => {
+    await quick.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => null))))
+    let last = await size()
+    await expect
+      .poll(async () => {
+        const now = await size()
+        const same = Math.abs(now.w - last.w) < 0.5 && Math.abs(now.h - last.h) < 0.5
+        last = now
+        return same
+      }, { intervals: [150] })
+      .toBe(true)
+    return last
+  }
+  const drag = async (handle: string, dx: number, dy: number) => {
+    const h = (await quick.getByTestId(handle).boundingBox())!
+    const x = h.x + h.width / 2
+    const y = h.y + h.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 5 })
+    await page.mouse.up()
   }
   const viewport = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }))
-  // 剛打開有縮放的動畫：等到穩定的大小再量
-  await expect.poll(async () => (await size()).w, { message: '比以前的 672px 寬' }).toBeGreaterThan(Math.min(870, viewport.w * 0.9))
-  const before = await size()
-  const corner = (await quick.getByTestId('ai-quick-resize-xy').boundingBox())!
-  const cx = corner.x + corner.width / 2
-  const cy = corner.y + corner.height / 2
-  await page.mouse.move(cx, cy)
-  await page.mouse.down()
-  await page.mouse.move(cx - 100, cy - 120, { steps: 5 })
-  await page.mouse.up()
+  const before = await settled()
+  expect(before.w, '比以前的 672px 寬').toBeGreaterThan(Math.min(870, viewport.w * 0.9))
+  await drag('ai-quick-resize-xy', -100, -120)
   await expect.poll(async () => (await size()).w).toBeLessThan(before.w - 150)
   await expect.poll(async () => (await size()).h).toBeLessThan(before.h - 90)
-  const small = await size()
+  const small = await settled()
   // 只拖右邊：只改寬度
-  const edge = (await quick.getByTestId('ai-quick-resize-x').boundingBox())!
-  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(edge.x + edge.width / 2 + 30, edge.y + edge.height / 2, { steps: 5 })
-  await page.mouse.up()
+  await drag('ai-quick-resize-x', 30, 0)
   await expect.poll(async () => (await size()).w).toBeGreaterThan(small.w + 40)
-  expect(Math.abs((await size()).h - small.h)).toBeLessThanOrEqual(2)
-  const resized = await size()
+  const resized = await settled()
+  expect(Math.abs(resized.h - small.h)).toBeLessThanOrEqual(2)
   // 關掉再打開：大小還在
   await page.keyboard.press('Escape')
   await expect(quick).toBeHidden()
@@ -336,8 +346,9 @@ test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視�
   await page.keyboard.press('ControlOrMeta+p')
   await expect(quick).toBeVisible()
   await expect(quick.getByTestId('ai-turn')).toHaveCount(4)
-  await expect.poll(async () => Math.abs((await size()).w - resized.w)).toBeLessThanOrEqual(2)
-  await expect.poll(async () => Math.abs((await size()).h - resized.h)).toBeLessThanOrEqual(2)
+  const reopened = await settled()
+  expect(Math.abs(reopened.w - resized.w)).toBeLessThanOrEqual(2)
+  expect(Math.abs(reopened.h - resized.h)).toBeLessThanOrEqual(2)
   // 按兩下把手恢復預設
   await quick.getByTestId('ai-quick-resize-xy').dblclick()
   await expect.poll(async () => (await size()).w).toBeGreaterThan(resized.w + 100)
