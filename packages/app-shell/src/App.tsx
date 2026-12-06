@@ -20,6 +20,7 @@ import { useCommand } from './commands'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
 import { pushRecent } from './recent'
+import { initNavHistory, syncNavHistory, writeHistory, type HistoryEntry } from './nav-history'
 import { useNav } from './stores'
 import { TASKS_PAGE } from './tasks'
 import { LinkMaintenance } from './link-maintenance'
@@ -34,7 +35,8 @@ const DatabasePage = lazy(() => import('./components/DatabasePage').then((m) => 
 const LAST_WS_KEY = 'sd:last-workspace'
 const lastDocKey = (ws: string) => `sd:last-doc:${ws}`
 /** 這筆瀏覽紀錄的資料列是不是彈窗（在資料庫裡點開的）；沒記的（連結、手動改網址）是整頁。 */
-const historyPeek = () => !!(history.state as { peek?: boolean } | null)?.peek
+const historyPeek = () => !!(history.state as HistoryEntry | null)?.peek
+const hasHistoryIndex = () => typeof (history.state as HistoryEntry | null)?.i === 'number'
 
 /** 各種頁面的擴充點（Database、GIF 等之後的里程碑會用到）。 */
 export interface AppExtensions {
@@ -163,16 +165,15 @@ function Shell({ ext }: { ext: AppExtensions }) {
     const { current, row, rowPeek } = useNav.getState()
     const hash = formatRoute({ workspace: id, doc: current, row })
     // 資料列是彈窗還是整頁不在網址裡，記在 history.state（上一頁、重新整理時維持原樣）
-    const state = row && rowPeek ? { peek: true } : null
+    const peek = !!row && rowPeek
     if (location.hash === hash) {
-      if (historyPeek() !== !!state) history.replaceState(state, '', hash)
+      if (historyPeek() !== peek || !hasHistoryIndex()) writeHistory(false, peek, hash)
       return
     }
     const old = parseRoute(location.hash)
     // 自動：從一頁換到另一頁（或點開、關掉資料列）才留下上一頁；從「沒開任何頁面」到開了一頁（例如開啟時回到上次那頁）用取代
     const push = how === 'push' || (how === 'auto' && old !== null && old.workspace === id && old.doc !== null)
-    if (push) history.pushState(state, '', hash)
-    else history.replaceState(state, '', hash)
+    writeHistory(push, peek, hash)
   }, [])
 
   const openWs = useCallback(
@@ -203,6 +204,7 @@ function Shell({ ext }: { ext: AppExtensions }) {
         setList(all)
         // 網址指定了工作區（重新整理、新分頁、新視窗、外部連結）就開那個，不然開上次的
         const route = parseRoute(location.hash)
+        initNavHistory()
         const last = localStorage.getItem(LAST_WS_KEY)
         const target = all.find((w) => w.id === route?.workspace) ?? all.find((w) => w.id === last) ?? all[0]!
         await openWs(target, route, 'replace')
@@ -224,6 +226,7 @@ function Shell({ ext }: { ext: AppExtensions }) {
   // 網址變了（上一頁 / 下一頁、手動改網址、桌面版別的視窗換了工作區或外部連結）→ 開那一頁
   useEffect(() => {
     const follow = () => {
+      syncNavHistory()
       const r = parseRoute(location.hash)
       if (!r || !routeWs.current) return
       if (r.workspace !== routeWs.current) {

@@ -2,10 +2,11 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, ListTodo, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, ListTodo, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useCommand } from '../commands'
-import { inEditor, shortcutText, matchShortcut } from '../shortcuts'
+import { canGoBack, canGoForward, goBack, goForward, useNavHistory } from '../nav-history'
+import { inEditor, isMac, isTyping, shortcutText, matchShortcut } from '../shortcuts'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
 import { TASKS_PAGE } from '../tasks'
@@ -19,11 +20,11 @@ import { SyncIndicator, useReadOnly } from './SyncPanel'
 import { TrashSection } from './TrashSection'
 import { TreeView, useCreateNode } from './TreeView'
 
-function IconButton({ label, onClick, children, testId, side }: { label: string; onClick: () => void; children: ReactNode; testId?: string; side?: 'right' }) {
+function IconButton({ label, onClick, children, testId, side, disabled }: { label: string; onClick: () => void; children: ReactNode; testId?: string; side?: 'right'; disabled?: boolean }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick} data-testid={testId}>
+        <Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick} data-testid={testId} disabled={disabled}>
           {children}
         </Button>
       </TooltipTrigger>
@@ -46,6 +47,42 @@ function useToggleShortcut() {
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   }, [toggle])
+}
+
+/** Alt+←／→：上一頁、下一頁。先攔下來，不然瀏覽器、編輯器各自也會處理。 */
+function useHistoryShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return
+      const back = matchShortcut(e, 'back')
+      if (!back && !matchShortcut(e, 'forward')) return
+      // macOS 的編輯器、輸入框裡 ⌥←／⌥→ 是一次移動一個字
+      if (isMac() && (inEditor(e.target) || isTyping(e.target))) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (back) goBack()
+      else goForward()
+    }
+    addEventListener('keydown', onKey, true)
+    return () => removeEventListener('keydown', onKey, true)
+  }, [])
+}
+
+/** 上一頁、下一頁：點連結（雙向連結、反向連結、搜尋…）過去之後回到剛才那頁。 */
+function HistoryButtons({ side }: { side?: 'right' }) {
+  const t = useT()
+  const back = useNavHistory(canGoBack)
+  const forward = useNavHistory(canGoForward)
+  return (
+    <>
+      <IconButton label={`${t('sidebar.back')} (${shortcutText('back')})`} onClick={() => goBack()} disabled={!back} testId="nav-back" side={side}>
+        <ArrowLeft />
+      </IconButton>
+      <IconButton label={`${t('sidebar.forward')} (${shortcutText('forward')})`} onClick={() => goForward()} disabled={!forward} testId="nav-forward" side={side}>
+        <ArrowRight />
+      </IconButton>
+    </>
+  )
 }
 
 /** 側欄右邊的拖曳把手：拖曳改寬度，按兩下恢復預設。 */
@@ -99,9 +136,13 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const { collapsed, width, toggle } = useSidebar()
   const activeLabel = useActiveLabel()
   useToggleShortcut()
+  useHistoryShortcuts()
+  const hist = useNavHistory()
   useCommand('switcher', () => setSwitcherOpen(true))
   useCommand('search', () => setSearchOpen(true))
   useCommand('toggleSidebar', toggle)
+  useCommand('back', canGoBack(hist) && (() => goBack()))
+  useCommand('forward', canGoForward(hist) && (() => goForward()))
   useCommand('myTasks', () => openPage(TASKS_PAGE))
   useCommand('newNote', !readOnly && (() => create('note')))
   useCommand('newDatabase', !readOnly && (() => create('database')))
@@ -120,6 +161,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={`${t('sidebar.expand')} (${toggleHint})`} onClick={toggle} testId="sidebar-toggle" side="right">
           <PanelLeftOpen />
         </IconButton>
+        <HistoryButtons side="right" />
         {!readOnly && (
           <IconButton label={t('tree.newNote')} onClick={() => create('note')} testId="new-note" side="right">
             <FilePlus />
@@ -152,6 +194,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
     <aside className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" style={{ width }} data-region="sidebar" data-collapsed="false">
       <div className="flex items-center gap-1 p-2">
         <div className="min-w-0 flex-1">{header}</div>
+        <HistoryButtons />
         <IconButton label={`${t('sidebar.collapse')} (${toggleHint})`} onClick={toggle} testId="sidebar-toggle">
           <PanelLeftClose />
         </IconButton>

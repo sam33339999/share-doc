@@ -46,6 +46,8 @@
   "sidebar": {
     "collapse": "收起側欄",
     "expand": "展開側欄",
+    "back": "上一頁",
+    "forward": "下一頁",
     "resize": "拖曳調整側欄寬度，按兩下恢復預設"
   },
   "trash": {
@@ -771,6 +773,8 @@
       "switcher": "快速切換頁面",
       "search": "全文搜尋",
       "toggleSidebar": "收起／展開側欄",
+      "back": "回到上一頁",
+      "forward": "往下一頁",
       "notifications": "打開通知",
       "myTasks": "打開我的任務",
       "newNote": "新增筆記",
@@ -837,6 +841,8 @@
       "aiPanel": "打開／關掉 AI 面板",
       "search": "全文搜尋",
       "toggleSidebar": "收起／展開側欄",
+      "back": "回到上一頁",
+      "forward": "往下一頁",
       "toggleSidebarOutside": "收起／展開側欄（不在編輯器裡時）",
       "togglePreview": "在編輯和預覽之間切換",
       "slash": "插入選單（行首或空白後面）",

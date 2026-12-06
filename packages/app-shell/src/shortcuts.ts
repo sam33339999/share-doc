@@ -30,6 +30,9 @@ const BASE = {
   // 編輯器裡 Mod-b 是粗體（FORMAT_KEYS），所以只在編輯器外有效（處理在 Sidebar）
   toggleSidebarOutside: { group: 'general', keys: ['Mod-b'], outsideEditor: true },
   togglePreview: { group: 'general', keys: ['Mod-e'] },
+  // macOS 的編輯器裡 ⌥←／⌥→ 是一次移動一個字，所以那裡只在編輯器外有效（處理在 Sidebar）
+  back: { group: 'general', keys: ['Alt-ArrowLeft'] },
+  forward: { group: 'general', keys: ['Alt-ArrowRight'] },
   slash: { group: 'editing', keys: ['/'], typed: true },
   wikilink: { group: 'editing', keys: ['[['], typed: true },
   embed: { group: 'editing', keys: ['![['], typed: true },

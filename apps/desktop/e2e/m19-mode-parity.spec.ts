@@ -273,8 +273,9 @@ test('每個模式的編輯器都有一樣的編輯功能，預覽的連結都�
     await createNote(page, title, `開頭 [[目標]]\n\n![圖](data:image/png;base64,${PNG})\n\n:::row\n左\n|||\n右\n:::\n\n:::center\n![置中|120](data:image/png;base64,${PNG})\n:::\n\n![[外部頁]]\n`)
     await page.keyboard.press('Escape')
     await page.getByTestId(`mode-${mode}`).click()
+    // 點連結過去後用「上一頁」回來（每個模式都一樣）
     const back = async () => {
-      await treeItem(page, title).click()
+      await page.getByTestId('nav-back').click()
       await expect(page.getByTestId('note-title')).toHaveValue(title)
     }
 

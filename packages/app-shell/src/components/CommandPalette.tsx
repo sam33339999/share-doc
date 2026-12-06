@@ -9,7 +9,7 @@ import { useT } from '@share-doc/i18n'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@share-doc/ui-kit/components/command'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import {
-  ArrowRightLeft, Bell, BookOpen, Code, Columns2, Copy, Database, Download, Eraser, Eye, FileCode, FilePlus, FileText, FolderPlus, FolderSync, GitBranch, History,
+  ArrowLeft, ArrowRight, ArrowRightLeft, Bell, BookOpen, Code, Columns2, Copy, Database, Download, Eraser, Eye, FileCode, FilePlus, FileText, FolderPlus, FolderSync, GitBranch, History,
   Keyboard, ListTodo, LogIn, MessageSquare, MessageSquarePlus, Monitor, Moon, PanelLeft, PanelsLeftRight, PenLine, Pencil, Plus, RefreshCw, Search, Settings, Share2, SquarePlus,
   Sun, TextSearch, Trash2, Type, Upload, type LucideIcon,
   PanelRight, Sparkles, SquarePen, Tags,
@@ -21,6 +21,8 @@ import { formatKey, matchShortcut, SHORTCUTS } from '../shortcuts'
 import { useNav } from '../stores'
 
 const ICONS: Record<CommandId, LucideIcon> = {
+  back: ArrowLeft,
+  forward: ArrowRight,
   switcher: Search,
   search: TextSearch,
   toggleSidebar: PanelLeft,

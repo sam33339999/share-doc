@@ -46,6 +46,8 @@
   "sidebar": {
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
+    "back": "Back",
+    "forward": "Forward",
     "resize": "Drag to resize the sidebar, double-click to reset"
   },
   "trash": {
@@ -771,6 +773,8 @@
       "switcher": "Quick switcher",
       "search": "Search all content",
       "toggleSidebar": "Collapse / expand sidebar",
+      "back": "Go back",
+      "forward": "Go forward",
       "notifications": "Open notifications",
       "myTasks": "Open my tasks",
       "newNote": "New note",
@@ -837,6 +841,8 @@
       "aiPanel": "Toggle AI panel",
       "search": "Search all content",
       "toggleSidebar": "Collapse / expand sidebar",
+      "back": "Go back",
+      "forward": "Go forward",
       "toggleSidebarOutside": "Collapse / expand sidebar (outside the editor)",
       "togglePreview": "Toggle editing / reading",
       "slash": "Insert menu (at line start or after a space)",
