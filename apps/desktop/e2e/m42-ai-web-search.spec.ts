@@ -151,6 +151,14 @@ test('網路搜尋（SearXNG、OpenAI 相容）：設定、測試；模型呼叫
   await expect(search).toContainText('台北 天氣')
   await search.locator('summary').click()
   await expect(search.getByTestId('ai-search-results').locator('a').first()).toHaveAttribute('href', 'https://www.cwa.gov.tw/taipei')
+  // 回答裡的連結點得開（交給系統瀏覽器；這裡攔下 window.open 看有沒有呼叫）
+  await page.evaluate(() => {
+    const w = window as unknown as { __opened: string[] }
+    w.__opened = []
+    window.open = (url) => (w.__opened.push(String(url)), null)
+  })
+  await answer.locator('.sd-ai-answer a', { hasText: '中央氣象署' }).click()
+  expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(['https://www.cwa.gov.tw/taipei'])
 
   // 請求：第一輪帶 tools、系統提示說明可以搜尋；接著搜尋；第二輪帶著工具的結果
   expect(seen.map((x) => x.path)).toEqual(['/v1/chat/completions', '/sx/search', '/v1/chat/completions'])

@@ -88,6 +88,11 @@ function TurnImage({ image }: { image: ChatImageRef }) {
   )
 }
 
+/** 回答裡的連結（搜尋來源、模型給的網址）：在瀏覽器打開。預覽會攔下點擊，沒接這個就點了沒反應。 */
+const openAnswerLink = (target: string, kind: 'url' | 'wikilink') => {
+  if (kind === 'url' && /^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
+}
+
 function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
@@ -147,7 +152,7 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
         </div>
       )}
       {turn.content ? (
-        <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" />
+        <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" onOpenLink={openAnswerLink} />
       ) : (
         streaming && !searching && !turn.reads?.some((x) => x.status === 'running') && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
       )}
