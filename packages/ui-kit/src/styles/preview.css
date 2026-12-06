@@ -15,6 +15,20 @@
 /* AI 的回答（側邊面板、懸浮視窗）：跟著容器的寬度，不要閱讀版面的留白 */
 .sd-reading.sd-ai-answer { max-width: none; margin: 0; padding: 0; font-size: 14px; line-height: 1.65; }
 .sd-ai-answer > :last-child { margin-bottom: 0; }
+/* 程式碼區塊、Mermaid 圖表右上角的按鈕（code-actions.ts）：高度 0 的一列貼在可見範圍的左邊，區塊橫向捲動時按鈕留在右上角 */
+.sd-code-actions {
+  position: sticky; left: 0; z-index: 1; height: 0; display: flex; justify-content: flex-end; gap: 4px; overflow: visible;
+  font-family: var(--font-sans); font-size: 11px; line-height: 1.4; white-space: nowrap;
+  opacity: 0; transition: opacity 0.12s;
+}
+.sd-has-code-actions:hover > .sd-code-actions, .sd-code-actions:focus-within { opacity: 1; }
+@media (hover: none) { .sd-code-actions { opacity: 1; } }
+.sd-code-actions button {
+  height: 22px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--border); cursor: pointer;
+  background: var(--popover); color: var(--muted-foreground);
+}
+.sd-code-actions button:hover { color: var(--foreground); background: var(--accent); }
+.sd-preview pre > .sd-code-actions { margin: -6px -10px 6px 0; top: 0; }
 .sd-preview > :first-child { margin-top: 0; }
 .sd-preview h1, .sd-preview h2, .sd-preview h3, .sd-preview h4, .sd-preview h5, .sd-preview h6 {
   font-weight: 650;

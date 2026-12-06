@@ -23,9 +23,11 @@ function createMd(diagrams: DiagramRenderer) {
   md.renderer.rules.fence = (tokens, idx, opts, env, self) => {
     const t = tokens[idx]!
     if (t.info.trim().toLowerCase() === 'mermaid') {
-      const r = diagrams.render(t.content.replace(/\n$/, ''))
+      const source = t.content.replace(/\n$/, '')
+      const r = diagrams.render(source)
       const line = t.attrGet('data-line')
-      const attr = line !== null ? ` data-line="${line}"` : ''
+      // data-source：圖表的原始碼（畫成 SVG 之後就看不到了；複製、插入這個圖表時用，見 code-actions.ts）
+      const attr = ` data-source="${escapeHtml(source)}"${line !== null ? ` data-line="${line}"` : ''}`
       if (r.ok) return `<div class="sd-mermaid" data-testid="preview-mermaid"${attr}>${r.svg}</div>\n`
       if (r.loading) return `<div class="sd-mermaid sd-mermaid-loading"${attr}></div>\n`
       return `<div class="sd-mermaid sd-mermaid-error"${attr}><pre>${escapeHtml(r.message)}</pre></div>\n`

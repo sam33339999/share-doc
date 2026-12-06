@@ -1018,6 +1018,7 @@
       "new": "New chat",
       "close": "Close",
       "copy": "Copy",
+      "copied": "Copied",
       "insert": "Insert at cursor",
       "noEditor": "No editor to insert into: click where you want it first",
       "thinking": "Thinking…",

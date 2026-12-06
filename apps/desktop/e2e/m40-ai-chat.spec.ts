@@ -176,12 +176,34 @@ test('側邊 AI 面板：還沒設定時帶去設定；回答串流出現；附�
   await second.getByTestId('ai-insert').click()
   await expect(editor(page)).toContainText('負責人是小明。小明。')
 
+  // 一則回答裡有兩版 Mermaid：每個圖表有自己的「複製」「插入到游標」，只拿第二個
+  reply = { parts: ['第一版\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n第二版\n\n', '```mermaid\nflowchart TD\n  X --> Y\n```\n'] }
+  await panel.getByTestId('ai-input').fill('畫兩版流程圖')
+  await panel.getByTestId('ai-send').click()
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  const charts = lastTurn(panel).getByTestId('preview-mermaid')
+  await expect(charts).toHaveCount(2)
+  await expect(charts.nth(1).locator('svg')).toBeVisible()
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await charts.nth(1).hover()
+  await charts.nth(1).getByTestId('code-action-insert').click()
+  // 筆記裡直接畫成圖表：只有第二版（X → Y）
+  await expect(editor(page).locator('.cm-sd-mermaid svg')).toHaveCount(1)
+  await expect(editor(page).locator('.cm-sd-mermaid')).toContainText('X')
+  await expect(editor(page).locator('.cm-sd-mermaid')).not.toContainText('A')
+  await expect(editor(page)).not.toContainText('第二版')
+  await charts.nth(0).hover()
+  await charts.nth(0).getByTestId('code-action-copy').click()
+  await expect(charts.nth(0).getByTestId('code-action-copy')).toHaveText('已複製')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('```mermaid\nflowchart LR\n  A --> B\n```')
+
   // 「頁面」分頁跟著目前的頁面：換頁是空的，回來還在；新對話換成空的（原本那段留在列表裡，見 m41）
   await createNote(page, '另一篇')
   await expect(panel.getByTestId('ai-context')).toContainText('另一篇')
   await expect(panel.getByTestId('ai-turn')).toHaveCount(0)
   await treeItem(page, '週會').click()
-  await expect(panel.getByTestId('ai-turn')).toHaveCount(6)
+  await expect(panel.getByTestId('ai-turn')).toHaveCount(8)
   await panel.getByTestId('ai-new').click()
   await expect(panel.getByTestId('ai-turn')).toHaveCount(0)
 

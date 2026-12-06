@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { lazyVersion, onLazyLoaded } from './lazy'
+import { attachCodeActions, type CodeAction } from './code-actions'
 import type { DiagramRenderer } from './diagram'
 import { createPreviewMount, renderMarkdown, type MountOptions, type PreviewMount } from './render'
 
@@ -11,6 +12,8 @@ export interface MarkdownPreviewProps extends MountOptions {
   embedded?: boolean
   /** 有留言的行（原文的行號，從 0 起算）：所在的區塊標上 `sd-commented`（左邊的色條）。 */
   commentLines?: number[]
+  /** 每個程式碼區塊、Mermaid 圖表右上角的按鈕（複製、插入…）；要給固定的陣列（換了會整排重做）。 */
+  codeActions?: CodeAction[]
 }
 
 /**
@@ -18,7 +21,7 @@ export interface MarkdownPreviewProps extends MountOptions {
  * 並排的欄寬、圖片的大小、嵌入頁面的高度，其他都是唯讀。
  */
 export function MarkdownPreview({
-  text, diagrams, className, embedded, commentLines, mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, onOpenLink, onResizeRow, onResizeImage, onResizeEmbed,
+  text, diagrams, className, embedded, commentLines, mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, onOpenLink, onResizeRow, onResizeImage, onResizeEmbed, codeActions,
 }: MarkdownPreviewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const opts = useRef<MountOptions>({})
@@ -53,6 +56,9 @@ export function MarkdownPreview({
   }, [mountMedia, mountEmbed, embedResizeLabels, imageResizeLabels, resizable, imagesResizable, embedsResizable])
   // 打字時只更新有變的區塊（整片重畫會讓預覽一直閃、圖片重新載入）
   useEffect(() => mount.current?.update(html), [html])
+  useEffect(() => {
+    if (ref.current && codeActions?.length) return attachCodeActions(ref.current, codeActions)
+  }, [codeActions])
   const linesKey = commentLines?.join(',') ?? ''
   useEffect(() => {
     if (ref.current) markCommentedBlocks(ref.current, linesKey ? linesKey.split(',').map(Number) : [])

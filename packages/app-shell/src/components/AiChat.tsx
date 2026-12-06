@@ -1,6 +1,6 @@
 // AI 對話的畫面：側邊面板（AiPanel，「全域」和「頁面」兩個分頁）和懸浮視窗（AiQuick，快速切換再按一次）共用同一個對話元件。
 // 回答是串流的（Host 的 aiStream）；對話的狀態和留存在 ai/chat.ts。規格見 docs/ai-chat-spec.md。
-import { MarkdownPreview } from '@share-doc/editor'
+import { MarkdownPreview, type CodeAction } from '@share-doc/editor'
 import { i18next, t as translate, useT } from '@share-doc/i18n'
 import type { TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
@@ -39,16 +39,43 @@ const SEARCH_AFTER = 8
 /** 懸浮視窗下面列出幾段最近的全域對話。 */
 const QUICK_RECENT = 3
 
-/** 把回答插到最後一個有焦點的編輯器（游標的位置；選取了文字就取代）。 */
-function insertIntoEditor(text: string): boolean {
+/**
+ * 把回答插到最後一個有焦點的編輯器（游標的位置；選取了文字就取代）。
+ * `block`：插入的是一整個區塊（```…```），前後跟同一行的其他文字隔開，不然圍欄不在行首就不算程式碼區塊。
+ */
+function insertIntoEditor(text: string, block = false): boolean {
   const target = editorTarget()
   if (!target) return false
   const { view, atEnd } = target
-  const range = atEnd ? { from: view.state.doc.length, to: view.state.doc.length } : view.state.selection.main
-  const insert = atEnd && view.state.doc.length > 0 ? `\n\n${text}` : text
+  const { doc } = view.state
+  const range = atEnd ? { from: doc.length, to: doc.length } : view.state.selection.main
+  let insert = text
+  if (atEnd) insert = doc.length > 0 ? `\n\n${text}` : text
+  else if (block) insert = `${doc.lineAt(range.from).from === range.from ? '' : '\n'}${text}${doc.lineAt(range.to).to === range.to ? '' : '\n'}`
   view.dispatch({ changes: { from: range.from, to: range.to, insert }, selection: { anchor: range.from + insert.length }, scrollIntoView: true, userEvent: 'input.paste' })
   view.focus()
   return true
+}
+
+/**
+ * 回答裡每個 Mermaid 圖表、程式碼區塊自己的「複製」「插入到游標」：一則回答有好幾版時只拿其中一個。
+ * 圖表複製的是含 ```mermaid 的整塊（貼進筆記就是圖表）；一般程式碼只複製內容。插入都是整塊。
+ */
+function useCodeActions(): CodeAction[] {
+  const t = useT()
+  return useMemo<CodeAction[]>(
+    () => [
+      { id: 'copy', label: t('ai.chat.copy'), run: (b) => navigator.clipboard.writeText(b.lang === 'mermaid' ? b.fenced : b.code).then(() => t('ai.chat.copied')) },
+      {
+        id: 'insert',
+        label: t('ai.chat.insert'),
+        run: (b) => {
+          if (!insertIntoEditor(b.fenced, true)) toast.error(t('ai.chat.noEditor'))
+        },
+      },
+    ],
+    [t],
+  )
 }
 
 /** 列表上的時間：今天 14:02、昨天、12/1（不是今年就加年份）。 */
@@ -96,6 +123,7 @@ const openAnswerLink = (target: string, kind: 'url' | 'wikilink') => {
 function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
+  const codeActions = useCodeActions()
   if (turn.role === 'user') {
     return (
       <div className="flex flex-col items-end gap-0.5" data-testid="ai-turn" data-role="user">
@@ -152,7 +180,7 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
         </div>
       )}
       {turn.content ? (
-        <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" onOpenLink={openAnswerLink} />
+        <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" onOpenLink={openAnswerLink} codeActions={codeActions} />
       ) : (
         streaming && !searching && !turn.reads?.some((x) => x.status === 'running') && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
       )}
