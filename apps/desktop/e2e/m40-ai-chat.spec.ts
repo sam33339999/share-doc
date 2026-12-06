@@ -11,14 +11,16 @@ interface Seen {
   path: string
   auth?: string
   apiKey?: string
-  body: { model: string; stream?: boolean; system?: string; max_tokens?: number; messages: { role: string; content: string }[] }
+  body: { model: string; stream?: boolean; system?: string; max_tokens?: number; tools?: { function: { name: string } }[]; messages: { role: string; content: string }[] }
 }
 
 let server: Server
 let base = ''
 const seen: Seen[] = []
 /** 下一個回答：要送的每一段，和送完第一段之後要不要停住（等測試放行，或一直不放）。 */
-let reply: { parts: string[]; hold?: Promise<void> } = { parts: ['OK'] }
+let reply: { parts: string[]; hold?: Promise<void>; call?: { name: string; args: unknown } } = { parts: ['OK'] }
+/** 伺服器不接受工具（帶了 tools 就回 400）。 */
+let rejectTools = false
 /** 目前停住的回應（測試結束時關掉，伺服器才關得起來）。 */
 const open = new Set<ServerResponse>()
 
@@ -44,7 +46,17 @@ test.beforeAll(async () => {
       res.writeHead(404).end('{}')
       return
     }
-    const { parts, hold } = reply
+    if (rejectTools && body.tools) {
+      res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'tools are not supported' } }))
+      return
+    }
+    const { parts, hold, call } = reply
+    // 要模型呼叫工具：帶了工具、而且還沒拿到工具的結果時，先回一個工具呼叫（OpenAI 相容）
+    if (call && body.tools && body.messages.at(-1)?.role !== 'tool') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call1', function: { name: call.name, arguments: JSON.stringify(call.args) } }] } }] })}\n\ndata: [DONE]\n\n`)
+      return
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     open.add(res)
     res.on('close', () => open.delete(res))
@@ -72,6 +84,7 @@ test.beforeEach(async () => {
   s = await launch()
   seen.length = 0
   reply = { parts: ['OK'] }
+  rejectTools = false
 })
 test.afterEach(async () => {
   await s.app.close()
@@ -299,6 +312,77 @@ test('筆記裡嵌入的頁面（![[頁面]]）一起交給模型：HTML 頁面�
   await expect(panel.getByTestId('ai-attached-embeds')).toContainText('刊物式')
   await expect(panel.getByTestId('ai-attached-skipped')).toContainText('還沒寫的')
   await expect(panel.getByTestId('ai-embeds-truncated')).toHaveCount(0)
+})
+
+test('嵌入的頁面太大：每次只附摘要，模型用 read_page 讀需要的部分（讀了什麼看得到）；可以改成附完整內容；伺服器不收工具也答得出來', async () => {
+  const { page } = s
+  await setUp(page)
+
+  await page.getByTestId('new-html').click()
+  await expect(page.getByTestId('html-page')).toBeVisible()
+  await page.getByTestId('note-title').fill('儀表板')
+  await page.getByTestId('note-title').press('Enter')
+  await expect(page.locator('[data-testid="html-source"] .cm-content')).toBeFocused()
+  const css = '.card { color: #123456; }\n'.repeat(500)
+  const js = 'function step(n) { return n + 1 }\n'.repeat(500)
+  await page.keyboard.insertText(`<title>營收儀表板</title><style>${css}</style>\n<button>重新整理</button>\n<script>${js}</script>`)
+  await expect(treeItem(page, '儀表板')).toBeVisible()
+  await createNote(page, '週報')
+  await editor(page).click()
+  await page.keyboard.insertText('![[儀表板]]\n')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('embed').first()).toBeVisible()
+
+  await page.getByTestId('ai-button').click()
+  const panel = page.getByTestId('ai-panel')
+  const system = (i: number) => seen[i]!.body.messages[0]!.content
+
+  // 只附摘要：系統提示很小，沒有樣式和程式碼；模型讀樣式，讀到的交回去
+  reply = { parts: ['主色是 #123456。'], call: { name: 'read_page', args: { title: '儀表板', part: 'styles' } } }
+  await panel.getByTestId('ai-input').fill('儀表板的主色是什麼？')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  await expect(lastTurn(panel)).toContainText('主色是 #123456。')
+  expect(seen).toHaveLength(2)
+  expect(seen[0]!.body.tools!.map((x) => x.function.name)).toEqual(['read_page'])
+  expect(system(0)).toContain('<embedded title="儀表板" kind="html" brief="true"')
+  expect(system(0)).toContain('button "重新整理"')
+  expect(system(0)).not.toContain('.card { color')
+  expect(system(0)).not.toContain('function step')
+  expect(system(0).length).toBeLessThan(4000)
+  expect(seen[1]!.body.messages.at(-1)!.content).toContain('.card { color: #123456; }')
+  expect(seen[1]!.body.messages.at(-1)!.content).not.toContain('function step')
+  await expect(lastTurn(panel).getByTestId('ai-read')).toHaveText('讀了「儀表板」的樣式')
+  await expect(panel.getByTestId('ai-attached-embeds')).toContainText('只附摘要')
+  await expect(panel.getByTestId('ai-embeds-mode')).toHaveAttribute('data-mode', 'brief')
+
+  // 下一輪：上一輪讀到的樣式不留在歷史裡
+  reply = { parts: ['好。'] }
+  await panel.getByTestId('ai-input').fill('謝謝')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toContainText('好。')
+  expect(seen[2]!.body.messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user'])
+  expect(JSON.stringify(seen[2]!.body.messages)).not.toContain('.card { color')
+
+  // 伺服器不收工具：不帶工具再問一次，照摘要回答
+  rejectTools = true
+  reply = { parts: ['只看得到摘要。'] }
+  await panel.getByTestId('ai-input').fill('程式碼在做什麼？')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  await expect(lastTurn(panel)).toContainText('只看得到摘要。')
+  expect(seen.at(-1)!.body.tools).toBeUndefined()
+
+  // 改成附完整內容：整份原始碼放進系統提示，不帶工具
+  await panel.getByTestId('ai-embeds-mode-toggle').click()
+  await expect(panel.getByTestId('ai-embeds-mode')).toHaveAttribute('data-mode', 'full')
+  reply = { parts: ['每次加一。'] }
+  await panel.getByTestId('ai-input').fill('再看一次')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toContainText('每次加一。')
+  expect(seen.at(-1)!.body.tools).toBeUndefined()
+  expect(seen.at(-1)!.body.messages[0]!.content).toContain('function step(n) { return n + 1 }')
+  expect(seen.at(-1)!.body.messages[0]!.content).not.toContain('read_page')
 })
 
 test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視窗（帶著打的字），第三次回到快速切換', async () => {

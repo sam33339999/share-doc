@@ -194,6 +194,25 @@ function scanBlocks(text: string): Block[] {
   return out
 }
 
+export type HtmlPart = 'markup' | 'styles' | 'scripts'
+
+/** 原始碼的其中一部分：`styles` 是所有 `<style>` 的內容、`scripts` 是所有 `<script>`（含標籤，看得出 type 和 src）、`markup` 是其餘的標記。 */
+export function htmlPart(text: string, part: HtmlPart): string {
+  const out: string[] = []
+  let at = 0
+  for (const b of scanBlocks(text)) {
+    const openFrom = text.lastIndexOf('<', b.from - 1)
+    const close = text.indexOf('>', b.to)
+    const end = close === -1 ? text.length : close + 1
+    if (part === 'markup') out.push(text.slice(at, openFrom))
+    else if (part === 'styles' && b.tag === 'style') out.push(text.slice(b.from, b.to).trim())
+    else if (part === 'scripts' && b.tag === 'script') out.push(text.slice(openFrom, end))
+    at = end
+  }
+  if (part === 'markup') out.push(text.slice(at))
+  return out.filter((s) => s.trim()).join(part === 'markup' ? '' : '\n\n')
+}
+
 /** 把 HTML 原始碼裡的函式庫、壓縮過的程式碼、內嵌的二進位資料換成一行說明。 */
 export function compactHtml(source: string): CompactHtml {
   const omitted: Omitted[] = []

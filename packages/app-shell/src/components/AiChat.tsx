@@ -18,7 +18,7 @@ import {
   selectChat, sendChat, setAttach, stopChat, treeIsComplete, UNDO_MS, useAiChat, type AttachedPage, type ChatImageRef, type ChatScope, type ChatSlot, type ChatTurn, type Conversation,
   type SearchCall,
 } from '../ai/chat'
-import { gatherPageContext } from '../ai/context'
+import { gatherPageContext, type EmbedMode } from '../ai/context'
 import { CHAT_IMAGE_MAX_COUNT, filesFromPaste, prepareImage, type DraftImage } from '../ai/images'
 import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_RATIO, AI_PANEL_MIN_WIDTH, useAiPanelWidth } from '../ai/panel-width'
 import { AI_QUICK_DEFAULT_SIZE, AI_QUICK_MAX_RATIO, useAiQuickSize } from '../ai/quick-size'
@@ -111,7 +111,7 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
         {!!turn.attached?.embeds?.length && (
           // 嵌入的頁面也一起送出去了：列出是哪幾頁。「頁面」分頁不標「附上」（一定是那一頁），但嵌入的要標：送出的範圍比那一頁大
           <div className="max-w-[85%] text-right text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="ai-attached-embeds">
-            {t('ai.chat.attachedEmbeds', { count: turn.attached.embeds.length, titles: turn.attached.embeds.map((e) => e.title || t('note.titlePlaceholder')).join('、') })}
+            {t(turn.attached.embeds.some((e) => e.brief) ? 'ai.chat.attachedEmbedsBrief' : 'ai.chat.attachedEmbeds', { count: turn.attached.embeds.length, titles: turn.attached.embeds.map((e) => e.title || t('note.titlePlaceholder')).join('、') })}
           </div>
         )}
         {!!turn.attached?.skipped?.length && (
@@ -126,6 +126,19 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
   const searching = !!turn.searches?.some((x) => x.status === 'running')
   return (
     <div className="group/turn min-w-0" data-testid="ai-turn" data-role="assistant" data-status={turn.status}>
+      {!!turn.reads?.length && (
+        // 模型自己讀了哪些嵌入的頁面（只附摘要時）：看得到它在做什麼
+        <div className="mb-2 flex flex-col gap-1" data-testid="ai-reads">
+          {turn.reads.map((x) => (
+            <div key={x.id} className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="ai-read" data-status={x.status}>
+              {x.status === 'running' ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : x.status === 'error' ? <TriangleAlert className="size-3.5 shrink-0" /> : <Paperclip className="size-3.5 shrink-0" />}
+              <span className="truncate">
+                {t(x.status === 'running' ? 'ai.chat.reading' : x.status === 'error' ? 'ai.chat.readFailed' : 'ai.chat.read', { title: x.title, part: x.part ? t(`ai.chat.readPart.${x.part}`) : '' })}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
       {!!turn.searches?.length && (
         <div className="mb-2 flex flex-col gap-1" data-testid="ai-searches">
           {turn.searches.map((x) => (
@@ -136,7 +149,7 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
       {turn.content ? (
         <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" />
       ) : (
-        streaming && !searching && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
+        streaming && !searching && !turn.reads?.some((x) => x.status === 'running') && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
       )}
       {streaming && turn.content && <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-foreground/50 align-middle" aria-hidden />}
       {turn.status === 'stopped' && <div className="mt-1 text-xs text-muted-foreground">{t('ai.chat.stopped')}</div>}
@@ -248,7 +261,7 @@ function useConversations(slot: ChatSlot): Conversation[] {
 interface ConversationProps {
   slot: ChatSlot
   /** 送出時要附上的頁面（讀最新的內容）；不給就不附。 */
-  getPage?: () => Promise<AttachedPage | null>
+  getPage?: (opts?: { embeds?: EmbedMode }) => Promise<AttachedPage | null>
   placeholder: string
   /** 還沒有對話時顯示的說明。 */
   empty: string
@@ -330,6 +343,9 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
   const stick = useRef(true)
   const lastAttached = useMemo(() => turns.findLast((x) => x.role === 'user')?.attached, [turns])
   const truncated = !!lastAttached?.truncated
+  /** 嵌入的頁面每次都附完整內容（預設是太大就只附摘要、模型需要時自己讀）。 */
+  const [fullEmbeds, setFullEmbeds] = useState(false)
+  const briefEmbeds = !!lastAttached?.embeds?.some((e) => e.brief)
   const truncatedEmbeds = useMemo(() => (lastAttached?.embeds ?? []).filter((e) => e.truncated).map((e) => e.title), [lastAttached])
 
   useEffect(() => {
@@ -355,8 +371,8 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
     setImages([])
     for (const i of images) URL.revokeObjectURL(i.url)
     stick.current = true
-    void sendChat(slot, text, { host, target: conn, page: getPage, search, images: images.map(({ blob, mime, width, height }) => ({ blob, mime, width, height })) })
-  }, [draft, images, preparing, busy, state, slot, host, conn, getPage, search])
+    void sendChat(slot, text, { host, target: conn, page: getPage && (() => getPage({ embeds: fullEmbeds ? 'full' : 'auto' })), search, images: images.map(({ blob, mime, width, height }) => ({ blob, mime, width, height })) })
+  }, [draft, images, preparing, busy, state, slot, host, conn, getPage, fullEmbeds, search])
   const canAttach = state !== 'setup'
 
   return (
@@ -407,6 +423,14 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
       {truncated && (
         <div className="border-t bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300" data-testid="ai-context-truncated">
           {t('ai.chat.contextTruncated')}
+        </div>
+      )}
+      {(briefEmbeds || fullEmbeds) && (
+        <div className="flex items-start gap-2 border-t px-4 py-1.5 text-xs text-muted-foreground" data-testid="ai-embeds-mode" data-mode={fullEmbeds ? 'full' : 'brief'}>
+          <span className="min-w-0 flex-1">{t(fullEmbeds ? 'ai.chat.embedsFull' : 'ai.chat.embedsBrief')}</span>
+          <button type="button" className="shrink-0 underline hover:text-foreground" onClick={() => setFullEmbeds((v) => !v)} data-testid="ai-embeds-mode-toggle">
+            {t(fullEmbeds ? 'ai.chat.embedsUseBrief' : 'ai.chat.embedsUseFull')}
+          </button>
         </div>
       )}
       {!!truncatedEmbeds.length && (
@@ -688,9 +712,9 @@ function useCurrentPage() {
   const row = useNav((s) => s.row)
   const node = current && current !== TASKS_PAGE ? tree.get(current) : undefined
   const page = node && node.kind !== 'folder' ? node : null
-  const getPage = useCallback(async (): Promise<AttachedPage | null> => {
+  const getPage = useCallback(async (opts: { embeds?: EmbedMode } = {}): Promise<AttachedPage | null> => {
     if (!page) return null
-    const ctx = await gatherPageContext({ host, registry, workspace: doc, nodes: tree }, page, row)
+    const ctx = await gatherPageContext({ host, registry, workspace: doc, nodes: tree }, page, row, opts)
     return ctx && { ...ctx, id: page.id }
   }, [host, registry, doc, tree, page, row])
   return { page, row, workspace: info.id, getPage }
@@ -860,7 +884,7 @@ export function AiPanel() {
 }
 
 /** 全域對話（側邊面板的「全域」分頁）：勾了「附上目前頁面」才附。 */
-function GlobalConversation({ slot, page, getPage, className }: { slot: ChatSlot; page: TreeNode | null; getPage: () => Promise<AttachedPage | null>; className?: string }) {
+function GlobalConversation({ slot, page, getPage, className }: { slot: ChatSlot; page: TreeNode | null; getPage: (opts?: { embeds?: EmbedMode }) => Promise<AttachedPage | null>; className?: string }) {
   const t = useT()
   const attach = useAiChat((s) => attachOf(s, slot))
   return (

@@ -11,7 +11,7 @@ import type { Host, SyncStatus } from '@share-doc/host-api'
 import { t as translate } from '@share-doc/i18n'
 import { create } from 'zustand'
 import { chatWithTools, webSearch, type ToolHandler } from './client'
-import { systemPrompt, WEB_SEARCH_TOOL, type EmbeddedContext, type PageContext } from './context'
+import { READ_PAGE_PARTS, READ_PAGE_TOOL, readEmbedded, systemPrompt, WEB_SEARCH_TOOL, type EmbeddedContext, type PageContext, type ReadPagePart } from './context'
 import { blobToBase64, type ChatImageData, type DraftImage } from './images'
 import type { ChatMessage, ChatStop, GenerativeTarget, ToolCall } from './protocols'
 import { formatSearchResults, type SearchResult, type SearchTarget } from './search'
@@ -36,6 +36,17 @@ export interface AttachedEmbed {
   truncated: boolean
   /** HTML 頁面：省略了貼在裡面的函式庫或內嵌資料。 */
   omitted: boolean
+  /** 只附了摘要（模型需要時用工具讀完整的內容）。 */
+  brief?: boolean
+}
+
+/** 回答中模型讀了一次嵌入的頁面（`read_page` 工具）。讀到的內容不存。 */
+export interface PageRead {
+  id: string
+  title: string
+  /** HTML 頁面只讀了哪一部分；讀全部時沒有這一項。 */
+  part?: Exclude<ReadPagePart, 'all'>
+  status: 'running' | 'done' | 'error'
 }
 
 /** 回合上附的一張圖片：內容在 ChatStore 的圖片那邊（用 `id` 讀）。 */
@@ -65,6 +76,8 @@ export interface ChatTurn {
   attached?: Attached
   /** 只有使用者的回合有：附的圖片。 */
   images?: ChatImageRef[]
+  /** 只有助理的回合有：這次回答讀了哪些嵌入的頁面（模型呼叫 read_page 工具）。 */
+  reads?: PageRead[]
   /** 只有助理的回合有：這次回答搜尋了什麼（模型呼叫 web_search 工具）。 */
   searches?: SearchCall[]
 }
@@ -502,6 +515,31 @@ export function webSearchTool(host: Host, target: SearchTarget, onResults?: (cal
   }
 }
 
+/**
+ * `read_page` 工具：讀這一輪只附了摘要的嵌入頁面。內容是送出時已經讀好的（`page`），不會再去讀別的頁面；
+ * 結果只在這次回答裡交給模型，不存進對話（下一輪要用就再讀一次）。
+ */
+export function readPageTool(page: PageContext): ToolHandler {
+  const titles = (page.embeds ?? []).map((e) => e.title)
+  return {
+    def: {
+      name: READ_PAGE_TOOL,
+      description:
+        'Read the content of a page embedded in the attached page (only its summary is included in the conversation). Returns up to 30000 characters per call. For HTML pages, read only the part you need when possible.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: `Title of the embedded page, exactly as in its <embedded> tag. One of: ${titles.map((x) => JSON.stringify(x)).join(', ')}` },
+          part: { type: 'string', enum: [...READ_PAGE_PARTS], description: 'HTML pages only: "styles" (CSS), "scripts" (JavaScript), "markup" (HTML without scripts and styles) or "all" (default).' },
+          offset: { type: 'number', description: 'Character offset to start from, to continue a long page (default 0).' },
+        },
+        required: ['title'],
+      },
+    },
+    run: async (input) => readEmbedded(page, input).text,
+  }
+}
+
 /** 要附上的頁面：內容和頁面的節點 ID。 */
 export type AttachedPage = PageContext & { id: string }
 
@@ -573,7 +611,7 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
           title: page.title,
           kind: page.kind,
           truncated: page.truncated,
-          ...(page.embeds?.length ? { embeds: page.embeds.map((e) => ({ title: e.title, kind: e.kind, truncated: e.truncated, omitted: !!e.omitted })) } : {}),
+          ...(page.embeds?.length ? { embeds: page.embeds.map((e) => ({ title: e.title, kind: e.kind, truncated: e.truncated, omitted: !!e.omitted, ...(e.full !== undefined ? { brief: true } : {}) })) } : {}),
           ...(page.skipped?.length ? { skipped: page.skipped.map((x) => x.target) } : {}),
         }
         patchTurn(id, user.id, (t) => ({ ...t, attached }))
@@ -585,8 +623,22 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
     const messages = await historyWithImages([...before, user])
     const search = opts.search ?? null
     const found = new Map<string, SearchResult[]>()
-    const tools = search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : []
+    // 嵌入的頁面只附了摘要時，模型可以自己讀完整的內容
+    const reader = page?.embeds?.some((e) => e.full !== undefined) ? [readPageTool(page)] : []
+    const tools = [...reader, ...(search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : [])]
+    let called = false
     const onTool = (call: ToolCall, result?: { content: string; isError: boolean }) => {
+      called = true
+      if (call.name === READ_PAGE_TOOL) {
+        const title = typeof call.input.title === 'string' ? call.input.title : ''
+        const part = READ_PAGE_PARTS.find((p) => p !== 'all' && p === call.input.part) as PageRead['part']
+        patchTurn(id, reply.id, (t) => {
+          const list = t.reads ?? []
+          if (!result) return { ...t, reads: [...list, { id: call.id, title, ...(part ? { part } : {}), status: 'running' }] }
+          return { ...t, reads: list.map((x) => (x.id === call.id ? { ...x, status: result.isError ? 'error' : 'done' } : x)) }
+        })
+        return
+      }
       if (call.name !== WEB_SEARCH_TOOL) return
       const query = typeof call.input.query === 'string' ? call.input.query : ''
       patchTurn(id, reply.id, (t) => {
@@ -598,15 +650,19 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
         return { ...t, searches: list.map((x) => (x.id === call.id ? done : x)) }
       })
     }
-    const r = await chatWithTools(
-      opts.host,
-      opts.target,
-      { system: systemPrompt(page, search ? { search: { today: today() } } : {}), messages },
-      tools,
-      (delta) => patchTurn(id, reply.id, (t) => ({ ...t, content: t.content + delta })),
-      onTool,
-      ctrl.signal,
-    )
+    const input = { system: systemPrompt(page, search ? { search: { today: today() } } : {}), messages }
+    let wrote = false
+    const onText = (delta: string) => {
+      wrote = true
+      patchTurn(id, reply.id, (t) => ({ ...t, content: t.content + delta }))
+    }
+    const ask = (list: ToolHandler[]) => chatWithTools(opts.host, opts.target, input, list, onText, onTool, ctrl.signal)
+    const r = await ask(tools).catch((e: unknown) => {
+      // 有些伺服器、模型不接受工具（自架的小模型常見）：只多帶了讀頁面的工具就失敗時，不帶工具再問一次，
+      // 模型照摘要回答（系統提示會要它告訴使用者可以改成附完整內容）
+      if (!reader.length || search || wrote || called || ctrl.signal.aborted) throw e
+      return ask([])
+    })
     patchTurn(id, reply.id, (t) => ({ ...t, status: r.aborted ? 'stopped' : 'done', stop: r.stop }))
   } catch (e) {
     patchTurn(id, reply.id, (t) => ({ ...t, status: ctrl.signal.aborted ? 'stopped' : 'error', ...(ctrl.signal.aborted ? {} : { error: e instanceof Error ? e.message : String(e) }) }))
