@@ -34,6 +34,8 @@ pub enum PropKind {
     Formula,
     Person,
     File,
+    /// 只收圖片的 file：存的格式一樣（見 [`file_entries`]），App 在儲存格裡直接顯示縮圖。
+    Image,
 }
 
 impl PropKind {
@@ -52,6 +54,7 @@ impl PropKind {
             "formula" => Self::Formula,
             "person" => Self::Person,
             "file" => Self::File,
+            "image" => Self::Image,
             _ => return None,
         })
     }
@@ -324,7 +327,7 @@ pub fn stored_value(prop: &PropDef, raw: Option<&serde_json::Value>) -> Value {
                 ids.iter().filter_map(|id| prop.option(id)).map(|o| Value::Text(o.name.clone())).collect();
             if names.is_empty() { Value::Empty } else { Value::List(names) }
         }
-        PropKind::File => {
+        PropKind::File | PropKind::Image => {
             let names: Vec<Value> = file_entries(Some(raw)).into_iter().map(|f| Value::Text(f.name)).collect();
             if names.is_empty() { Value::Empty } else { Value::List(names) }
         }

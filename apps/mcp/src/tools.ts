@@ -2,7 +2,7 @@
 // 改動經過 Relay 即時出現在 App 裡。回傳給模型的都是純文字。
 import type { TreeNode } from '@share-doc/model'
 import {
-  addOption, addPerson, addProp, addRow, children, createNode, DEFAULT_VIEW, findRowByTitle, initDatabase, isInTrash, readPeople,
+  addOption, addPerson, addProp, addRow, children, createNode, DEFAULT_VIEW, fileEntries, findRowByTitle, initDatabase, isInTrash, readPeople,
   readProps, readRow, readTree, readViews, resolveLinkPath, rowLinkPath, rowsMap, rowsOf, setCell, TITLE_PROP, type PropDef, type PropType,
   addReply, addThread, findMentions, participantsOf, readThreads, recordComment, setResolved, type CommentAuthor,
   accountsOf, personForMember, recordAssignment,
@@ -11,6 +11,7 @@ import {
 } from '@share-doc/model'
 import zhTW from '@share-doc/i18n/locales/zh-TW.json'
 import type * as Y from 'yjs'
+import { ImageError, loadImage } from './images'
 import type { Session } from './session'
 import { deleteText, typeText } from './typing'
 
@@ -24,8 +25,17 @@ const KIND_LABEL: Record<TreeNode['kind'], string> = { folder: '資料夾', note
 /** 有正文（`body`）、可以用 edit_page 改的頁面。 */
 const HAS_BODY: ReadonlySet<TreeNode['kind']> = new Set(['note', 'html'])
 
-/** 可以用 MCP 新增的欄位類型（rollup、file 要在 App 裡設定）。 */
-export const CREATABLE_TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'relation', 'formula'] as const
+/** 可以用 MCP 新增的欄位類型（rollup 要在 App 裡設定）。 */
+export const CREATABLE_TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'image', 'file', 'relation', 'formula'] as const
+
+/** create_database、add_property 的一個欄位。 */
+export interface PropInput {
+  name: string
+  type: (typeof CREATABLE_TYPES)[number]
+  options?: string[]
+  target?: string
+  formula?: string
+}
 
 /** read_page_file 一次最多回傳多少字。 */
 const FILE_MAX_CHARS = 60_000
@@ -427,29 +437,61 @@ export class Tools {
   async createDatabase(input: {
     title: string
     parent?: string
-    properties?: { name: string; type: (typeof CREATABLE_TYPES)[number]; options?: string[]; target?: string; formula?: string }[]
+    properties?: PropInput[]
   }): Promise<string> {
     this.writable()
     const parent = input.parent ? (await this.resolveKind(input.parent, 'folder')).id : ''
     // 先檢查欄位，避免建到一半
-    const targets = new Map<string, string>()
-    for (const p of input.properties ?? []) {
-      if (p.type === 'relation') {
-        if (!p.target) throw new ToolError(`關聯欄位「${p.name}」要指定 target（連到哪個資料庫）。`)
-        targets.set(p.name, (await this.resolveKind(p.target, 'database')).id)
-      }
-      if (p.type === 'formula' && !p.formula) throw new ToolError(`公式欄位「${p.name}」要給 formula。`)
-    }
+    const defs = await this.propDefs(input.properties ?? [], [zhTW.database.titleProp])
     const id = createNode(this.s.workspace, { kind: 'database', title: input.title.trim(), parent })
     await this.s.withDoc(id, (doc) => {
       initDatabase(doc, { title: zhTW.database.titleProp, view: zhTW.database.defaultView })
-      for (const p of input.properties ?? []) {
-        const propId = addProp(doc, { name: p.name, type: p.type, target: targets.get(p.name), formula: p.formula })
-        for (const o of p.options ?? []) addOption(doc, propId, o)
-      }
+      this.addProps(doc, defs)
     })
     await this.s.flush()
     return `已建立資料庫「${input.title.trim()}」（id: ${id}）。\n\n${await this.readDatabase(id)}`
+  }
+
+  /** 在已經有的資料庫新增欄位。 */
+  async addProperty(input: { database: string; properties: PropInput[] }): Promise<string> {
+    const db = await this.resolveKind(input.database, 'database')
+    this.writable(db.id)
+    if (!input.properties.length) throw new ToolError('properties 至少要有一個欄位。')
+    await this.s.withDoc(db.id, async (doc) => {
+      const defs = await this.propDefs(input.properties, readProps(doc).map((p) => p.name))
+      doc.transact(() => this.addProps(doc, defs))
+    })
+    await this.s.flush()
+    return `已在資料庫「${db.title}」新增欄位：${input.properties.map((p) => `${p.name.trim()}（${p.type}）`).join('、')}。\n\n${await this.readDatabase(db.id)}`
+  }
+
+  /** 檢查要新增的欄位（名稱不能重複、關聯要有目標、公式要有內容），關聯的目標換成資料庫 ID。 */
+  private async propDefs(inputs: PropInput[], existing: string[]): Promise<(PropInput & { target?: string })[]> {
+    const key = (s: string) => s.trim().toLocaleLowerCase()
+    const taken = new Set(existing.map(key))
+    const out: PropInput[] = []
+    for (const p of inputs) {
+      const name = p.name.trim()
+      if (!name) throw new ToolError('欄位名稱不能是空的。')
+      // 欄位值是用名稱指定的（add_row、update_row），同名的欄位會分不出來
+      if (taken.has(key(name))) throw new ToolError(`已經有「${name}」這個欄位，請換一個名稱。`)
+      taken.add(key(name))
+      let target: string | undefined
+      if (p.type === 'relation') {
+        if (!p.target) throw new ToolError(`關聯欄位「${name}」要指定 target（連到哪個資料庫）。`)
+        target = (await this.resolveKind(p.target, 'database')).id
+      }
+      if (p.type === 'formula' && !p.formula) throw new ToolError(`公式欄位「${name}」要給 formula。`)
+      out.push({ ...p, name, target })
+    }
+    return out
+  }
+
+  private addProps(doc: Y.Doc, defs: PropInput[]) {
+    for (const p of defs) {
+      const propId = addProp(doc, { name: p.name, type: p.type, target: p.target, formula: p.type === 'formula' ? p.formula : undefined })
+      if (p.type === 'select' || p.type === 'multi_select') for (const o of p.options ?? []) addOption(doc, propId, o)
+    }
   }
 
   async readDatabase(ref: string, opts: { view?: string; limit?: number } = {}): Promise<string> {
@@ -529,8 +571,8 @@ export class Tools {
     if (t.kind !== 'row') throw new ToolError(`「${input.row}」不是資料列。用「資料庫/列」或列的 ID。`)
     this.writable(t.db.id)
     await this.s.withDoc(t.db.id, async (doc) => {
-      const values = await this.cellValues(doc, t.db, input.values)
       const before = readRow(doc, t.rowId)
+      const values = await this.cellValues(doc, t.db, input.values, before ?? {})
       doc.transact(() => {
         for (const [propId, v] of Object.entries(values)) setCell(doc, t.rowId, propId, v)
       })
@@ -541,18 +583,18 @@ export class Tools {
   }
 
   /** 欄位名稱 → 值（模型給的是名稱和人看得懂的值）轉成 propId → 儲存的值。單選、多選、人員沒有的選項會自動新增。 */
-  private async cellValues(doc: Y.Doc, db: TreeNode, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async cellValues(doc: Y.Doc, db: TreeNode, input: Record<string, unknown>, current: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     const props = readProps(doc)
     const out: Record<string, unknown> = {}
     for (const [key, raw] of Object.entries(input)) {
       const prop = props.find((p) => p.id === key) ?? props.find((p) => p.name.trim().toLocaleLowerCase() === key.trim().toLocaleLowerCase())
       if (!prop) throw new ToolError(`資料庫「${db.title}」沒有「${key}」這個欄位。有：${props.map((p) => p.name).join('、')}`)
-      out[prop.id] = await this.toStored(doc, prop, raw)
+      out[prop.id] = await this.toStored(doc, prop, raw, current[prop.id])
     }
     return out
   }
 
-  private async toStored(doc: Y.Doc, prop: PropDef, raw: unknown): Promise<unknown> {
+  private async toStored(doc: Y.Doc, prop: PropDef, raw: unknown, current?: unknown): Promise<unknown> {
     if (raw === null || raw === undefined || raw === '') return null
     const list = (v: unknown) => (Array.isArray(v) ? v : String(v).split(/[,，、]/)).map((x) => String(x).trim()).filter(Boolean)
     const bad = (why: string): never => {
@@ -604,8 +646,28 @@ export class Tools {
       case 'rollup':
       case 'formula':
         return bad('是計算出來的，不能直接設定。')
-      case 'file':
-        return bad('目前不能透過 MCP 設定（要在 App 裡上傳檔案）。')
+      case 'image': {
+        // 這一格已經有的圖片（檔名或 blob ID）留著；其他的當成路徑或網址讀進來
+        // 不能用 list()：網址和 data: URL 裡會有逗號
+        const had = fileEntries(current)
+        const out: ReturnType<typeof fileEntries> = []
+        for (const src of (Array.isArray(raw) ? raw : [raw]).map((x) => String(x).trim()).filter(Boolean)) {
+          const kept = had.find((f) => f.id === src || f.name === src)
+          if (kept) {
+            if (!out.some((f) => f.id === kept.id)) out.push(kept)
+            continue
+          }
+          const img = await loadImage(src).catch((e) => (e instanceof ImageError ? bad(`：${e.message}`) : Promise.reject(e)))
+          const ref = await this.s.host.putBlob(img.data, img.mime)
+          if (!out.some((f) => f.id === ref.id)) out.push({ id: ref.id, name: img.name, mime: img.mime, size: img.data.length })
+        }
+        return out
+      }
+      case 'file': {
+        // 只能拿掉：留下的用檔名（或 blob ID）指定。上傳任意檔案要在 App 裡做
+        const had = fileEntries(current)
+        return list(raw).map((x) => had.find((f) => f.id === x || f.name === x) ?? bad(`只能留下這一格已經有的檔案（${had.map((f) => f.name).join('、') || '目前沒有'}）；新的檔案要在 App 裡上傳。圖片可以改用 image 欄位。`))
+      }
       default: {
         // 新增了欄位類型卻沒在這裡處理：typecheck 會在這裡失敗
         const unknown: never = type
@@ -642,6 +704,7 @@ function display(prop: PropDef, value: unknown, computed: string | undefined, pe
     case 'checkbox':
       return value === true ? '✓' : ''
     case 'file':
+    case 'image':
       return Array.isArray(value) ? value.map((f) => String((f as { name?: string }).name ?? '')).join(', ') : ''
     default:
       return typeof value === 'object' ? JSON.stringify(value) : String(value)

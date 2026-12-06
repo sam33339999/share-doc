@@ -53,6 +53,7 @@ export function cellText(prop: PropDef, value: unknown, computed: string | undef
     case 'checkbox':
       return value === true ? '✓' : ''
     case 'file':
+    case 'image':
       return Array.isArray(value) ? value.map((f) => String((f as { name?: string }).name ?? '')).join(', ') : ''
     default:
       return typeof value === 'object' ? JSON.stringify(value) : String(value)

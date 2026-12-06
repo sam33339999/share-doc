@@ -49,6 +49,7 @@ fn fixture() -> Workspace {
     set(&db, "schema", "title", json!({ "name": "名稱", "type": "title", "order": "a0" }));
     set(&db, "schema", "owner", json!({ "name": "負責人", "type": "person", "order": "a1" }));
     set(&db, "schema", "files", json!({ "name": "附件", "type": "file", "order": "a2" }));
+    set(&db, "schema", "photos", json!({ "name": "照片", "type": "image", "order": "a2V" }));
     set(&db, "schema", "names", json!({ "name": "負責人名單", "type": "formula", "order": "a3",
         "formula": "join(map(prop(\"負責人\"), concat(\"@\", current)), \" \")" }));
     set(&db, "schema", "count", json!({ "name": "圖片數", "type": "formula", "order": "a4",
@@ -56,7 +57,8 @@ fn fixture() -> Workspace {
     set(&db, "rows", "r1", json!({ "_order": "a1", "_created": 0, "title": "設計", "owner": ["pa", "pb"],
         "files": [{ "id": IMG, "name": "草圖.png", "mime": "image/png", "size": 3 }, { "id": PDF, "name": "規格.pdf", "mime": "application/pdf", "size": 4 }] }));
     set(&db, "rows", "r2", json!({ "_order": "a2", "_created": 0, "title": "實作", "owner": ["pc", "deleted-person"] }));
-    set(&db, "rows", "r3", json!({ "_order": "a3", "_created": 0, "title": "測試", "files": [{ "id": "not-a-blob", "name": "壞的" }] }));
+    set(&db, "rows", "r3", json!({ "_order": "a3", "_created": 0, "title": "測試", "files": [{ "id": "not-a-blob", "name": "壞的" }],
+        "photos": [{ "id": IMG, "name": "截圖.png", "mime": "image/png", "size": 3 }] }));
     set(&db, "views", "v", json!({ "name": "v", "type": "table", "order": "a0" }));
 
     let mut ws = Workspace::open(Box::new(MemoryStore::new()));
@@ -127,6 +129,11 @@ fn file_values_and_list_formulas() {
     assert_eq!(r.rows, vec!["r1"]);
     let r = with_view(&mut ws, json!({ "filters": [{ "prop": "files", "op": "is_not_empty" }] }));
     assert_eq!(r.rows, vec!["r1"]);
+    // image 欄位存的格式跟 file 一樣：篩選、搜尋看檔名
+    let r = with_view(&mut ws, json!({ "filters": [{ "prop": "photos", "op": "contains", "value": "截圖" }] }));
+    assert_eq!(r.rows, vec!["r3"]);
+    let r = with_view(&mut ws, json!({ "filters": [{ "prop": "photos", "op": "is_empty" }] }));
+    assert_eq!(r.rows, vec!["r1", "r2"]);
 }
 
 #[test]
@@ -138,6 +145,9 @@ fn gallery_covers() {
     // file 欄位：第一個圖片檔
     let r = with_view(&mut ws, json!({ "type": "gallery", "cover": "files" }));
     assert_eq!(r.covers.unwrap(), [("r1".to_string(), IMG.to_string())].into_iter().collect());
+    // image 欄位也可以當封面
+    let r = with_view(&mut ws, json!({ "type": "gallery", "cover": "photos" }));
+    assert_eq!(r.covers.unwrap(), [("r3".to_string(), IMG.to_string())].into_iter().collect());
     // 正文的第一張圖（程式碼區塊和一般連結不算）
     let r = with_view(&mut ws, json!({ "type": "gallery", "cover": "body" }));
     assert_eq!(r.covers.unwrap(), [("r2".to_string(), IMG.to_string())].into_iter().collect());
@@ -164,6 +174,9 @@ fn export_import_keeps_people_and_files() {
                 { "id": png, "name": "草圖.png", "mime": "image/png", "size": 3 },
                 { "id": docx, "name": "報告.docx", "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "size": doc_bytes.len() }
             ])));
+        }
+        if let Some(yrs::Out::YMap(r3)) = rows.get(&txn, "r3") {
+            r3.insert(&mut txn, "photos", any(json!([{ "id": png, "name": "截圖.png", "mime": "image/png", "size": 3 }])));
         }
     }
     let diff = yrs::ReadTxn::encode_state_as_update_v1(&d.transact(), &before);
@@ -202,6 +215,10 @@ fn export_import_keeps_people_and_files() {
     assert_eq!(r.computed["r1"]["names"].display, "@小明 @Amy");
     assert_eq!(r.computed["r2"]["names"].display, "@小華 @新來的");
     assert_eq!(r.computed["r1"]["count"].display, "1");
+    // image 欄位跟 file 一樣匯出成檔案、匯入變回 blob
+    assert!(file("任務/測試.md").contains(&format!(r#""照片": [{{"mime":"image/png","name":"截圖.png","path":"../assets/{png}.png"}}]"#)), "{}", file("任務/測試.md"));
+    let r = with_view(&mut ws2, json!({ "type": "gallery", "cover": "photos" }));
+    assert_eq!(r.covers.unwrap(), [("r3".to_string(), png.clone())].into_iter().collect());
     let people = sd_core::db::model::read_people(ws2.doc(WORKSPACE_DOC).unwrap());
     assert!(people.iter().any(|p| p.id == "pa" && p.name == "小明" && p.color == "#e11d48"));
     assert_eq!(people.len(), 4);

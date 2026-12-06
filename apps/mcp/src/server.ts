@@ -16,6 +16,8 @@ const INSTRUCTIONS = `share-doc 是一個即時共編的筆記和資料庫 App�
   HTML 頁面的原始碼一樣可以用 read_page 讀、用 edit_page 改。
   使用者上傳 zip 做成的 HTML 頁面另外附帶檔案（JS、CSS、圖片）：read_page 會列出路徑和大小，read_page_file 讀其中一個文字檔；
   標成「函式庫」的（React、three.js、打包過的檔案）通常不用讀。附帶的檔案是唯讀的，只有入口的 HTML（原始碼）可以用 edit_page 改。
+- 資料庫：create_database 建立、add_property 在已經有的資料庫加欄位、read_database 讀、add_row / update_row 新增和修改資料列。
+  圖片欄位（image）的值是圖片的完整路徑或網址，你給了之後會上傳到工作區，App 在儲存格顯示縮圖。
 - 筆記和資料列可以留言（給人看的討論，不改正文）：list_comments 讀、add_comment 留言或回覆、resolve_comment 標成已解決。
   read_page 會提示有幾個未解決的留言；被要求「看留言、處理意見」時，改完正文可以回覆並標成已解決。
 - 筆記可以貼標籤（read_page 會列出）：list_labels 看有哪些標籤和說明，set_labels 貼上或拿掉。`
@@ -35,7 +37,18 @@ async function run(f: () => Promise<string> | string): Promise<Result> {
 const page = z.string().describe('頁面的 ID、標題，或「資料庫標題/列標題」')
 const values = z
   .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()]))
-  .describe('欄位名稱 → 值。單選填選項名稱、多選和人員填名稱陣列（沒有的會自動新增；人員也可以填工作區成員的名稱或 email，會連到他的帳號、通知他）、日期填 YYYY-MM-DD、關聯填對方資料列的標題、null 清空')
+  .describe(
+    '欄位名稱 → 值。單選填選項名稱、多選和人員填名稱陣列（沒有的會自動新增；人員也可以填工作區成員的名稱或 email，會連到他的帳號、通知他）、日期填 YYYY-MM-DD、關聯填對方資料列的標題、null 清空。' +
+      '圖片（image）填陣列，每一項是這台電腦上圖片的完整路徑、http(s) 網址或 data: URL（會上傳到工作區），或這一格已經有的圖片檔名（留著）；沒列出來的會被拿掉',
+  )
+
+const property = z.object({
+  name: z.string().min(1),
+  type: z.enum(CREATABLE_TYPES).describe('image：圖片（儲存格顯示縮圖，可以當相簿檢視的封面）；file：任何檔案（要在 App 裡上傳）'),
+  options: z.array(z.string()).optional().describe('單選、多選的選項'),
+  target: z.string().optional().describe('relation：連到哪個資料庫（ID 或標題）'),
+  formula: z.string().optional().describe('formula：公式，例如 prop("價格") * 2'),
+})
 
 export function createServer(session: Session, version: string): McpServer {
   const tools = new Tools(session)
@@ -192,20 +205,23 @@ export function createServer(session: Session, version: string): McpServer {
       inputSchema: {
         title: z.string().min(1),
         parent: z.string().optional().describe('放在哪個資料夾（ID 或標題）'),
-        properties: z
-          .array(
-            z.object({
-              name: z.string().min(1),
-              type: z.enum(CREATABLE_TYPES),
-              options: z.array(z.string()).optional().describe('單選、多選的選項'),
-              target: z.string().optional().describe('relation：連到哪個資料庫（ID 或標題）'),
-              formula: z.string().optional().describe('formula：公式，例如 prop("價格") * 2'),
-            }),
-          )
-          .optional(),
+        properties: z.array(property).optional(),
       },
     },
     (input) => run(() => tools.createDatabase(input)),
+  )
+
+  server.registerTool(
+    'add_property',
+    {
+      title: '新增欄位',
+      description: '在已經有的資料庫新增一個或多個欄位（加在最後面；已經有的資料列在新欄位是空的）。欄位名稱不能跟現有的重複。',
+      inputSchema: {
+        database: z.string().describe('資料庫的 ID 或標題'),
+        properties: z.array(property).min(1),
+      },
+    },
+    (input) => run(() => tools.addProperty(input)),
   )
 
   server.registerTool(

@@ -242,7 +242,8 @@
       "rollup": "彙總",
       "formula": "公式",
       "person": "人員",
-      "file": "檔案"
+      "file": "檔案",
+      "image": "圖片"
     },
     "ops": {
       "contains": "包含",
@@ -310,6 +311,9 @@
     "downloadFailed": "無法下載「{{name}}」：本機和 Relay 都沒有",
     "fileTooLarge": "「{{name}}」超過 {{max}}，無法加入",
     "noFiles": "還沒有檔案",
+    "notImage": "「{{name}}」不是圖片，無法加入",
+    "noImages": "還沒有圖片",
+    "addImages": "加入圖片",
     "uploading": "上傳中…",
     "addFiles": "加入檔案",
     "fileStatus": {

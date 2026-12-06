@@ -1,6 +1,6 @@
 import { useT } from '@share-doc/i18n'
 import {
-  addView, BOARD_GROUP_TYPES, deleteView, filterOps, opNeedsValue, updateView, type FilterDef, type PropDef, type SortDef, type ViewDef,
+  addView, BOARD_GROUP_TYPES, deleteView, filterOps, isFileType, opNeedsValue, updateView, type FilterDef, type PropDef, type SortDef, type ViewDef,
   type ViewType,
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
@@ -294,8 +294,8 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
                 onSelectView(
                   addView(doc, 'gallery', t('database.galleryView'), null, null, {
                     hidden: props.filter((p) => p.type !== 'title').map((p) => p.id),
-                    // 有檔案欄位就用它當封面，不然用正文的第一張圖
-                    cover: props.find((p) => p.type === 'file')?.id ?? 'body',
+                    // 有圖片欄位（沒有就檔案欄位）就用它當封面，不然用正文的第一張圖
+                    cover: (props.find((p) => p.type === 'image') ?? props.find((p) => p.type === 'file'))?.id ?? 'body',
                   }),
                 )
               }
@@ -338,7 +338,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
             <option value="">{t('database.coverNone')}</option>
             <option value="body">{t('database.coverBody')}</option>
             {props
-              .filter((p) => p.type === 'file')
+              .filter((p) => isFileType(p.type))
               .map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}

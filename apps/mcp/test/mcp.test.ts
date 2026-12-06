@@ -1,12 +1,12 @@
 // 透過真的 sd-relay 測試：一邊是 MCP server（用 MCP client 呼叫工具），一邊是「App」（另一個共編者，各自的本地副本）。
 // 檢查 App 那邊收得到修改、看得到 Claude 的頭像和游標。
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { addLabel, addPerson, addReply, createNode, linkPerson, notificationsFor, readLabels, readNodeLabels, readPeople, readRow, readThreads, readTree, rowsOf, updateLabel, writeSite } from '@share-doc/model'
+import { addLabel, addPerson, addReply, createNode, fileEntries, linkPerson, notificationsFor, readLabels, readNodeLabels, readPeople, readProps, readRow, readThreads, readTree, rowsOf, updateLabel, writeSite } from '@share-doc/model'
 import { afterAll, afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import { signUp, type TestAccount } from '../../../packages/sync-client/testing/relay'
 import * as Y from 'yjs'
@@ -77,7 +77,7 @@ describe('MCP server（經過 Relay）', () => {
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
-        'add_comment', 'add_row', 'backlinks', 'create_database', 'create_html_page', 'create_page', 'edit_page', 'list_comments', 'list_pages',
+        'add_comment', 'add_property', 'add_row', 'backlinks', 'create_database', 'create_html_page', 'create_page', 'edit_page', 'list_comments', 'list_pages',
         'list_labels', 'read_database', 'read_page', 'read_page_file', 'resolve_comment', 'search', 'set_labels', 'update_row',
       ].sort(),
     )
@@ -464,6 +464,66 @@ describe('MCP server（經過 Relay）', () => {
     expect((await call('update_row', { row: '任務/寫 MCP', values: { 截止: '明天' } })).text).toContain('YYYY-MM-DD')
     expect((await call('update_row', { row: '任務/寫 MCP', values: { 不存在: 1 } })).text).toContain('沒有「不存在」這個欄位')
     expect((await call('add_row', { database: '任務', values: { 專案: ['沒有這個'] } })).text).toContain('沒有「沒有這個」這一列')
+    viewer.registry.release(db)
+  })
+  it('在已經有的資料庫加欄位；圖片欄位用路徑填、留下舊的、拿掉；不是圖片的檔案不收', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const session = await open(room)
+    const call = await mcp(session)
+    expect((await call('create_database', { title: '商品', properties: [{ name: '價格', type: 'number' }] })).isError).toBe(false)
+    expect((await call('add_row', { database: '商品', values: { 名稱: '杯子', 價格: 120 } })).isError).toBe(false)
+
+    const added = await call('add_property', {
+      database: '商品',
+      properties: [
+        { name: '照片', type: 'image' },
+        { name: '分類', type: 'select', options: ['餐具', '文具'] },
+      ],
+    })
+    expect(added.isError).toBe(false)
+    expect(added.text).toContain('照片：image')
+    expect(added.text).toContain('分類：select（選項：餐具、文具）')
+    // 名稱重複（不分大小寫、前後空白）、關聯沒給目標：整批都不加
+    expect((await call('add_property', { database: '商品', properties: [{ name: '備註', type: 'text' }, { name: ' 照片 ', type: 'text' }] })).text).toContain('已經有「照片」這個欄位')
+    expect((await call('add_property', { database: '商品', properties: [{ name: '供應商', type: 'relation' }] })).text).toContain('要指定 target')
+    expect((await call('add_property', { database: '沒有這個', properties: [{ name: 'x', type: 'text' }] })).isError).toBe(true)
+
+    const db = (await waitTitle(viewer, '商品')).id
+    const dbDoc = await viewer.registry.acquire(db)
+    await vi.waitFor(() => expect(readProps(dbDoc).map((p) => [p.name, p.type])).toEqual([['名稱', 'title'], ['價格', 'number'], ['照片', 'image'], ['分類', 'select']]))
+    const photo = readProps(dbDoc).find((p) => p.name === '照片')!.id
+
+    // 圖片：本機路徑（看內容判斷類型，不看副檔名）
+    const dir = mkdtempSync(join(tmpdir(), 'sd-mcp-img-'))
+    dirs.push(dir)
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+    writeFileSync(join(dir, 'front.png'), png)
+    writeFileSync(join(dir, 'back'), new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9]))
+    writeFileSync(join(dir, 'secret.png'), 'not an image at all')
+    const set = await call('update_row', { row: '商品/杯子', values: { 照片: [join(dir, 'front.png'), join(dir, 'back')] } })
+    expect(set.isError).toBe(false)
+    expect(set.text).toContain('照片：front.png, back.jpg')
+    const rowId = rowsOf(dbDoc)[0]!.id
+    await vi.waitFor(() => expect(fileEntries(readRow(dbDoc, rowId)?.[photo]).map((f) => [f.name, f.mime, f.size])).toEqual([['front.png', 'image/png', 11], ['back.jpg', 'image/jpeg', 6]]))
+    // blob 也傳到 App 那邊
+    const front = fileEntries(readRow(dbDoc, rowId)?.[photo])[0]!.id
+    await vi.waitFor(async () => expect((await viewer.host.getBlob(front))?.data).toEqual(png), { timeout: 10_000 })
+
+    // 留下舊的（用檔名）、加新的（data: URL）；沒列出來的拿掉
+    const svg = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')}`
+    expect((await call('update_row', { row: '商品/杯子', values: { 照片: ['front.png', svg] } })).text).toContain('照片：front.png, image.svg')
+    expect(fileEntries((await session.withDoc(db, (d) => readRow(d, rowId)))?.[photo]).map((f) => f.id)[0]).toBe(front)
+
+    // 不是圖片、找不到、相對路徑：回報給模型，原本的值不動
+    expect((await call('update_row', { row: '商品/杯子', values: { 照片: [join(dir, 'secret.png')] } })).text).toContain('不是圖片')
+    expect((await call('update_row', { row: '商品/杯子', values: { 照片: [join(dir, 'nope.png')] } })).text).toContain('找不到檔案')
+    expect((await call('update_row', { row: '商品/杯子', values: { 照片: ['pics/a.png'] } })).text).toContain('完整路徑')
+    expect((await call('read_database', { database: '商品' })).text).toContain('front.png, image.svg')
+
+    // 新增列時一起給；null 清空
+    expect((await call('add_row', { database: '商品', values: { 名稱: '盤子', 照片: [join(dir, 'front.png')], 分類: '餐具' } })).text).toContain('照片：front.png')
+    expect((await call('update_row', { row: '商品/杯子', values: { 照片: null } })).text).toContain('照片：—')
     viewer.registry.release(db)
   })
 })

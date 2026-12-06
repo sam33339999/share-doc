@@ -242,7 +242,8 @@
       "rollup": "Rollup",
       "formula": "Formula",
       "person": "Person",
-      "file": "Files"
+      "file": "Files",
+      "image": "Images"
     },
     "ops": {
       "contains": "contains",
@@ -310,6 +311,9 @@
     "downloadFailed": "Cannot download \"{{name}}\": not on this device or the relay",
     "fileTooLarge": "\"{{name}}\" is larger than {{max}}",
     "noFiles": "No files yet",
+    "notImage": "“{{name}}” is not an image",
+    "noImages": "No images yet",
+    "addImages": "Add images",
     "uploading": "Uploading…",
     "addFiles": "Add files",
     "fileStatus": {

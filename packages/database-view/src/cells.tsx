@@ -12,7 +12,7 @@ import { Check, ExternalLink, Maximize2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { optionClass } from './colors'
 import { useDb } from './context'
-import { FileCell } from './files'
+import { FileCell, ImageThumbs } from './files'
 import { PersonEditor } from './people'
 
 export function OptionBadge({ name, color, className }: { name: string; color?: string; className?: string }) {
@@ -239,6 +239,12 @@ function ReadOnlyCell({ prop, rowId, value, compact }: { prop: PropDef; rowId: s
       return text(ids.map((id) => people.find((p) => p.id === id)?.name ?? '').filter(Boolean).join(', '))
     case 'file':
       return text(fileEntries(value).map((f) => f.name).join(', '))
+    case 'image':
+      return (
+        <div className="flex min-h-8 items-center px-2 py-1" data-testid={`cell-${prop.id}`}>
+          <ImageThumbs value={value} />
+        </div>
+      )
     case 'relation':
     case 'rollup':
     case 'formula':
@@ -316,6 +322,7 @@ export function Cell({ prop, rowId, values, compact }: { prop: PropDef; rowId: s
     case 'person':
       return <PersonEditor prop={prop} rowId={rowId} value={value} />
     case 'file':
+    case 'image':
       return <FileCell prop={prop} rowId={rowId} value={value} />
     case 'rollup':
     case 'formula':

@@ -5,10 +5,10 @@ import { newId } from './ids'
 
 export type PropType =
   | 'title' | 'text' | 'number' | 'select' | 'multi_select' | 'date' | 'checkbox' | 'url'
-  | 'relation' | 'rollup' | 'formula' | 'person' | 'file'
+  | 'relation' | 'rollup' | 'formula' | 'person' | 'file' | 'image'
 
 export const PROP_TYPES: PropType[] = [
-  'text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'file', 'relation', 'rollup', 'formula',
+  'text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'file', 'image', 'relation', 'rollup', 'formula',
 ]
 
 export const ROLLUP_FNS = [
@@ -70,7 +70,7 @@ export interface ViewDef {
   dateProp: string | null
   hidden: string[]
   widths: Record<string, number>
-  /** 相簿檢視的封面：'body'（正文的第一張圖）或 file 欄位的 ID；null 是不顯示。 */
+  /** 相簿檢視的封面：'body'（正文的第一張圖）或 file / image 欄位的 ID；null 是不顯示。 */
   cover: string | null
 }
 
@@ -323,6 +323,7 @@ export function filterOps(type: PropType): string[] {
     case 'relation':
     case 'person':
     case 'file':
+    case 'image':
       return ['contains', 'not_contains', 'is_empty', 'is_not_empty']
     case 'date':
       return ['is', 'before', 'after', 'on_or_before', 'on_or_after', 'is_empty', 'is_not_empty']
@@ -333,6 +334,9 @@ export function filterOps(type: PropType): string[] {
       return ['contains', 'not_contains', 'equals', 'not_equals', 'starts_with', 'ends_with', 'is_empty', 'is_not_empty']
   }
 }
+
+/** 儲存格裡放檔案的欄位（file：任何檔案；image：只收圖片，儲存格直接顯示縮圖）。存的格式一樣，見 fileEntries。 */
+export const isFileType = (type: PropType) => type === 'file' || type === 'image'
 
 /** 一列只會有一個值：select，或設定成「只能連一筆」的 relation。 */
 export const isSingleValue = (prop: Pick<PropDef, 'type' | 'limit'>) =>

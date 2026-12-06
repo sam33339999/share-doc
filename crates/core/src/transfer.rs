@@ -496,7 +496,7 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                             (PropKind::MultiSelect | PropKind::Person, Some(J::Array(a))) => J::Array(
                                 a.iter().filter_map(|v| v.as_str()).filter_map(|id| p.option(id)).map(|o| J::String(o.name.clone())).collect(),
                             ),
-                            (PropKind::File, raw @ Some(_)) => {
+                            (PropKind::File | PropKind::Image, raw @ Some(_)) => {
                                 let prefix = "../".repeat(depth + 1);
                                 J::Array(
                                     file_entries(raw)
@@ -1210,7 +1210,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                                 }
                                 J::Array(ids)
                             }
-                            "file" => {
+                            "file" | "image" => {
                                 let mut out = vec![];
                                 for f in v.as_array().cloned().unwrap_or_default() {
                                     let (rel, name, mime) = match &f {

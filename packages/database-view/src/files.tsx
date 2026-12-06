@@ -1,4 +1,5 @@
-// file 欄位：檔案存成 blob（跟圖片一樣透過 Relay 同步），儲存格裡記檔名、類型、大小。
+// file / image 欄位：檔案存成 blob（跟圖片一樣透過 Relay 同步），儲存格裡記檔名、類型、大小。
+// image 欄位只收圖片，儲存格直接顯示縮圖（file 欄位顯示檔名）。
 // 每個檔案顯示同步狀態：已同步、等待上傳、在 Relay 上（打開時下載）、找不到、只在這台。
 import type { BlobStatus, Host } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
@@ -177,9 +178,34 @@ function FileRow({ f, status, onRemove }: { f: FileEntry; status: BlobStatus | u
   )
 }
 
+function Thumb({ f, missing }: { f: FileEntry; missing: boolean }) {
+  const url = useBlobUrl(missing ? null : f.id)
+  return url ? (
+    <img src={url} alt={f.name} title={f.name} className="size-7 shrink-0 rounded border object-cover" data-testid="image-thumb" />
+  ) : (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded border bg-muted text-muted-foreground" title={f.name} data-testid="image-thumb">
+      <FileImage className="size-3.5" />
+    </span>
+  )
+}
+
+/** image 欄位在儲存格裡的樣子：一排縮圖（唯讀的儲存格、看板卡片也用）。 */
+export function ImageThumbs({ value, className }: { value: unknown; className?: string }) {
+  const files = fileEntries(value)
+  const statusOf = useBlobStatus(files.map((f) => f.id))
+  return (
+    <span className={cn('flex flex-wrap items-center gap-1', className)}>
+      {files.map((f) => (
+        <Thumb key={f.id} f={f} missing={statusOf(f.id) === 'missing'} />
+      ))}
+    </span>
+  )
+}
+
 export function FileCell({ prop, rowId, value }: { prop: PropDef; rowId: string; value: unknown }) {
   const t = useT()
   const { doc, host } = useDb()
+  const images = prop.type === 'image'
   const files = fileEntries(value)
   const statusOf = useBlobStatus(files.map((f) => f.id))
   const input = useRef<HTMLInputElement>(null)
@@ -196,6 +222,10 @@ export function FileCell({ prop, rowId, value }: { prop: PropDef; rowId: string;
           continue
         }
         const mime = file.type || 'application/octet-stream'
+        if (images && !mime.startsWith('image/')) {
+          toast.error(t('database.notImage', { name: file.name }))
+          continue
+        }
         const ref = await host.putBlob(new Uint8Array(await file.arrayBuffer()), mime)
         added.push({ id: ref.id, name: file.name, mime, size: file.size })
       }
@@ -216,13 +246,16 @@ export function FileCell({ prop, rowId, value }: { prop: PropDef; rowId: string;
     <Popover>
       <PopoverTrigger asChild>
         <button className="flex min-h-8 w-full flex-wrap items-center gap-1 px-2 py-1 text-left" data-testid={`cell-${prop.id}`}>
-          {files.map((f) => (
+          {images ? (
+            <ImageThumbs value={value} />
+          ) : files.map((f) => (
             <span key={f.id} className="inline-flex max-w-full items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 text-xs" data-testid="file-chip">
               <Paperclip className="size-3 shrink-0" />
               <span className="truncate">{f.name}</span>
               <StatusIcon status={statusOf(f.id)} />
             </span>
           ))}
+          {images && files.map((f) => <StatusIcon key={f.id} status={statusOf(f.id)} />)}
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-80 p-2" align="start" data-testid="file-popover">
@@ -233,11 +266,11 @@ export function FileCell({ prop, rowId, value }: { prop: PropDef; rowId: string;
             ))}
           </ul>
         ) : (
-          <p className="mb-2 px-1 text-sm text-muted-foreground">{t('database.noFiles')}</p>
+          <p className="mb-2 px-1 text-sm text-muted-foreground">{t(images ? 'database.noImages' : 'database.noFiles')}</p>
         )}
-        <input ref={input} type="file" multiple className="hidden" onChange={(e) => void add(e.target.files).finally(() => (e.target.value = ''))} data-testid="file-input" />
+        <input ref={input} type="file" multiple accept={images ? 'image/*' : undefined} className="hidden" onChange={(e) => void add(e.target.files).finally(() => (e.target.value = ''))} data-testid="file-input" />
         <Button variant="outline" size="sm" className="w-full" disabled={busy} onClick={() => input.current?.click()} data-testid="file-add">
-          <Plus /> {busy ? t('database.uploading') : t('database.addFiles')}
+          <Plus /> {busy ? t('database.uploading') : t(images ? 'database.addImages' : 'database.addFiles')}
         </Button>
       </PopoverContent>
     </Popover>

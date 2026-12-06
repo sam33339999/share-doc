@@ -187,3 +187,35 @@ test('檔案欄位、列表和相簿檢視（封面用檔案欄位的第一張�
   await page.keyboard.press('Escape')
   await expect(gallery.getByTestId('gallery-cover-empty')).toHaveCount(0)
 })
+
+test('圖片欄位：儲存格顯示縮圖、不是圖片的檔案不收、相簿預設用它當封面', async () => {
+  const { page } = s
+  await newDatabase(page, '商品')
+  await addProp(page, '附件', '檔案')
+  await addProp(page, '照片', '圖片')
+  await addRow(page, '杯子')
+
+  await cell(page, '杯子', 2).locator('button').first().click()
+  const pop = page.getByTestId('file-popover')
+  await expect(pop).toContainText('還沒有圖片')
+  await pop.getByTestId('file-input').setInputFiles([
+    { name: 'front.png', mimeType: 'image/png', buffer: PNG },
+    { name: '規格.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') },
+  ])
+  // 只收圖片
+  await expect(page.getByText('「規格.pdf」不是圖片，無法加入')).toBeVisible()
+  await expect(pop.getByTestId('file-item')).toHaveText([/front\.png/])
+  await page.keyboard.press('Escape')
+
+  // 儲存格裡直接是縮圖，不是檔名
+  const thumb = cell(page, '杯子', 2).getByTestId('image-thumb')
+  await expect(thumb).toHaveCount(1)
+  await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1)
+  await expect(cell(page, '杯子', 2).getByTestId('file-chip')).toHaveCount(0)
+
+  // 相簿：有圖片欄位時用它當封面（排在檔案欄位前面）
+  await page.getByTestId('add-view').click()
+  await page.getByTestId('add-gallery').click()
+  const cover = page.getByTestId('gallery-view').getByTestId('gallery-card').getByTestId('gallery-cover').locator('img')
+  await expect.poll(() => cover.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1)
+})

@@ -114,7 +114,7 @@ claude mcp add share-doc --env SHARE_DOC_TOKEN=<token> -- node /path/to/share-do
 其他選項：`--name`（App 裡顯示的名字，預設 Claude）、`--color`、`--typing-ms`（打字速度，0 = 一次寫完）、
 `--data`（本地副本的位置，預設 `~/.local/share/share-doc-mcp`）。也可以用環境變數 `SHARE_DOC_RELAY`、`SHARE_DOC_ROOM`…
 
-工具：`list_pages`、`read_page`、`search`、`backlinks`、`create_page`、`edit_page`、`create_database`、`read_database`、`add_row`、`update_row`。
+工具：`list_pages`、`read_page`、`search`、`backlinks`、`create_page`、`edit_page`、`create_database`、`add_property`、`read_database`、`add_row`、`update_row`。
 
 > ⚠️ Claude 寫入的內容不能用你的 Ctrl+Z 復原（共編時每個人只復原自己的修改）。不需要時到設定頁撤銷 token。
 

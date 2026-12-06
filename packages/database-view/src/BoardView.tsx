@@ -12,6 +12,7 @@ import {
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Paperclip, Plus } from 'lucide-react'
 import { OptionBadge } from './cells'
+import { ImageThumbs } from './files'
 import { PersonBadge } from './people'
 import { useDb } from './context'
 
@@ -57,6 +58,9 @@ function Card({ rowId, column, view, multi }: { rowId: string; column: string; v
             return personIds(v, people)
               .filter((id) => !(p.id === view.groupBy && id === column))
               .map((id) => <PersonBadge key={`${p.id}:${id}`} person={people.find((x) => x.id === id)!} />)
+          }
+          if (p.type === 'image') {
+            return fileEntries(v).length ? <ImageThumbs key={p.id} value={v} /> : null
           }
           if (p.type === 'file') {
             const n = fileEntries(v).length
