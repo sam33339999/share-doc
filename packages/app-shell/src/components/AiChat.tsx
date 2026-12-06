@@ -108,6 +108,17 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
             <span className="truncate">{t('ai.chat.attached', { title: turn.attached.title || t('note.titlePlaceholder') })}</span>
           </div>
         )}
+        {!!turn.attached?.embeds?.length && (
+          // 嵌入的頁面也一起送出去了：列出是哪幾頁。「頁面」分頁不標「附上」（一定是那一頁），但嵌入的要標：送出的範圍比那一頁大
+          <div className="max-w-[85%] text-right text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="ai-attached-embeds">
+            {t('ai.chat.attachedEmbeds', { count: turn.attached.embeds.length, titles: turn.attached.embeds.map((e) => e.title || t('note.titlePlaceholder')).join('、') })}
+          </div>
+        )}
+        {!!turn.attached?.skipped?.length && (
+          <div className="max-w-[85%] text-right text-[11px] text-amber-700 dark:text-amber-300 [overflow-wrap:anywhere]" data-testid="ai-attached-skipped">
+            {t('ai.chat.embedsSkipped', { titles: turn.attached.skipped.join('、') })}
+          </div>
+        )}
       </div>
     )
   }
@@ -317,7 +328,9 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
   const list = useRef<HTMLDivElement>(null)
   /** 使用者往上捲去看前面的內容時，新的字進來不要把畫面拉回最下面。 */
   const stick = useRef(true)
-  const truncated = useMemo(() => !!turns.findLast((x) => x.role === 'user')?.attached?.truncated, [turns])
+  const lastAttached = useMemo(() => turns.findLast((x) => x.role === 'user')?.attached, [turns])
+  const truncated = !!lastAttached?.truncated
+  const truncatedEmbeds = useMemo(() => (lastAttached?.embeds ?? []).filter((e) => e.truncated).map((e) => e.title), [lastAttached])
 
   useEffect(() => {
     if (seed) setDraft(seed)
@@ -394,6 +407,11 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
       {truncated && (
         <div className="border-t bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300" data-testid="ai-context-truncated">
           {t('ai.chat.contextTruncated')}
+        </div>
+      )}
+      {!!truncatedEmbeds.length && (
+        <div className="border-t bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300" data-testid="ai-embeds-truncated">
+          {t('ai.chat.embedsTruncated', { titles: truncatedEmbeds.join('、') })}
         </div>
       )}
       {state === 'setup' ? (
@@ -672,9 +690,9 @@ function useCurrentPage() {
   const page = node && node.kind !== 'folder' ? node : null
   const getPage = useCallback(async (): Promise<AttachedPage | null> => {
     if (!page) return null
-    const ctx = await gatherPageContext({ host, registry, workspace: doc }, page, row)
+    const ctx = await gatherPageContext({ host, registry, workspace: doc, nodes: tree }, page, row)
     return ctx && { ...ctx, id: page.id }
-  }, [host, registry, doc, page, row])
+  }, [host, registry, doc, tree, page, row])
   return { page, row, workspace: info.id, getPage }
 }
 

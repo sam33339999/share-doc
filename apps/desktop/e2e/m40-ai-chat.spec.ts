@@ -257,6 +257,50 @@ test('側邊 AI 面板：HTML 頁面附上原始碼、資料庫附上表格；�
   await expect(lastTurn(panel)).toHaveAttribute('data-status', 'error')
 })
 
+test('筆記裡嵌入的頁面（![[頁面]]）一起交給模型：HTML 頁面省略貼在裡面的函式庫、附頁面卡；找不到的列出來', async () => {
+  const { page } = s
+  await setUp(page)
+
+  // 被嵌入的 HTML 頁面：前面貼了一整份壓縮過的函式庫，自己寫的在後面
+  await page.getByTestId('new-html').click()
+  await expect(page.getByTestId('html-page')).toBeVisible()
+  await page.getByTestId('note-title').fill('刊物式')
+  await page.getByTestId('note-title').press('Enter')
+  await expect(page.locator('[data-testid="html-source"] .cm-content')).toBeFocused()
+  const library = `/*! three.js r160 | MIT */\n!function(){${'var a=b.c(d);'.repeat(4000)}}();`
+  await page.keyboard.insertText(`<title>每日刊物</title><script>${library}</script>\n<h1>頭條</h1><button>換資料來源</button>\n<script>function loadFeed() {}</script>`)
+  await expect(treeItem(page, '刊物式')).toBeVisible()
+
+  await createNote(page, '模糊系統')
+  await editor(page).click()
+  await page.keyboard.insertText('五種版型：\n![[刊物式]]\n![[還沒寫的]]\n')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('embed').first()).toBeVisible()
+
+  await page.getByTestId('ai-button').click()
+  const panel = page.getByTestId('ai-panel')
+  await panel.getByTestId('ai-input').fill('去看嵌入的頁面')
+  await panel.getByTestId('ai-input').press('Enter')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+
+  const system = seen[0]!.body.messages[0]!.content
+  expect(system).toContain('titled "模糊系統"')
+  expect(system).toContain('The page embeds another page')
+  expect(system).toContain('<embedded title="刊物式" kind="html">')
+  expect(system).toContain('Title: 每日刊物')
+  expect(system).toContain('button "換資料來源"')
+  expect(system).toContain('three.js r160 (inline, omitted)')
+  expect(system).toContain('function loadFeed() {}')
+  expect(system).toContain('[library omitted: three.js r160')
+  expect(system).not.toContain('var a=b.c(d);')
+  expect(system).toContain('- ![[還沒寫的]] (no page with that title)')
+
+  // 送出了哪些頁面，畫面上看得到
+  await expect(panel.getByTestId('ai-attached-embeds')).toContainText('刊物式')
+  await expect(panel.getByTestId('ai-attached-skipped')).toContainText('還沒寫的')
+  await expect(panel.getByTestId('ai-embeds-truncated')).toHaveCount(0)
+})
+
 test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視窗（帶著打的字），第三次回到快速切換', async () => {
   const { page } = s
   await setUp(page)

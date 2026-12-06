@@ -11,7 +11,7 @@ import type { Host, SyncStatus } from '@share-doc/host-api'
 import { t as translate } from '@share-doc/i18n'
 import { create } from 'zustand'
 import { chatWithTools, webSearch, type ToolHandler } from './client'
-import { systemPrompt, WEB_SEARCH_TOOL, type PageContext } from './context'
+import { systemPrompt, WEB_SEARCH_TOOL, type EmbeddedContext, type PageContext } from './context'
 import { blobToBase64, type ChatImageData, type DraftImage } from './images'
 import type { ChatMessage, ChatStop, GenerativeTarget, ToolCall } from './protocols'
 import { formatSearchResults, type SearchResult, type SearchTarget } from './search'
@@ -22,6 +22,20 @@ export interface Attached {
   title: string
   kind: PageContext['kind']
   truncated: boolean
+  /** 一起附上的嵌入頁面（那一頁裡的 `![[頁面]]`）；沒有就沒有這一項。 */
+  embeds?: AttachedEmbed[]
+  /** 寫了 `![[…]]` 但沒有附上的目標（找不到、讀不到、太多）。 */
+  skipped?: string[]
+}
+
+/** 一起附上的一個嵌入頁面。 */
+export interface AttachedEmbed {
+  title: string
+  kind: EmbeddedContext['kind']
+  /** 太長，只附了一部分。 */
+  truncated: boolean
+  /** HTML 頁面：省略了貼在裡面的函式庫或內嵌資料。 */
+  omitted: boolean
 }
 
 /** 回合上附的一張圖片：內容在 ChatStore 的圖片那邊（用 `id` 讀）。 */
@@ -554,7 +568,14 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
       page = (await opts.page?.()) ?? null
     } finally {
       if (page) {
-        const attached: Attached = { page: page.id, title: page.title, kind: page.kind, truncated: page.truncated }
+        const attached: Attached = {
+          page: page.id,
+          title: page.title,
+          kind: page.kind,
+          truncated: page.truncated,
+          ...(page.embeds?.length ? { embeds: page.embeds.map((e) => ({ title: e.title, kind: e.kind, truncated: e.truncated, omitted: !!e.omitted })) } : {}),
+          ...(page.skipped?.length ? { skipped: page.skipped.map((x) => x.target) } : {}),
+        }
         patchTurn(id, user.id, (t) => ({ ...t, attached }))
       }
       // 使用者的回合先存起來（回答中 App 被關掉，下次還看得到問了什麼）
