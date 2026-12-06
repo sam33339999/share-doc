@@ -1060,7 +1060,15 @@
       "webSearchOn": "Web search: {{engine}} (the model searches when it needs to)",
       "webSearchSetup": "Web search isn’t set up: fill in the search engine’s Base URL and key in Settings and press “Save connection”",
       "webSearchNotReady": "Web search not set up",
-      "classifyLink": "Want AI to sort and label your notes? Go to “Workspace › Labels” in settings"
+      "classifyLink": "Want AI to sort and label your notes? Go to “Workspace › Labels” in settings",
+      "image": "Image",
+      "imageTitle": "Image",
+      "imageAdd": "Attach images (you can also paste or drop them)",
+      "imageRemove": "Remove image",
+      "imageDrop": "Drop to attach images",
+      "imageOnly": "Only images can be attached",
+      "imageTooMany": "A message can have at most {{count}} images",
+      "imageFailed": "Couldn't read this image: {{name}}"
     },
     "chats": {
       "title": "AI chats",

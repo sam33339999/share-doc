@@ -10,15 +10,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/compo
 import { Tabs, TabsList, TabsTrigger } from '@share-doc/ui-kit/components/tabs'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Globe, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Globe, ImagePlus, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
-  attachOf, conversationsIn, currentChatId, deleteChat, globalSlot, loadChats, newChat, pageSlot, purgePageChats, quickSlot, renameChat, resetSlot,
-  selectChat, sendChat, setAttach, stopChat, treeIsComplete, UNDO_MS, useAiChat, type AttachedPage, type ChatScope, type ChatSlot, type ChatTurn, type Conversation,
+  attachOf, chatImage, conversationsIn, currentChatId, deleteChat, globalSlot, loadChats, newChat, pageSlot, purgePageChats, quickSlot, renameChat, resetSlot,
+  selectChat, sendChat, setAttach, stopChat, treeIsComplete, UNDO_MS, useAiChat, type AttachedPage, type ChatImageRef, type ChatScope, type ChatSlot, type ChatTurn, type Conversation,
   type SearchCall,
 } from '../ai/chat'
 import { gatherPageContext } from '../ai/context'
+import { CHAT_IMAGE_MAX_COUNT, filesFromPaste, prepareImage, type DraftImage } from '../ai/images'
 import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_RATIO, AI_PANEL_MIN_WIDTH, useAiPanelWidth } from '../ai/panel-width'
 import { AI_QUICK_DEFAULT_SIZE, AI_QUICK_MAX_RATIO, useAiQuickSize } from '../ai/quick-size'
 import { useGenerativeReady, useWebSearch } from '../ai/hooks'
@@ -61,13 +62,46 @@ export function relativeTime(ts: number, now = Date.now(), lng: string | undefin
   return d.toLocaleDateString(lng, d.getFullYear() === today.getFullYear() ? { month: 'numeric', day: 'numeric' } : { year: 'numeric', month: 'numeric', day: 'numeric' })
 }
 
+/** 使用者回合裡的一張圖片（內容從這台裝置的儲存讀；讀不到就顯示一個空框）。 */
+function TurnImage({ image }: { image: ChatImageRef }) {
+  const t = useT()
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    let made: string | null = null
+    void chatImage(image.id).then((blob) => {
+      if (!live || !blob) return
+      made = URL.createObjectURL(blob)
+      setUrl(made)
+    })
+    return () => {
+      live = false
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [image.id])
+  // 先照比例留好位置：圖片讀進來時列表不會跳
+  const style = { aspectRatio: `${image.width} / ${image.height}`, width: Math.min(image.width, 240) }
+  return url ? (
+    <img src={url} alt={t('ai.chat.image')} style={style} className="max-w-full rounded-lg border object-cover" data-testid="ai-turn-image" />
+  ) : (
+    <div style={style} className="max-w-full rounded-lg border bg-muted" data-testid="ai-turn-image" data-missing />
+  )
+}
+
 function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   if (turn.role === 'user') {
     return (
       <div className="flex flex-col items-end gap-0.5" data-testid="ai-turn" data-role="user">
-        <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary/10 px-3 py-1.5 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.content}</div>
+        {!!turn.images?.length && (
+          <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+            {turn.images.map((i) => (
+              <TurnImage key={i.id} image={i} />
+            ))}
+          </div>
+        )}
+        {turn.content && <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary/10 px-3 py-1.5 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.content}</div>}
         {showAttached && turn.attached && (
           <div className="flex max-w-[85%] items-center gap-1 text-[11px] text-muted-foreground" data-testid="ai-attached">
             <Paperclip className="size-3 shrink-0" />
@@ -219,7 +253,18 @@ interface ConversationProps {
   className?: string
 }
 
-/** 對話：訊息列表＋輸入框。Enter 送出、Shift+Enter 換行、回答中按 Esc 或停止鍵停下來。 */
+/** 輸入框上還沒送出的一張圖片。 */
+interface Pending extends DraftImage {
+  key: number
+  url: string
+}
+let pendingSeq = 0
+const hasFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes('Files')
+
+/**
+ * 對話：訊息列表＋輸入框。Enter 送出、Shift+Enter 換行、回答中按 Esc 或停止鍵停下來。
+ * 圖片可以貼上、拖進來、按按鈕選檔；送出前縮圖顯示在輸入框上面，可以移除。
+ */
 function ConversationView({ slot, getPage, placeholder, empty, showAttached, above, belowEmpty, seed, autoFocus, className }: ConversationProps) {
   const t = useT()
   const { host } = useHost()
@@ -229,6 +274,45 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
   const webSearch = useWebSearch()
   const search = webSearch.target
   const [draft, setDraft] = useState(seed ?? '')
+  const [images, setImages] = useState<Pending[]>([])
+  /** 還在處理（縮小）的圖片有幾張：處理完才能送出。 */
+  const [preparing, setPreparing] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const pending = useRef(images)
+  pending.current = images
+  // 關掉時放掉縮圖的網址
+  useEffect(() => () => pending.current.forEach((i) => URL.revokeObjectURL(i.url)), [])
+
+  const addFiles = useCallback(
+    (files: readonly File[]) => {
+      const room = CHAT_IMAGE_MAX_COUNT - pending.current.length
+      // 沒有類型的檔案也試試看（有些來源不給類型），解不開再說
+      const picked = files.filter((f) => !f.type || f.type.startsWith('image/'))
+      if (picked.length < files.length) toast.error(t('ai.chat.imageOnly'))
+      if (picked.length > room) toast.error(t('ai.chat.imageTooMany', { count: CHAT_IMAGE_MAX_COUNT }))
+      for (const file of picked.slice(0, Math.max(0, room))) {
+        setPreparing((n) => n + 1)
+        prepareImage(file)
+          .then(
+            (img) =>
+              setImages((list) => {
+                if (list.length >= CHAT_IMAGE_MAX_COUNT) return list
+                return [...list, { ...img, key: ++pendingSeq, url: URL.createObjectURL(img.blob) }]
+              }),
+            () => void toast.error(t('ai.chat.imageFailed', { name: file.name || t('ai.chat.image') })),
+          )
+          .finally(() => setPreparing((n) => n - 1))
+      }
+    },
+    [t],
+  )
+  const removeImage = (key: number) =>
+    setImages((list) => {
+      const gone = list.find((i) => i.key === key)
+      if (gone) URL.revokeObjectURL(gone.url)
+      return list.filter((i) => i.key !== key)
+    })
   const input = useRef<HTMLTextAreaElement>(null)
   const list = useRef<HTMLDivElement>(null)
   /** 使用者往上捲去看前面的內容時，新的字進來不要把畫面拉回最下面。 */
@@ -253,14 +337,40 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
 
   const send = useCallback(() => {
     const text = draft.trim()
-    if (!text || busy || state !== 'ready') return
+    if ((!text && !images.length) || preparing || busy || state !== 'ready') return
     setDraft('')
+    setImages([])
+    for (const i of images) URL.revokeObjectURL(i.url)
     stick.current = true
-    void sendChat(slot, text, { host, target: conn, page: getPage, search })
-  }, [draft, busy, state, slot, host, conn, getPage, search])
+    void sendChat(slot, text, { host, target: conn, page: getPage, search, images: images.map(({ blob, mime, width, height }) => ({ blob, mime, width, height })) })
+  }, [draft, images, preparing, busy, state, slot, host, conn, getPage, search])
+  const canAttach = state !== 'setup'
 
   return (
-    <div className={cn('flex min-h-0 flex-col', className)} data-testid="ai-conversation" data-conversation={id ?? ''}>
+    <div
+      className={cn('relative flex min-h-0 flex-col', className)}
+      data-testid="ai-conversation"
+      data-conversation={id ?? ''}
+      onDragOver={(e) => {
+        if (!canAttach || !hasFiles(e)) return
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+      }}
+      onDrop={(e) => {
+        if (!canAttach || !hasFiles(e)) return
+        e.preventDefault()
+        setDragging(false)
+        addFiles([...e.dataTransfer.files])
+      }}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-1 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background/80 text-sm text-muted-foreground" data-testid="ai-image-drop">
+          {t('ai.chat.imageDrop')}
+        </div>
+      )}
       <div
         ref={list}
         className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3"
@@ -297,7 +407,46 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
       ) : (
         <div className="border-t p-3">
           {above}
+          {(images.length > 0 || preparing > 0) && (
+            <div className="mb-2 flex flex-wrap gap-1.5" data-testid="ai-image-drafts">
+              {images.map((i) => (
+                <div key={i.key} className="group/img relative size-14" data-testid="ai-image-draft">
+                  <img src={i.url} alt={t('ai.chat.image')} className="size-full rounded-md border object-cover" />
+                  <button
+                    type="button"
+                    className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground"
+                    onClick={() => removeImage(i.key)}
+                    title={t('ai.chat.imageRemove')}
+                    aria-label={t('ai.chat.imageRemove')}
+                    data-testid="ai-image-remove"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+              {preparing > 0 && (
+                <div className="flex size-14 items-center justify-center rounded-md border bg-muted" data-testid="ai-image-preparing">
+                  <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex items-end gap-2">
+            <input
+              ref={picker}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              hidden
+              data-testid="ai-image-input"
+              onChange={(e) => {
+                addFiles([...(e.target.files ?? [])])
+                e.target.value = ''
+              }}
+            />
+            <Button size="icon-sm" variant="ghost" className="text-muted-foreground" onClick={() => picker.current?.click()} title={t('ai.chat.imageAdd')} aria-label={t('ai.chat.imageAdd')} data-testid="ai-image-pick">
+              <ImagePlus className="size-4" />
+            </Button>
             <Textarea
               ref={input}
               value={draft}
@@ -306,6 +455,12 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
               rows={1}
               className="max-h-40 min-h-9 resize-none"
               data-testid="ai-input"
+              onPaste={(e) => {
+                const files = filesFromPaste(e.clipboardData)
+                if (!files) return
+                e.preventDefault()
+                addFiles(files)
+              }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -324,7 +479,7 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
                 <Square className="size-3.5 fill-current" />
               </Button>
             ) : (
-              <Button size="icon-sm" onClick={send} disabled={!draft.trim() || state !== 'ready'} title={t('ai.chat.send')} aria-label={t('ai.chat.send')} data-testid="ai-send">
+              <Button size="icon-sm" onClick={send} disabled={(!draft.trim() && !images.length) || preparing > 0 || state !== 'ready'} title={t('ai.chat.send')} aria-label={t('ai.chat.send')} data-testid="ai-send">
                 <ArrowUp className="size-4" />
               </Button>
             )}

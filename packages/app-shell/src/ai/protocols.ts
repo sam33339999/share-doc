@@ -8,6 +8,7 @@
 // - Jev（TypeSafe 的決策模型）：`{base}/v1/systemone`、`{base}/v1/models`，`Authorization: Bearer`。
 //   請求是 `{ model, state, questions }`，單選題的 `criteria` 是「選項鍵 → 說明」；回答有 `choice`、`confidence`、`probabilities`。
 import type { AiRequest } from '@share-doc/host-api'
+import type { ChatImageData } from './images'
 
 export type GenerativeProtocol = 'openai' | 'anthropic'
 export const GENERATIVE_PROTOCOLS: readonly GenerativeProtocol[] = ['openai', 'anthropic']
@@ -93,10 +94,10 @@ export interface ToolDef {
 
 /**
  * 對話的一則訊息。`tool` 是工具的結果（OpenAI 是 `role: "tool"` 的訊息，Anthropic 是使用者訊息裡的 `tool_result`）；
- * 助理的訊息可以帶 `toolCalls`（模型要求呼叫的工具）。
+ * 助理的訊息可以帶 `toolCalls`（模型要求呼叫的工具）；使用者的訊息可以帶 `images`（圖片在文字前面）。
  */
 export type ChatMessage =
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: string; images?: readonly ChatImageData[] }
   | { role: 'assistant'; content: string; toolCalls?: readonly ToolCall[] }
   | { role: 'tool'; results: readonly ToolResult[] }
 
@@ -121,6 +122,16 @@ function openaiMessages(messages: readonly ChatMessage[]): unknown[] {
           tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input) } })),
         },
       ]
+    if (m.role === 'user' && m.images?.length)
+      return [
+        {
+          role: 'user',
+          content: [
+            ...m.images.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } })),
+            ...(m.content.trim() ? [{ type: 'text', text: m.content }] : []),
+          ],
+        },
+      ]
     return [{ role: m.role, content: m.content }]
   })
 }
@@ -134,6 +145,14 @@ function anthropicMessages(messages: readonly ChatMessage[]): unknown[] {
         role: 'assistant',
         // 空白的 text 區塊會被拒絕
         content: [...(m.content.trim() ? [{ type: 'text', text: m.content }] : []), ...m.toolCalls.map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.input }))],
+      }
+    if (m.role === 'user' && m.images?.length)
+      return {
+        role: 'user',
+        content: [
+          ...m.images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } })),
+          ...(m.content.trim() ? [{ type: 'text', text: m.content }] : []),
+        ],
       }
     return { role: m.role, content: m.content }
   })

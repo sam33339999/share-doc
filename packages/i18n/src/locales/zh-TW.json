@@ -1060,7 +1060,15 @@
       "webSearchOn": "網路搜尋：{{engine}}（模型需要時會自己搜尋）",
       "webSearchSetup": "網路搜尋還沒設定好：到設定填好搜尋引擎的 Base URL、key，並按「儲存連線」",
       "webSearchNotReady": "網路搜尋沒設定好",
-      "classifyLink": "想讓 AI 幫筆記分類、貼標籤？在設定「工作區 › 分類」"
+      "classifyLink": "想讓 AI 幫筆記分類、貼標籤？在設定「工作區 › 分類」",
+      "image": "圖片",
+      "imageTitle": "圖片",
+      "imageAdd": "附上圖片（也可以直接貼上或拖進來）",
+      "imageRemove": "移除圖片",
+      "imageDrop": "放開就附上圖片",
+      "imageOnly": "只能附圖片",
+      "imageTooMany": "一則訊息最多附 {{count}} 張圖片",
+      "imageFailed": "讀不了這張圖片：{{name}}"
     },
     "chats": {
       "title": "AI 對話",

@@ -1,8 +1,9 @@
 // AI 對話的留存（docs/ai-chat-spec.md）：ChatStore、什麼時候寫、中斷的回合、刪除和復原、永久刪除的清理。
 import type { AiRequest, Host } from '@share-doc/host-api'
+import { initI18n } from '@share-doc/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  attachOf, chatCount, conversationsIn, currentChatId, deleteAllChats, deleteChat, deleteWorkspaceChats, globalSlot, historyOf, loadChats, memoryChatStore,
+  attachOf, chatCount, chatImage, conversationsIn, currentChatId, deleteAllChats, deleteChat, deleteWorkspaceChats, globalSlot, historyOf, historyWithImages, loadChats, memoryChatStore,
   newChat, pageSlot, purgePageChats, quickSlot, QUICK_RESUME_MS, renameChat, selectChat, sendChat, setAttach, setChatStore, stopChat, titleOf, treeIsComplete,
   UNDO_MS, useAiChat, type ChatStore, type Conversation,
 } from '../src/ai/chat'
@@ -144,6 +145,80 @@ describe('送出和寫入', () => {
     await loadChats('w1')
     expect(useAiChat.getState().convs.x!.turns.at(-1)).toMatchObject({ status: 'stopped', content: '' })
     expect(currentChatId(useAiChat.getState(), globalSlot('w1'))).toBe('x')
+  })
+})
+
+describe('圖片', () => {
+  const img = (text: string) => ({ blob: new Blob([text], { type: 'image/png' }), mime: 'image/png', width: 4, height: 3 })
+  const capture = () => {
+    const bodies: { messages: { role: string; content: unknown }[] }[] = []
+    const host = hostWith(async (r: AiRequest, onChunk) => (bodies.push(JSON.parse(r.body!)), onChunk(sse('好')), { status: 200, body: '' }))
+    return { host, bodies }
+  }
+
+  it('回合上只記 ID 和尺寸，內容另外存；送給模型時轉成 base64，之後每一輪都重送', async () => {
+    const { host, bodies } = capture()
+    const slot = globalSlot('w1')
+    expect(await sendChat(slot, '這是什麼', { host, target: openai, images: [img('abc')] })).toBe(true)
+    const id = currentChatId(useAiChat.getState(), slot)!
+    const [user] = useAiChat.getState().convs[id]!.turns
+    expect(user!.images).toEqual([{ id: expect.any(String), mime: 'image/png', width: 4, height: 3 }])
+    expect(puts.every((c) => !JSON.stringify(c).includes('YWJj'))).toBe(true)
+    expect(await (await store.getImage(user!.images![0]!.id))!.text()).toBe('abc')
+    const url = { type: 'image_url', image_url: { url: `data:image/png;base64,${btoa('abc')}` } }
+    expect(bodies[0]!.messages.at(-1)).toEqual({ role: 'user', content: [url, { type: 'text', text: '這是什麼' }] })
+    await sendChat(slot, '再說一次', { host, target: openai })
+    expect(bodies[1]!.messages.filter((m) => m.role !== 'system')).toEqual([
+      { role: 'user', content: [url, { type: 'text', text: '這是什麼' }] },
+      { role: 'assistant', content: '好' },
+      { role: 'user', content: '再說一次' },
+    ])
+  })
+
+  it('只有圖片也可以送（標題用「圖片」）；沒有字也沒有圖片不送', async () => {
+    initI18n()
+    const { host, bodies } = capture()
+    const slot = globalSlot('w1')
+    expect(await sendChat(slot, '  ', { host, target: openai, images: [] })).toBe(false)
+    expect(await sendChat(slot, '', { host, target: openai, images: [img('x')] })).toBe(true)
+    const conv = useAiChat.getState().convs[currentChatId(useAiChat.getState(), slot)!]!
+    expect(conv.title).toBe('圖片')
+    expect(bodies[0]!.messages.at(-1)).toEqual({ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${btoa('x')}` } }] })
+  })
+
+  it('讀不到的圖片略過；只有圖片又讀不到的回合不送', async () => {
+    const turns = [
+      { id: 'a', role: 'user' as const, content: '', images: [{ id: 'gone', mime: 'image/png', width: 1, height: 1 }] },
+      { id: 'b', role: 'assistant' as const, content: '看不到' },
+      { id: 'c', role: 'user' as const, content: '那這張', images: [{ id: 'gone', mime: 'image/png', width: 1, height: 1 }, { id: 'ok', mime: 'image/jpeg', width: 1, height: 1 }] },
+    ]
+    const load = async (id: string) => (id === 'ok' ? new Blob(['j']) : undefined)
+    expect(await historyWithImages(turns, load)).toEqual([
+      { role: 'assistant', content: '看不到' },
+      { role: 'user', content: '那這張', images: [{ mime: 'image/jpeg', data: btoa('j') }] },
+    ])
+  })
+
+  it('刪掉對話（時間到）、刪除工作區的對話：圖片一起刪', async () => {
+    vi.useFakeTimers()
+    const { host } = capture()
+    await sendChat(globalSlot('w1'), 'a', { host, target: openai, images: [img('1')] })
+    await sendChat(globalSlot('w2'), 'b', { host, target: openai, images: [img('2')] })
+    const ref = (ws: string) => useAiChat.getState().convs[currentChatId(useAiChat.getState(), globalSlot(ws))!]!.turns[0]!.images![0]!.id
+    const [one, two] = [ref('w1'), ref('w2')]
+    const undo = deleteChat(currentChatId(useAiChat.getState(), globalSlot('w1'))!)
+    // 還能復原的時候圖片還在
+    expect(await store.getImage(one)).toBeDefined()
+    expect(undo()).toBe(true)
+    deleteChat(currentChatId(useAiChat.getState(), globalSlot('w1'))!)
+    await vi.advanceTimersByTimeAsync(UNDO_MS + 1)
+    expect(await store.getImage(one)).toBeUndefined()
+    expect(await store.getImage(two)).toBeDefined()
+    await deleteWorkspaceChats('w2')
+    expect(await store.getImage(two)).toBeUndefined()
+    // 這個視窗剛送出的那份只是快取，換掉存取的地方後就沒有了
+    setChatStore(store)
+    expect(await chatImage(one)).toBeUndefined()
   })
 })
 

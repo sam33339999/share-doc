@@ -2,13 +2,17 @@
 //
 // - 每段對話（Conversation）存在這台裝置的 IndexedDB（`sd-ai-chat`），不同步、不匯出、MCP 讀不到。
 //   對話裡有頁面內容，同步出去等於把內容多複製一份給其他成員；對話也是個人的東西。
+// - 訊息附的圖片另外存（同一個 IndexedDB 的 `images`），回合上只記 ID 和尺寸：列表把整個工作區的對話讀進記憶體，
+//   圖片不跟著讀；要顯示、要送給模型時才讀。對話刪掉時圖片一起刪。
 // - 全域對話不屬於任何頁面（側邊面板的「全域」分頁、懸浮視窗）；頁面對話屬於某一頁（「頁面」分頁）。每個工作區各自一份。
 // - 空的對話不存；送出問題時寫一次（使用者的回合）、回答結束時再寫一次，串流中不寫。
 // - 開多個視窗時共用同一個 IndexedDB，寫入後用 BroadcastChannel 通知其他視窗重讀。同一段對話兩邊同時寫：後寫的蓋掉先寫的。
 import type { Host, SyncStatus } from '@share-doc/host-api'
+import { t as translate } from '@share-doc/i18n'
 import { create } from 'zustand'
 import { chatWithTools, webSearch, type ToolHandler } from './client'
 import { systemPrompt, WEB_SEARCH_TOOL, type PageContext } from './context'
+import { blobToBase64, type ChatImageData, type DraftImage } from './images'
 import type { ChatMessage, ChatStop, GenerativeTarget, ToolCall } from './protocols'
 import { formatSearchResults, type SearchResult, type SearchTarget } from './search'
 
@@ -18,6 +22,21 @@ export interface Attached {
   title: string
   kind: PageContext['kind']
   truncated: boolean
+}
+
+/** 回合上附的一張圖片：內容在 ChatStore 的圖片那邊（用 `id` 讀）。 */
+export interface ChatImageRef {
+  id: string
+  mime: string
+  width: number
+  height: number
+}
+
+/** 存起來的一張圖片。`conversation` 是它屬於哪一段對話（對話刪掉時一起刪）。 */
+export interface StoredImage {
+  id: string
+  conversation: string
+  blob: Blob
 }
 
 export interface ChatTurn {
@@ -30,6 +49,8 @@ export interface ChatTurn {
   stop?: ChatStop
   /** 只有使用者的回合有：送出時附上的頁面（沒附就沒有）。 */
   attached?: Attached
+  /** 只有使用者的回合有：附的圖片。 */
+  images?: ChatImageRef[]
   /** 只有助理的回合有：這次回答搜尋了什麼（模型呼叫 web_search 工具）。 */
   searches?: SearchCall[]
 }
@@ -76,9 +97,12 @@ export interface ChatStore {
   list(query?: ChatQuery): Promise<Conversation[]>
   get(id: string): Promise<Conversation | undefined>
   put(conversation: Conversation): Promise<void>
+  /** 刪掉對話和它的圖片。 */
   delete(id: string): Promise<void>
-  /** 刪掉符合條件的對話（`{}` 是全部），回傳刪了幾段。 */
+  /** 刪掉符合條件的對話和它們的圖片（`{}` 是全部），回傳刪了幾段。 */
   deleteWhere(query: ChatQuery): Promise<number>
+  putImages(images: readonly StoredImage[]): Promise<void>
+  getImage(id: string): Promise<Blob | undefined>
 }
 
 export const matchesQuery = (c: Conversation, q: ChatQuery = {}) =>
@@ -88,21 +112,37 @@ const clone = <T>(v: T): T => (typeof structuredClone === 'function' ? structure
 
 export function memoryChatStore(): ChatStore {
   const data = new Map<string, Conversation>()
+  const images = new Map<string, StoredImage>()
+  const dropImages = (conversation: string) => {
+    for (const [id, i] of images) if (i.conversation === conversation) images.delete(id)
+  }
   return {
     list: async (q) => [...data.values()].filter((c) => matchesQuery(c, q)).map(clone),
     get: async (id) => (data.has(id) ? clone(data.get(id)!) : undefined),
     put: async (c) => void data.set(c.id, clone(c)),
-    delete: async (id) => void data.delete(id),
+    delete: async (id) => {
+      data.delete(id)
+      dropImages(id)
+    },
     deleteWhere: async (q) => {
       let n = 0
-      for (const c of [...data.values()]) if (matchesQuery(c, q) && data.delete(c.id)) n++
+      for (const c of [...data.values()])
+        if (matchesQuery(c, q) && data.delete(c.id)) {
+          dropImages(c.id)
+          n++
+        }
       return n
     },
+    putImages: async (list) => {
+      for (const i of list) images.set(i.id, i)
+    },
+    getImage: async (id) => images.get(id)?.blob,
   }
 }
 
 const DB_NAME = 'sd-ai-chat'
 const STORE = 'conversations'
+const IMAGES = 'images'
 
 function idbRequest<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -119,16 +159,22 @@ function idbDone(tx: IDBTransaction): Promise<void> {
   })
 }
 
-/** 存在 renderer 的 IndexedDB：一個 object store，索引 `workspace`、`[workspace, scope, page]`。 */
+/**
+ * 存在 renderer 的 IndexedDB：`conversations`（索引 `workspace`、`[workspace, scope, page]`）
+ * 和 `images`（第 2 版加的；索引 `conversation`）。
+ */
 export function indexedDbChatStore(name = DB_NAME): ChatStore {
   let db: Promise<IDBDatabase> | null = null
   const open = () =>
     (db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open(name, 1)
-      r.onupgradeneeded = () => {
-        const s = r.result.createObjectStore(STORE, { keyPath: 'id' })
-        s.createIndex('workspace', 'workspace')
-        s.createIndex('scope', ['workspace', 'scope', 'page'])
+      const r = indexedDB.open(name, 2)
+      r.onupgradeneeded = (e) => {
+        if (e.oldVersion < 1) {
+          const s = r.result.createObjectStore(STORE, { keyPath: 'id' })
+          s.createIndex('workspace', 'workspace')
+          s.createIndex('scope', ['workspace', 'scope', 'page'])
+        }
+        if (e.oldVersion < 2) r.result.createObjectStore(IMAGES, { keyPath: 'id' }).createIndex('conversation', 'conversation')
       }
       r.onsuccess = () => {
         // 別的視窗要升級版本時讓出來（下次用到再打開）
@@ -153,6 +199,19 @@ export function indexedDbChatStore(name = DB_NAME): ChatStore {
           : await idbRequest(s.getAll() as IDBRequest<Conversation[]>)
     return all.filter((c) => matchesQuery(c, q))
   }
+  /** 在同一個交易裡刪掉這些對話和它們的圖片。 */
+  const drop = async (ids: readonly string[]) => {
+    const tx = (await open()).transaction([STORE, IMAGES], 'readwrite')
+    const images = tx.objectStore(IMAGES)
+    for (const id of ids) {
+      tx.objectStore(STORE).delete(id)
+      const keys = images.index('conversation').getAllKeys(id)
+      keys.onsuccess = () => {
+        for (const k of keys.result) images.delete(k)
+      }
+    }
+    await idbDone(tx)
+  }
   return {
     list,
     async get(id) {
@@ -164,19 +223,21 @@ export function indexedDbChatStore(name = DB_NAME): ChatStore {
       tx.objectStore(STORE).put(c)
       await idbDone(tx)
     },
-    async delete(id) {
-      const tx = (await open()).transaction(STORE, 'readwrite')
-      tx.objectStore(STORE).delete(id)
-      await idbDone(tx)
-    },
+    delete: (id) => drop([id]),
     async deleteWhere(q) {
       const ids = (await list(q)).map((c) => c.id)
-      if (!ids.length) return 0
-      const tx = (await open()).transaction(STORE, 'readwrite')
-      const s = tx.objectStore(STORE)
-      for (const id of ids) s.delete(id)
-      await idbDone(tx)
+      if (ids.length) await drop(ids)
       return ids.length
+    },
+    async putImages(list) {
+      if (!list.length) return
+      const tx = (await open()).transaction(IMAGES, 'readwrite')
+      for (const i of list) tx.objectStore(IMAGES).put(i)
+      await idbDone(tx)
+    },
+    async getImage(id) {
+      const s = (await open()).transaction(IMAGES, 'readonly').objectStore(IMAGES)
+      return (await idbRequest(s.get(id) as IDBRequest<StoredImage | undefined>))?.blob
     },
   }
 }
@@ -190,7 +251,24 @@ export function setChatStore(next: ChatStore) {
   controllers.clear()
   for (const p of pendingDeletes.values()) clearTimeout(p.timer)
   pendingDeletes.clear()
+  recentImages.clear()
   useAiChat.setState({ convs: {}, loaded: {}, busy: {}, selected: {}, draftAttach: {} })
+}
+
+/** 這個視窗剛送出的圖片（不用馬上再從儲存讀一次；儲存失敗時這次開著還看得到）。 */
+const recentImages = new Map<string, Blob>()
+const RECENT_IMAGES = 40
+
+/** 讀一張圖片的內容（對話被刪掉、儲存被清掉時是 undefined）。 */
+export async function chatImage(id: string): Promise<Blob | undefined> {
+  const recent = recentImages.get(id)
+  if (recent) return recent
+  try {
+    return await store.getImage(id)
+  } catch (e) {
+    console.warn('[ai] 讀取圖片失敗', e)
+    return undefined
+  }
 }
 
 // ── 跨視窗通知 ──────────────────────────────────────────────────────
@@ -360,9 +438,28 @@ const patchConv = (id: string, f: (c: Conversation) => Conversation) =>
 const patchTurn = (id: string, turnId: string, f: (t: ChatTurn) => ChatTurn) =>
   patchConv(id, (c) => ({ ...c, turns: c.turns.map((t) => (t.id === turnId ? f(t) : t)) }))
 
-/** 要送給模型的歷史：有內容的回合（失敗、被清空的助理回合不送）。之前的回答搜尋過什麼不送（回答裡已經引用了來源）。 */
+/** 要送給模型的歷史：有內容的回合（失敗、被清空的助理回合不送）。之前的回答搜尋過什麼不送（回答裡已經引用了來源）。圖片另外補（`historyWithImages`）。 */
 export function historyOf(turns: readonly ChatTurn[]): (ChatMessage & { role: 'user' | 'assistant' })[] {
   return turns.filter((t) => t.content.trim()).map((t) => ({ role: t.role, content: t.content }))
+}
+
+/**
+ * 要送給模型的歷史，使用者回合附的圖片一起帶上（每一輪都重送：模型不記得之前看過的圖）。
+ * 讀不到的圖片略過；只有圖片、圖片又都讀不到的回合不送。
+ */
+export async function historyWithImages(turns: readonly ChatTurn[], load: (id: string) => Promise<Blob | undefined> = chatImage): Promise<ChatMessage[]> {
+  const out: ChatMessage[] = []
+  for (const t of turns) {
+    const images: ChatImageData[] = []
+    if (t.role === 'user')
+      for (const ref of t.images ?? []) {
+        const blob = await load(ref.id)
+        if (blob) images.push({ mime: ref.mime, data: await blobToBase64(blob) })
+      }
+    if (!t.content.trim() && !images.length) continue
+    out.push(t.role === 'user' && images.length ? { role: 'user', content: t.content, images } : { role: t.role, content: t.content })
+  }
+  return out
 }
 
 const today = () => {
@@ -401,6 +498,8 @@ export interface SendOptions {
   page?: () => Promise<AttachedPage | null> | AttachedPage | null
   /** 可以搜尋網路時的搜尋引擎（模型自己決定要不要搜）；沒給就不提供工具。 */
   search?: SearchTarget | null
+  /** 這則訊息附的圖片（已經縮好）。有圖片時文字可以是空的。 */
+  images?: readonly DraftImage[]
 }
 
 const controllers = new Map<string, AbortController>()
@@ -413,10 +512,15 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
   const content = text.trim()
   const state = useAiChat.getState()
   const existing = currentChatId(state, slot)
-  if (!content || (existing && state.busy[existing])) return false
+  const drafts = opts.images ?? []
+  if ((!content && !drafts.length) || (existing && state.busy[existing])) return false
   const id = existing ?? newId('c')
   const now = Date.now()
-  const user: ChatTurn = { id: newId('t'), role: 'user', content }
+  const stored: StoredImage[] = drafts.map((d) => ({ id: newId('i'), conversation: id, blob: d.blob }))
+  const refs: ChatImageRef[] = drafts.map((d, i) => ({ id: stored[i]!.id, mime: d.mime, width: d.width, height: d.height }))
+  for (const s of stored) recentImages.set(s.id, s.blob)
+  for (const k of [...recentImages.keys()].slice(0, Math.max(0, recentImages.size - RECENT_IMAGES))) recentImages.delete(k)
+  const user: ChatTurn = { id: newId('t'), role: 'user', content, ...(refs.length ? { images: refs } : {}) }
   const reply: ChatTurn = { id: newId('t'), role: 'assistant', content: '', status: 'streaming' }
   const before = (existing && state.convs[existing]?.turns) || []
   const ctrl = new AbortController()
@@ -430,7 +534,7 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
           workspace: slot.workspace,
           scope: slot.scope,
           ...(slot.scope === 'page' ? { page: slot.page } : {}),
-          title: titleOf(content),
+          title: titleOf(content) || translate('ai.chat.imageTitle'),
           created: now,
           updated: now,
           turns: [user, reply],
@@ -456,6 +560,8 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
       // 使用者的回合先存起來（回答中 App 被關掉，下次還看得到問了什麼）
       await save(id)
     }
+    if (stored.length) await store.putImages(stored)
+    const messages = await historyWithImages([...before, user])
     const search = opts.search ?? null
     const found = new Map<string, SearchResult[]>()
     const tools = search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : []
@@ -474,7 +580,7 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
     const r = await chatWithTools(
       opts.host,
       opts.target,
-      { system: systemPrompt(page, search ? { search: { today: today() } } : {}), messages: [...historyOf(before), { role: 'user', content }] },
+      { system: systemPrompt(page, search ? { search: { today: today() } } : {}), messages },
       tools,
       (delta) => patchTurn(id, reply.id, (t) => ({ ...t, content: t.content + delta })),
       onTool,

@@ -120,6 +120,36 @@ describe('串流的對話', () => {
     expect(JSON.parse(chatStreamRequest(anthropic, { messages: input.messages }, false).body!)).not.toHaveProperty('system')
   })
 
+  it('圖片：OpenAI 是 image_url（data: 網址）、Anthropic 是 base64 的 image 區塊；圖片在文字前面，沒有文字就不送空的文字區塊', () => {
+    const png = { mime: 'image/png', data: 'AAAA' }
+    const jpg = { mime: 'image/jpeg', data: 'BBBB' }
+    const messages = [{ role: 'user', content: '這是什麼', images: [png, jpg] }, { role: 'assistant', content: '貓' }, { role: 'user', content: '', images: [png] }] as const
+    expect(JSON.parse(chatStreamRequest(openai, { messages }, false).body!).messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,BBBB' } },
+          { type: 'text', text: '這是什麼' },
+        ],
+      },
+      { role: 'assistant', content: '貓' },
+      { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+    ])
+    expect(JSON.parse(chatStreamRequest(anthropic, { messages }, false).body!).messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'BBBB' } },
+          { type: 'text', text: '這是什麼' },
+        ],
+      },
+      { role: 'assistant', content: '貓' },
+      { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] },
+    ])
+  })
+
   it('OpenAI 的 SSE：斷在一行中間也接得起來；[DONE]；finish_reason length', () => {
     const p = createStreamParser('openai')
     const whole = 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: {"choices":[{"delta":{"content":"你"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content":"好"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'

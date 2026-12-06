@@ -368,3 +368,104 @@ test('連按兩次 Ctrl/⌘+P：第一次快速切換，第二次 AI 懸浮視�
   await page.keyboard.press('Enter')
   await expect(quick).toBeVisible()
 })
+
+test('附圖片：貼上截圖、選檔、移除；太大的先縮小；圖片和文字一起送，下一輪重送；重開之後還看得到', async () => {
+  const { page } = s
+  await createNote(page, '設計稿', '首頁')
+  await page.getByTestId('ai-button').click()
+  const panel = page.getByTestId('ai-panel')
+  await setUp(page)
+  const input = panel.getByTestId('ai-input')
+  await expect(input).toBeVisible()
+
+  /** 在輸入框貼上：一張畫出來的 PNG，加上剪貼簿裡其他格式的內容。 */
+  const paste = (width: number, height: number, data: Record<string, string> = {}) =>
+    input.evaluate(
+      async (el, { width, height, data }) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = '#c00'
+        ctx.fillRect(0, 0, width, height)
+        const blob = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), 'image/png'))
+        const dt = new DataTransfer()
+        dt.items.add(new File([blob], 'image.png', { type: 'image/png' }))
+        for (const [type, value] of Object.entries(data)) dt.setData(type, value)
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+      },
+      { width, height, data },
+    )
+  const drafts = panel.getByTestId('ai-image-draft')
+
+  // 截圖（剪貼簿裡只有圖片）：收進來
+  await paste(3000, 1500)
+  await expect(drafts).toHaveCount(1)
+  // 從 Excel 複製（有格式的文字加一張截圖）：當文字貼，不收圖片
+  await paste(10, 10, { 'text/plain': 'a\tb', 'text/html': '<table><tr><td>a</td><td>b</td></tr></table>' })
+  // 選檔
+  await panel.getByTestId('ai-image-input').setInputFiles({
+    name: 'dot.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'),
+  })
+  await expect(drafts).toHaveCount(2)
+  await expect(panel.getByTestId('ai-image-preparing')).toHaveCount(0)
+  // 不是圖片的檔案不收
+  await panel.getByTestId('ai-image-input').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hi') })
+  await expect(drafts).toHaveCount(2)
+  // 移除第二張
+  await drafts.nth(1).getByTestId('ai-image-remove').click()
+  await expect(drafts).toHaveCount(1)
+
+  reply = { parts: ['一片紅色。'] }
+  await input.fill('這張圖是什麼？')
+  await input.press('Enter')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  await expect(drafts).toHaveCount(0)
+  const shown = panel.locator('[data-role="user"]').getByTestId('ai-turn-image')
+  await expect(shown).toHaveCount(1)
+  await expect.poll(() => shown.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(2000)
+
+  // 送出的請求：圖片在文字前面；3000×1500 縮成 2000×1000 的 JPEG
+  type Part = { type: string; text?: string; image_url?: { url: string } }
+  const content = seen[0]!.body.messages.at(-1)!.content as unknown as Part[]
+  expect(content.map((p) => p.type)).toEqual(['image_url', 'text'])
+  expect(content[1]!.text).toBe('這張圖是什麼？')
+  const url = content[0]!.image_url!.url
+  expect(url.startsWith('data:image/jpeg;base64,')).toBe(true)
+  expect(
+    await page.evaluate(async (src) => {
+      const img = new Image()
+      img.src = src
+      await img.decode()
+      return [img.naturalWidth, img.naturalHeight]
+    }, url),
+  ).toEqual([2000, 1000])
+
+  // 下一輪：之前的圖片重送
+  reply = { parts: ['對。'] }
+  await input.fill('確定嗎？')
+  await input.press('Enter')
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  const again = seen[1]!.body.messages.find((m) => m.role === 'user')!.content as unknown as Part[]
+  expect(again[0]!.image_url!.url).toBe(url)
+  expect(seen[1]!.body.messages.at(-1)).toEqual({ role: 'user', content: '確定嗎？' })
+
+  // 只有圖片也可以送
+  await paste(20, 10)
+  await expect(drafts).toHaveCount(1)
+  await panel.getByTestId('ai-send').click()
+  await expect(lastTurn(panel)).toHaveAttribute('data-status', 'done')
+  expect((seen[2]!.body.messages.at(-1)!.content as unknown as Part[]).map((p) => p.type)).toEqual(['image_url'])
+
+  // 重開：圖片跟著對話存在這台裝置
+  await s.app.close()
+  s = await launch(s.userData)
+  await treeItem(s.page, '設計稿').click()
+  const reopened = s.page.getByTestId('ai-panel')
+  await expect(reopened).toHaveAttribute('data-tab', 'page')
+  const kept = reopened.locator('[data-role="user"]').getByTestId('ai-turn-image')
+  await expect(kept).toHaveCount(2)
+  await expect.poll(() => kept.first().evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(2000)
+})
