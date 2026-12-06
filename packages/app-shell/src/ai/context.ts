@@ -2,7 +2,7 @@
 //
 // 送出問題的當下才讀（讀到的是最新的內容），放在系統提示裡。太長會截斷，畫面上要告訴使用者（不能默默截掉）。
 import type { DocRegistry, Host } from '@share-doc/host-api'
-import { DEFAULT_VIEW, readPeople, readProps, readRow, rowIds, TITLE_PROP, type NodeKind, type PropDef, type TreeNode } from '@share-doc/model'
+import { DEFAULT_VIEW, isSiteVendor, readPeople, readProps, readRow, readSite, rowIds, TITLE_PROP, type NodeKind, type PropDef, type Site, type TreeNode } from '@share-doc/model'
 import type * as Y from 'yjs'
 
 /**
@@ -22,6 +22,21 @@ export interface PageContext {
 
 function clip(text: string, max = MAX_CONTEXT_CHARS): { text: string; truncated: boolean } {
   return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false }
+}
+
+/** 檔案清單最多列幾個（一包可以有上千個檔案）。 */
+const MAX_SITE_FILES_LISTED = 200
+
+/**
+ * HTML 頁面附帶的檔案（上傳的 zip）：只列路徑和大小，不放內容。
+ * 函式庫（React、three.js、打包過的檔案）動輒上 MB，放進去會把使用者自己寫的那一小塊擠掉。
+ */
+export function siteFilesText(site: Site | null): string {
+  if (!site) return ''
+  const all = Object.entries(site.files).sort(([a], [b]) => (a < b ? -1 : 1))
+  const lines = all.slice(0, MAX_SITE_FILES_LISTED).map(([path, f]) => `- ${path} (${f.size} bytes${isSiteVendor(path, f.size) ? ', library' : ''})`)
+  const more = all.length > lines.length ? [`(${lines.length} of ${all.length} files listed)`] : []
+  return [`The source above is the entry file (${site.entry}) of an uploaded bundle. Its relative paths point to these other files (contents not included):`, ...lines, ...more].join('\n')
 }
 
 /** 儲存的值 → 給模型看的文字（計算型欄位用查詢結果的 display）。跟 MCP 的 read_database 一樣的寫法。 */
@@ -107,8 +122,13 @@ export async function gatherPageContext(
   if (!node || node.kind === 'folder') return null
   const title = node.title.trim()
   if (node.kind === 'note' || node.kind === 'html') {
-    const body = await withDoc(deps.registry, node.id, (doc) => doc.getText('body').toString())
-    return { kind: node.kind, title, ...clip(body) }
+    const { body, files } = await withDoc(deps.registry, node.id, (doc) => ({
+      body: doc.getText('body').toString(),
+      files: node.kind === 'html' ? siteFilesText(readSite(doc)) : '',
+    }))
+    if (!files) return { kind: node.kind, title, ...clip(body) }
+    const source = clip(body, MAX_CONTEXT_CHARS - files.length)
+    return { kind: node.kind, title, text: `${source.text}\n\n${files}`, truncated: source.truncated }
   }
   const people = readPeople(deps.workspace)
   // 計算型欄位（關聯、彙總、公式）和排序由 Host 算；算不出來（例如公式壞了）就只用存著的值

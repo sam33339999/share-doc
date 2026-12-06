@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { siteZip } from '../../desktop/e2e/site-zip'
 
 // Web 版的 CSP 也要讓沙盒的外殼（sandbox.html）載得進來，三種瀏覽器都要跑得動 document.write 的內容
 test('HTML 頁面：沙盒裡的 script 會跑，碰不到 App，不能把框架導覽到外面的網站', async ({ page }) => {
@@ -53,4 +54,35 @@ test('嵌入的 HTML 頁面：高度跟著內容', async ({ page }) => {
   await expect(embed.frameLocator('[data-testid="html-sandbox"]').locator('#t')).toHaveText('高的內容')
   const box = embed.locator('.sd-embed-content')
   await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(500)
+})
+
+// 上傳一包 zip：檔案在沙盒裡變成 blob: 網址。不透明來源能不能載入自己建的 blob:（script、樣式、圖片、fetch、ES module）每個瀏覽器都要確認
+test('HTML 頁面上傳一包 zip：樣式、ES module、圖片、fetch 都載得到，點連結換到這包裡的另一頁', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('workspace-name')).toHaveText('我的工作區')
+  await page.getByTestId('new-html').click()
+  await page.getByTestId('site-button').click()
+  await page.getByTestId('site-input').setInputFiles(siteZip())
+  await expect(page.getByTestId('site-entry-option')).toHaveText(['index.html', 'pages/about.html'])
+  await page.getByTestId('site-entry-confirm').click()
+  await expect(page.getByTestId('site-file')).toHaveCount(6)
+  await page.keyboard.press('Escape')
+
+  const frame = page.frameLocator('[data-testid="html-sandbox"]')
+  await expect(frame.locator('#t')).toHaveText('hello bundle')
+  await expect(frame.locator('#d')).toHaveText('fetched url("blob')
+  await expect(frame.locator('#img')).toHaveText('img 1')
+  await expect(frame.locator('#t')).toHaveCSS('color', 'rgb(1, 2, 3)')
+  expect(await frame.locator('#logo').evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1)
+
+  await frame.locator('#go').click()
+  await expect(page.getByTestId('site-page')).toHaveText('pages/about.html')
+  await expect(frame.locator('#about')).toHaveText('關於')
+  await frame.locator('#home').click()
+  await expect(frame.locator('#t')).toHaveText('hello bundle')
+
+  // 重新整理：檔案存在這個瀏覽器裡，還在
+  await page.waitForTimeout(300)
+  await page.reload()
+  await expect(page.frameLocator('[data-testid="html-sandbox"]').locator('#t')).toHaveText('hello bundle')
 })

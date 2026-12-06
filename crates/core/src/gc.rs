@@ -25,8 +25,8 @@ pub const BLOB_GRACE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// 所有文件可能有的文字根。**新增根的時候要加進來**，否則裡面的 blob 會被當成沒人用。
 pub const TEXT_ROOTS: &[&str] = &[NOTE_BODY];
-/// 所有文件可能有的 Map 根（workspace：nodes、people；筆記：props；資料庫：schema、rows、views）。
-pub const MAP_ROOTS: &[&str] = &[NODES, "people", NOTE_PROPS, "schema", "rows", "views"];
+/// 所有文件可能有的 Map 根（workspace：nodes、people；筆記：props；資料庫：schema、rows、views；HTML 頁面：site，附帶的檔案）。
+pub const MAP_ROOTS: &[&str] = &[NODES, "people", NOTE_PROPS, "schema", "rows", "views", crate::transfer::SITE];
 
 /// 一次清理的結果。
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
@@ -253,6 +253,25 @@ mod tests {
 
         let used = ws.referenced_blobs().unwrap();
         assert_eq!(used, Some(BTreeSet::from([img, trashed, file, row_img])));
+    }
+
+    #[test]
+    fn html_page_files_are_referenced() {
+        // HTML 頁面附帶的檔案（上傳的 zip）：清單在 `site` 這個 Map 裡，不在正文
+        let mut ws = Workspace::open(Box::new(MemoryStore::new()));
+        let (js, img) = (id(1), id(2));
+        tree(&mut ws, &[node("h1", NodeKind::Html, false)]);
+        let doc = new_doc();
+        let site = doc.get_or_insert_map("site");
+        let file = |blob: &str| Any::from(std::collections::HashMap::from([("id".to_string(), Any::from(blob)), ("mime".to_string(), Any::from("x/y"))]));
+        let files = Any::from(std::collections::HashMap::from([("js/app.js".to_string(), file(&js)), ("img/a.png".to_string(), file(&img))]));
+        let bundle = Any::from(std::collections::HashMap::from([("entry".to_string(), Any::from("index.html")), ("files".to_string(), files)]));
+        let mut txn = doc.transact_mut();
+        site.insert(&mut txn, "bundle", bundle);
+        let u = txn.encode_update_v1();
+        drop(txn);
+        ws.apply_update("h1", &u).unwrap();
+        assert_eq!(ws.referenced_blobs().unwrap(), Some(BTreeSet::from([js, img])));
     }
 
     #[test]

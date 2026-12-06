@@ -28,6 +28,12 @@ export const SANDBOX_FLAGS = 'allow-scripts allow-forms allow-modals allow-popup
 export const SANDBOX_READY = 'sd-sandbox-ready'
 export const SANDBOX_RENDER = 'sd-sandbox-render'
 export const SANDBOX_HEIGHT = 'sd-sandbox-height'
+/**
+ * 附帶檔案的頁面（見 html-bundle.ts）：render 多帶 `assets: { key, mime, data }[]`，外殼照順序替每個檔案建 blob: 網址，
+ * 把 HTML 和文字檔裡的佔位字串 `sd-asset://<key>/` 換成網址。blob: 網址只在建立它的來源有效，所以要在這裡建。
+ * 點了連到這包裡另一頁的連結時，頁面送 `{ type: SANDBOX_NAVIGATE, path, hash }` 請 App 換頁（App 要檢查 path 是不是這包裡的頁面）。
+ */
+export const SANDBOX_NAVIGATE = 'sd-sandbox-navigate'
 
 const INLINE = "'unsafe-inline' 'unsafe-eval'"
 
@@ -37,11 +43,12 @@ export function sandboxCsp(network: SandboxNetwork): string {
   return [
     "default-src 'none'",
     `script-src ${INLINE} data: blob:${net ? ' https:' : ''}`,
-    `style-src 'unsafe-inline' data:${net ? ' https:' : ''}`,
+    `style-src 'unsafe-inline' data: blob:${net ? ' https:' : ''}`,
     `img-src data: blob:${net ? ' https:' : ''}`,
     `media-src data: blob:${net ? ' https:' : ''}`,
-    `font-src data:${net ? ' https:' : ''}`,
-    `connect-src ${net ? 'https: wss:' : "'none'"}`,
+    `font-src data: blob:${net ? ' https:' : ''}`,
+    // blob:：附帶檔案的頁面用 fetch 讀自己那包裡的檔案（不是網路）
+    `connect-src blob:${net ? ' https: wss:' : ''}`,
     `worker-src blob: data:`,
     `form-action ${net ? 'https:' : "'none'"}`,
     "base-uri 'none'",
@@ -61,8 +68,17 @@ export function sandboxShell(network: SandboxNetwork): string {
 addEventListener('message', function onMessage(e) {
   if (e.source !== parent || !e.data || e.data.type !== '${SANDBOX_RENDER}' || typeof e.data.html !== 'string') return
   removeEventListener('message', onMessage)
+  var html = e.data.html
+  if (Array.isArray(e.data.assets)) {
+    var urls = {}
+    var fill = function (s) { return s.replace(/sd-asset:\\/\\/(\\d+)\\//g, function (_, k) { return urls[k] || '' }) }
+    e.data.assets.forEach(function (a) {
+      urls[a.key] = URL.createObjectURL(new Blob([typeof a.data === 'string' ? fill(a.data) : a.data], { type: a.mime }))
+    })
+    html = fill(html)
+  }
   document.open()
-  document.write(e.data.html)
+  document.write(html)
   document.close()
   if (e.data.measure) measure()
 })

@@ -326,7 +326,7 @@ fn labels_roundtrip() {
     let mut ws = build();
     let files = export(&mut ws);
     let manifest: serde_json::Value = serde_json::from_str(&s(&files, MANIFEST_PATH)).unwrap();
-    assert_eq!(manifest["version"], 5);
+    assert_eq!(manifest["version"], 6);
     assert_eq!(manifest["labels"].as_array().unwrap().len(), 2);
     let n1 = manifest["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "n1").unwrap();
     // 已刪除的標籤不匯出
@@ -359,4 +359,64 @@ fn manifest_v4_without_labels_still_imports() {
     apply_import(&mut fresh, &plan_import(&input).unwrap()).unwrap();
     assert!(read_labels(fresh.doc(WORKSPACE_DOC).unwrap()).is_empty());
     assert_eq!(read_nodes(fresh.doc(WORKSPACE_DOC).unwrap()).len(), 7);
+}
+
+/// HTML 頁面附帶的檔案（上傳的 zip）：整包匯出到 `<標題>.site/`，匯入後清單和內容都一樣。
+#[test]
+fn html_page_with_files_roundtrips() {
+    use sd_core::transfer::read_site;
+    use std::collections::HashMap;
+    use yrs::Any;
+
+    let mut ws = Workspace::open(Box::new(MemoryStore::new()));
+    let js = ws.put_blob(b"export const n = 1", "text/javascript").unwrap();
+    let png = ws.put_blob(PNG, "image/png").unwrap();
+    let tree = new_doc();
+    {
+        let nodes = tree.get_or_insert_map(NODES);
+        let mut txn = tree.transact_mut();
+        insert_node(&mut txn, &nodes, &NodeInfo { id: "h1".into(), kind: NodeKind::Html, title: "展示".into(), parent: "".into(), order: "a0".into(), trashed: false });
+    }
+    ws.apply_update(WORKSPACE_DOC, &encode_state(&tree)).unwrap();
+    let page = new_doc();
+    {
+        let file = |id: &str, mime: &str, size: f64| Any::from(HashMap::from([("id".to_string(), Any::from(id)), ("mime".to_string(), Any::from(mime)), ("size".to_string(), Any::from(size))]));
+        let files = HashMap::from([
+            ("js/app.js".to_string(), file(&js.id, "text/javascript", 18.0)),
+            ("img/a.png".to_string(), file(&png.id, "image/png", 7.0)),
+            // 同一個 blob 放在兩個路徑；跑到外面的路徑不要
+            ("img/b.png".to_string(), file(&png.id, "image/png", 7.0)),
+            ("../evil.js".to_string(), file(&js.id, "text/javascript", 18.0)),
+        ]);
+        let site = page.get_or_insert_map("site");
+        let body = page.get_or_insert_text(NOTE_BODY);
+        let mut txn = page.transact_mut();
+        body.insert(&mut txn, 0, "<script type=module src=js/app.js></script>");
+        site.insert(&mut txn, "bundle", Any::from(HashMap::from([("entry".to_string(), Any::from("dist/index.html")), ("files".to_string(), Any::from(files))])));
+    }
+    ws.apply_update("h1", &encode_state(&page)).unwrap();
+
+    let first = export(&mut ws);
+    assert_eq!(String::from_utf8_lossy(&first["展示.site/dist/index.html"]), "<script type=module src=js/app.js></script>");
+    assert_eq!(first["展示.site/js/app.js"], b"export const n = 1");
+    assert_eq!(first["展示.site/img/a.png"], PNG);
+    assert_eq!(first["展示.site/img/b.png"], PNG);
+    assert!(!first.contains_key("展示.html"), "附帶檔案的頁面只匯出到 .site 資料夾");
+    assert!(!first.keys().any(|k| k.contains("evil")));
+    let manifest: serde_json::Value = serde_json::from_slice(&first[MANIFEST_PATH]).unwrap();
+    assert_eq!(manifest["version"], json!(6));
+    assert_eq!(manifest["nodes"][0]["site"], json!({ "dir": "展示.site", "entry": "dist/index.html", "files": { "img/a.png": "image/png", "img/b.png": "image/png", "js/app.js": "text/javascript" } }));
+
+    let input: Vec<(String, Vec<u8>)> = first.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut fresh = Workspace::open(Box::new(MemoryStore::new()));
+    apply_import(&mut fresh, &plan_import(&input).unwrap()).unwrap();
+    let (entry, files) = read_site(fresh.doc("h1").unwrap()).unwrap();
+    assert_eq!(entry, "dist/index.html");
+    assert_eq!(files, vec![
+        ("img/a.png".to_string(), png.id.clone(), "image/png".to_string()),
+        ("img/b.png".to_string(), png.id.clone(), "image/png".to_string()),
+        ("js/app.js".to_string(), js.id.clone(), "text/javascript".to_string()),
+    ]);
+    assert!(fresh.has_blob(&js.id).unwrap() && fresh.has_blob(&png.id).unwrap());
+    assert_eq!(first, export(&mut fresh));
 }

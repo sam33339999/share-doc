@@ -14,6 +14,8 @@ const INSTRUCTIONS = `share-doc 是一個即時共編的筆記和資料庫 App�
 - 需要互動、圖表、自訂版面時，可以用 create_html_page 做 HTML 頁面（例如儀表板、小工具、簡報）。App 把它放在沙盒裡執行：
   CSS 和 JS 寫在頁面裡（<style>、<script>），預設不能連網（不能用 CDN），不能用 localStorage、cookie，也碰不到工作區的其他資料。
   HTML 頁面的原始碼一樣可以用 read_page 讀、用 edit_page 改。
+  使用者上傳 zip 做成的 HTML 頁面另外附帶檔案（JS、CSS、圖片）：read_page 會列出路徑和大小，read_page_file 讀其中一個文字檔；
+  標成「函式庫」的（React、three.js、打包過的檔案）通常不用讀。附帶的檔案是唯讀的，只有入口的 HTML（原始碼）可以用 edit_page 改。
 - 筆記和資料列可以留言（給人看的討論，不改正文）：list_comments 讀、add_comment 留言或回覆、resolve_comment 標成已解決。
   read_page 會提示有幾個未解決的留言；被要求「看留言、處理意見」時，改完正文可以回覆並標成已解決。
 - 筆記可以貼標籤（read_page 會列出）：list_labels 看有哪些標籤和說明，set_labels 貼上或拿掉。`
@@ -54,6 +56,21 @@ export function createServer(session: Session, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     ({ page }) => run(() => tools.readPage(page)),
+  )
+
+  server.registerTool(
+    'read_page_file',
+    {
+      title: '讀取 HTML 頁面附帶的檔案',
+      description: '讀取 HTML 頁面附帶的一個文字檔（使用者上傳的 zip 裡的 JS、CSS、JSON…）。先用 read_page 看這一頁有哪些檔案。入口的 HTML 是頁面的原始碼，用 read_page 讀。',
+      inputSchema: {
+        page,
+        path: z.string().min(1).describe('檔案在這包裡的路徑，例如 js/app.js（照 read_page 列出來的寫）'),
+        offset: z.number().int().min(0).optional().describe('從第幾個字開始（檔案很長、上一次沒讀完時用）'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => run(() => tools.readPageFile(input)),
   )
 
   server.registerTool(

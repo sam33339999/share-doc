@@ -18,6 +18,8 @@ const NOTE_TEXT =
 interface MirrorState {
   version: 1
   files: string[]
+  /** 路徑不是內容雜湊的 blob（HTML 頁面附帶的檔案，`<標題>.site/…`）：上次寫的是哪個 blob，換了才重寫。 */
+  blobs?: Record<string, string>
 }
 
 function safeJoin(root: string, path: string) {
@@ -89,18 +91,26 @@ export class MirrorWriter {
       writeAtomic(p, f.data)
       written++
     }
-    // asset 的檔名就是內容的雜湊：已經有就不用再寫
+    // assets/ 底下的檔名就是內容的雜湊：已經有就不用再寫。
+    // HTML 頁面附帶的檔案（`<標題>.site/…`）路徑是原本的檔名，重新上傳後同一個路徑可能換了內容：記下每個路徑寫的是哪個 blob
+    const state = this.readState()
+    const blobs: Record<string, string> = {}
     for (const a of b.assets) {
       want.add(a.path)
       const p = safeJoin(this.dir, a.path)
-      if (existsSync(p)) continue
+      const hashed = a.path.includes(a.blobId)
+      if (existsSync(p) && (hashed || state.blobs?.[a.path] === a.blobId)) {
+        if (!hashed) blobs[a.path] = a.blobId
+        continue
+      }
       const blob = src.getBlob(a.blobId)
       if (!blob) continue
       writeAtomic(p, blob.data)
+      if (!hashed) blobs[a.path] = a.blobId
       written++
     }
     // 上次寫過、這次沒有的檔案（刪掉或改名的筆記）
-    for (const old of this.readState().files) {
+    for (const old of state.files) {
       if (want.has(old)) continue
       const p = safeJoin(this.dir, old)
       if (existsSync(p)) {
@@ -109,7 +119,7 @@ export class MirrorWriter {
       }
       this.pruneEmpty(dirname(p))
     }
-    writeAtomic(safeJoin(this.dir, STATE), JSON.stringify({ version: 1, files: [...want].sort() } satisfies MirrorState, null, 2))
+    writeAtomic(safeJoin(this.dir, STATE), JSON.stringify({ version: 1, files: [...want].sort(), blobs } satisfies MirrorState, null, 2))
     if (!existsSync(safeJoin(this.dir, NOTE))) writeAtomic(safeJoin(this.dir, NOTE), NOTE_TEXT)
     return { written, removed }
   }

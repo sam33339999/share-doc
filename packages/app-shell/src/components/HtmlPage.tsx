@@ -1,21 +1,26 @@
 // HTML 頁面：正文（`body`）是 HTML 原始碼，預覽放在沙盒（iframe）裡執行。
 // 沙盒怎麼做、為什麼這樣做，見 packages/editor/src/html-sandbox.ts。
-import { htmlLanguage, MarkdownEditor, SANDBOX_FLAGS, SANDBOX_HEIGHT, SANDBOX_READY, SANDBOX_RENDER, sandboxUrl, type SandboxNetwork } from '@share-doc/editor'
+import {
+  htmlLanguage, isBundlePage, MarkdownEditor, renderBundlePage, SANDBOX_FLAGS, SANDBOX_HEIGHT, SANDBOX_NAVIGATE, SANDBOX_READY, SANDBOX_RENDER, sandboxUrl,
+  type BundleAsset, type SandboxNetwork,
+} from '@share-doc/editor'
 import { useT } from '@share-doc/i18n'
 import type { TreeNode } from '@share-doc/model'
 import { cn } from '@share-doc/ui-kit/lib/utils'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { Code, Eye, Globe, PanelsLeftRight } from 'lucide-react'
+import { Code, CornerUpLeft, Eye, Globe, PanelsLeftRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Awareness } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
+import { useSite, useSiteBundle } from '../site'
 import { useText } from './EditorModes'
 import { AiButton } from './AiChat'
 import { Breadcrumbs, TitleInput, TrashBanner } from './NotePage'
 import { ShareButton } from './ShareDialog'
+import { SiteButton } from './SiteFiles'
 import { useReadOnly } from './SyncPanel'
 import { HistoryButton } from './VersionHistory'
 
@@ -70,38 +75,52 @@ function hash(s: string): string {
   return (h >>> 0).toString(36)
 }
 
+/** 檔案換了（重新上傳）就算內容一樣也要重建 iframe。 */
+let assetsSeq = 0
+
 /**
  * 在沙盒裡顯示一段 HTML。內容或連網設定改變時重建 iframe（document.write 之後外殼就不再收訊息了）。
  * 外殼載入後會送 ready，這邊才把 HTML 傳過去，所以不會在外殼還沒準備好時送出。
  * 有 `onContentHeight` 時請外殼持續回報內容的高度（頁面自己回報的數字，呼叫端要限制範圍）。
+ * `assets`：頁面附帶的檔案（見 html-bundle.ts），外殼在沙盒裡替它們建網址；`onNavigate`：頁面要換到這包裡的另一頁
+ * （path 是頁面自己送來的，呼叫端要檢查）。
  */
-export function HtmlSandbox({ html, network = 'offline', className, onContentHeight }: {
+export function HtmlSandbox({ html, assets, network = 'offline', className, onContentHeight, onNavigate }: {
   html: string
+  assets?: BundleAsset[]
   network?: SandboxNetwork
   className?: string
   onContentHeight?: (height: number) => void
+  onNavigate?: (path: string, hash: string) => void
 }) {
   const t = useT()
   const frame = useRef<HTMLIFrameElement>(null)
-  const latest = useRef(html)
-  latest.current = html
+  const latest = useRef({ html, assets })
+  latest.current = { html, assets }
+  const onNav = useRef(onNavigate)
+  onNav.current = onNavigate
   const onHeight = useRef(onContentHeight)
   onHeight.current = onContentHeight
   const src = useMemo(() => sandboxUrl(network, location.href), [network])
   // 內容改變就換一個新的 iframe（key 不同）
-  const key = useMemo(() => `${network}:${html.length}:${hash(html)}`, [html, network])
+  const assetsId = useMemo(() => ++assetsSeq, [assets])
+  const key = useMemo(() => `${network}:${assetsId}:${html.length}:${hash(html)}`, [html, network, assetsId])
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const win = frame.current?.contentWindow
       if (!win || e.source !== win) return
-      const data = e.data as { type?: string; height?: unknown } | null
+      const data = e.data as { type?: string; height?: unknown; path?: unknown; hash?: unknown } | null
+      if (data?.type === SANDBOX_NAVIGATE) {
+        if (typeof data.path === 'string') onNav.current?.(data.path, typeof data.hash === 'string' ? data.hash : '')
+        return
+      }
       if (data?.type === SANDBOX_HEIGHT) {
         if (typeof data.height === 'number' && Number.isFinite(data.height)) onHeight.current?.(data.height)
         return
       }
       if (data?.type !== SANDBOX_READY) return
       // 外殼是不透明來源（opaque origin），只能用 '*'；收訊的對象已經用 e.source 確認過了
-      win.postMessage({ type: SANDBOX_RENDER, html: latest.current, measure: !!onHeight.current }, '*')
+      win.postMessage({ type: SANDBOX_RENDER, ...latest.current, measure: !!onHeight.current }, '*')
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
@@ -182,11 +201,66 @@ function HtmlSourceEditor({ docId, text, awareness }: { docId: string; text: Y.T
   )
 }
 
-function Preview({ text, network }: { text: Y.Text; network: boolean }) {
+/**
+ * 顯示一個 HTML 頁面：`html` 是入口的原始碼（正文，或版本歷史裡的某一版）。
+ * 有附帶檔案（上傳的 zip）時把檔案一起送進沙盒；點了連到這包裡另一頁的連結就換成顯示那一頁，上面多一條可以回入口的列。
+ */
+export function HtmlView({ doc, html, network = 'offline', className, onContentHeight }: {
+  doc: Y.Doc
+  html: string
+  network?: SandboxNetwork
+  className?: string
+  onContentHeight?: (height: number) => void
+}) {
+  const t = useT()
+  const site = useSite(doc)
+  const loaded = useSiteBundle(site)
+  const [at, setAt] = useState<{ path: string; hash: string } | null>(null)
+  const ready = loaded?.status === 'ready' ? loaded : null
+  // 重新上傳後那一頁可能不在了：回到入口
+  const page = site && ready && at && at.path !== site.entry && isBundlePage(ready.bundle, at.path) ? at.path : site?.entry
+  const render = useMemo(() => {
+    if (!site || !ready || !page) return null
+    const source = page === site.entry ? html : new TextDecoder().decode(ready.files.get(page)!.data)
+    return renderBundlePage(ready.bundle, page, source, at?.path === page ? at.hash : '')
+  }, [site, ready, page, html, at])
+  if (!site) return <HtmlSandbox html={html} network={network} className={className} onContentHeight={onContentHeight} />
+  if (!render || !ready) return <div className="p-8 text-sm text-muted-foreground" data-testid="site-loading">{t('site.loading')}</div>
+  return (
+    <div className="flex h-full flex-col" data-testid="site-view" data-site-page={page}>
+      {(page !== site.entry || ready.missing.length > 0) && (
+        <div className="flex shrink-0 items-center gap-2 border-b bg-muted px-3 py-1 text-xs text-muted-foreground">
+          {page !== site.entry && (
+            <>
+              <button className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-background hover:text-foreground" onClick={() => setAt(null)} data-testid="site-back">
+                <CornerUpLeft className="size-3.5" />
+                {t('site.backToEntry')}
+              </button>
+              <span className="truncate font-mono" data-testid="site-page">{page}</span>
+            </>
+          )}
+          {ready.missing.length > 0 && <span className="ml-auto" data-testid="site-missing" title={ready.missing.join('\n')}>{t('site.missing', { count: ready.missing.length })}</span>}
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <HtmlSandbox
+          html={render.html}
+          assets={render.assets}
+          network={network}
+          className={className}
+          onContentHeight={onContentHeight}
+          onNavigate={(path, hash) => isBundlePage(ready.bundle, path) && setAt({ path, hash })}
+        />
+      </div>
+    </div>
+  )
+}
+
+function Preview({ doc, text, network }: { doc: Y.Doc; text: Y.Text; network: boolean }) {
   const t = useT()
   const html = useDebounced(useText(text), RENDER_DELAY_MS)
   if (!html.trim()) return <div className="p-8 text-sm text-muted-foreground" data-testid="html-empty">{t('html.empty')}</div>
-  return <HtmlSandbox html={html} network={network ? 'network' : 'offline'} />
+  return <HtmlView doc={doc} html={html} network={network ? 'network' : 'offline'} />
 }
 
 export function HtmlPage({ node }: { node: TreeNode }) {
@@ -211,7 +285,8 @@ export function HtmlPage({ node }: { node: TreeNode }) {
           <TitleInput node={node} onEnter={mode === 'preview' ? undefined : focusEditor} />
         </div>
         {mode !== 'source' && <NetworkToggle on={network} onChange={setNetwork} />}
-        <HistoryButton docId={node.id} text={text} renderContent={(html) => <div className="h-[60vh]"><HtmlSandbox html={html} /></div>} />
+        {doc && text && <SiteButton docId={node.id} doc={doc} text={text} title={node.title} />}
+        <HistoryButton docId={node.id} text={text} renderContent={(html) => <div className="h-[60vh]">{doc && <HtmlView doc={doc} html={html} />}</div>} />
         <AiButton />
         <ShareButton node={node} />
         <PresenceAvatars awareness={awareness} />
@@ -226,7 +301,7 @@ export function HtmlPage({ node }: { node: TreeNode }) {
           )}
           {mode !== 'source' && (
             <div className="min-w-0 flex-1" data-testid="html-preview">
-              <Preview text={text} network={network} />
+              <Preview doc={doc} text={text} network={network} />
             </div>
           )}
         </div>

@@ -132,6 +132,38 @@
     "networkHint": "讓這個頁面載入網路上的資源（CDN 的 script、圖片、字型）和連線。只影響這台裝置；預設關閉，頁面只能用自己內嵌的內容。",
     "frameTitle": "HTML 頁面預覽（沙盒）"
   },
+  "site": {
+    "button": "檔案",
+    "buttonCount": "檔案（{{count}}）",
+    "title": "這一頁的檔案",
+    "description": "上傳一包 zip（HTML、CSS、JavaScript、圖片…），這一頁就會顯示裡面的網頁。入口的 HTML 會變成這一頁的原始碼，其他檔案照原本的資料夾結構存起來。",
+    "upload": "上傳 zip",
+    "replace": "重新上傳 zip",
+    "working": "處理中…",
+    "download": "下載 zip",
+    "remove": "移除附帶的檔案",
+    "removed": "已經移除附帶的檔案，原始碼還留著",
+    "uploaded": "已經放進 {{count}} 個檔案",
+    "entry": "入口",
+    "vendor": "函式庫",
+    "summary": "{{count}} 個檔案，附帶的檔案共 {{size}}",
+    "pickEntry": "這包裡有 {{count}} 個 HTML，哪一個是入口？",
+    "pickEntryHint": "入口是打開這一頁時先顯示的那個 HTML。其他 HTML 還是在這包裡，從入口點連結就能換過去。",
+    "useEntry": "用這個當入口",
+    "loading": "正在讀這一頁的檔案…",
+    "missing": "有 {{count}} 個檔案還沒同步到這台裝置",
+    "backToEntry": "回入口",
+    "fileMissing": "這個檔案還沒同步到這台裝置。",
+    "truncated": "只顯示前 {{count}} 個字",
+    "error": {
+      "invalid": "這個檔案打不開，請確認它是 zip 壓縮檔。",
+      "empty": "這個 zip 裡沒有檔案。",
+      "noHtml": "這個 zip 裡沒有 HTML 檔，沒有可以顯示的頁面。",
+      "tooMany": "這個 zip 裡的檔案太多了（最多 2000 個）。",
+      "tooBig": "這個 zip 解開後太大了（最多 100 MB）。",
+      "failed": "上傳失敗：{{message}}"
+    }
+  },
   "database": {
     "comingSoon": "資料庫檢視",
     "titleProp": "名稱",

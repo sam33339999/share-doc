@@ -148,12 +148,25 @@
   - 不能用 `srcdoc`（會繼承 App 的 CSP，script 跑不了），改成載入 index.html 旁邊的外殼頁 `sandbox.html`，外殼送出 ready 後，
     App 用 postMessage 把 HTML 傳過去，外殼 `document.write` 換掉自己。外殼的 CSP 跟著文件留下來，管得到寫進去的內容。
     內容改了就換一個新的 iframe（打字時延遲 300ms）。
-  - 預設不能連網（`sandbox.html`：只有內嵌的 script、樣式和 data: / blob: 資源，`connect-src 'none'`）；
+  - 預設不能連網（`sandbox.html`：只有內嵌的 script、樣式和 data: / blob: 資源，`connect-src blob:`）；
     「允許連網」改用 `sandbox-net.html`（https 的 script、樣式、圖片、字型、連線）。這個設定**只存在這台裝置**（localStorage），
     別人不能替你打開。
   - App 的 CSP 改成 `frame-src 'self'`：只能嵌入外殼頁，沙盒裡的頁面也不能把自己導覽到外面的網站；桌面版另外在 `will-frame-navigate` 擋一次。
   - 外殼由兩個 App 的 Vite 設定產生（`sandboxShellPlugin`），開發時由 dev server 提供。
 - MCP：`create_html_page` 建立，`read_page` 讀原始碼，`edit_page` 改（跟筆記一樣用 anchor）；用到外部資源或 localStorage 時回覆裡會提醒模型。
+- 附帶的檔案（上傳一包 zip）：
+  - 資料：頁面 Doc 多一個 `site: Y.Map`，key `bundle` 是一整個值 `{ entry, files: { 路徑: { id, mime, size } } }`（`packages/model/src/site.ts`）。
+    入口的 HTML 就是正文（不在 `files` 裡），所以共編、版本歷史、搜尋照舊，舊版的 App 也看得到原始碼（只是相對路徑載不到）。
+    其他檔案是 blob；清單是一個值，重新上傳整個換掉。blob 回收把 `site` 當成 Map 根掃（`gc.rs` 的 `MAP_ROOTS`）。
+    種類還是 `html`，沒有新的節點種類，Relay 和同步協定都不用改。
+  - 顯示（`packages/editor/src/html-bundle.ts`）：沙盒裡沒有檔案也不能連網，所以 App 把 HTML、CSS、JS 裡指到這包檔案的地方換成佔位字串
+    `sd-asset://<編號>/`，連同檔案內容 postMessage 給外殼；外殼**在沙盒裡**替每個檔案建 `blob:` 網址（只在建立它的來源有效）、換掉佔位字串再寫入。
+    ES module 的相對 `import` 改成 `sd-bundle/<路徑>` 加 import map（`blob:` 不能當相對路徑的基準）。
+    HTML 最前面插一段 script 接住執行時才決定的路徑（`fetch`、XHR、`img.src`、`setAttribute('src')`、`new Worker`），
+    以及點連結換到這包裡的另一頁（送 `sd-sandbox-navigate`，App 檢查路徑後換頁）。
+  - 做不到的：JS 自己用字串組出來、又不經過上面那些入口的路徑；`history.pushState` 的路由（沙盒不能改網址，要用 hash 路由）。
+    搜尋只索引入口；版本歷史只記入口的原始碼，舊版本搭配的是現在的檔案。
+  - 匯出：`<標題>.site/` 整包（manifest 第 6 版，節點的 `site`：`dir`、`entry`、`files`）。MCP：`read_page` 列出檔案，`read_page_file` 讀文字檔。
 
 ## 4. 本地儲存
 

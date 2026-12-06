@@ -18,7 +18,7 @@ import type * as Y from 'yjs'
 import { HostValueProvider, useHost, useYDoc, type HostContextValue } from '../host-context'
 import { useDbRows } from '../links'
 import { useText } from './EditorModes'
-import { HtmlSandbox, pageNetwork, RENDER_DELAY_MS, useDebounced } from './HtmlPage'
+import { HtmlView, pageNetwork, RENDER_DELAY_MS, useDebounced } from './HtmlPage'
 
 /** 檔案樹（另一個 React root 拿不到 WorkspaceProvider，改用訂閱）。 */
 export interface TreeStore {
@@ -70,12 +70,12 @@ function Notice({ children }: { children: ReactNode }) {
   return <span className="sd-embed-notice" data-testid="embed-notice">{children}</span>
 }
 
-function LiveHtml({ id, text }: { id: string; text: Y.Text }) {
+function LiveHtml({ id, doc, text }: { id: string; doc: Y.Doc; text: Y.Text }) {
   const t = useT()
   const fit = useContext(FitContext)
   const html = useDebounced(useText(text), RENDER_DELAY_MS)
   if (!html.trim()) return <Notice>{t('embed.empty')}</Notice>
-  return <HtmlSandbox html={html} network={pageNetwork(id)} onContentHeight={fit} />
+  return <HtmlView doc={doc} html={html} network={pageNetwork(id)} onContentHeight={fit} />
 }
 
 /** 筆記、資料列的正文。`linkPath` 是 `[[#t=2]]`、複製 GIF 連結用的路徑（筆記標題或「資料庫/列」）。 */
@@ -105,7 +105,7 @@ function EmbeddedDoc({ id, kind, linkPath, preview, mountEmbed }: {
   const doc = useYDoc(id)
   if (!doc) return <Notice>{t('app.loading')}</Notice>
   const text = doc.getText('body')
-  return kind === 'html' ? <LiveHtml id={id} text={text} /> : <NoteBody id={id} linkPath={linkPath} text={text} preview={preview} mountEmbed={mountEmbed} />
+  return kind === 'html' ? <LiveHtml id={id} doc={doc} text={text} /> : <NoteBody id={id} linkPath={linkPath} text={text} preview={preview} mountEmbed={mountEmbed} />
 }
 
 /** 唯讀的資料庫檢視：點一列到資料庫頁面打開那一列。 */

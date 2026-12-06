@@ -5,6 +5,8 @@
 //! <資料夾>/<資料庫標題>/_database.yaml   欄位和檢視（JSON，JSON 本身就是合法的 YAML）
 //! <資料夾>/<資料庫標題>/<資料列標題>.md  欄位值放在 frontmatter（以欄位名稱為 key），下面是正文
 //! <資料夾>/<頁面標題>.html               HTML 頁面的原始碼（照原樣，不改寫 blob 連結）
+//! <資料夾>/<頁面標題>.site/…             附帶檔案的 HTML 頁面（上傳的 zip）：整包照原本的資料夾結構放在這裡，
+//!                                        入口的 HTML（正文）也在裡面，所以用瀏覽器直接打開就能看；這種頁面沒有上面那個 .html
 //! assets/<blobId>.<副檔名>
 //! .share-doc/manifest.json              ID 和順序（以及人員清單、標籤），讓重新匯入時可以完整還原
 //! .share-doc/comments/<頁面 ID>.json     那一頁的留言（只有有留言的頁面才有）
@@ -15,8 +17,9 @@
 //!
 //! manifest 的版本：1 = 最初的格式；2 = 加上 `people`、person 和 file 欄位（v0.7.0）；
 //! 3 = 加上 HTML 頁面（`kind: "html"`，v0.28.0）；4 = 加上留言（`.share-doc/comments/`，v0.44.0）；
-//! 5 = 加上標籤（manifest 的 `labels` 清單、每個節點的 `labels`：標籤 ID → `user` / `auto`）。
-//! 都能匯入；舊版匯入 3 時會略過 HTML 頁面，匯入 4 時會略過留言，匯入 5 時會略過標籤。
+//! 5 = 加上標籤（manifest 的 `labels` 清單、每個節點的 `labels`：標籤 ID → `user` / `auto`）；
+//! 6 = 加上 HTML 頁面附帶的檔案（節點的 `site`：`dir`、`entry`、`files`：路徑 → MIME；頁面 Doc 的結構見 `packages/model/src/site.ts`）。
+//! 都能匯入；舊版匯入 3 時會略過 HTML 頁面，匯入 4 時會略過留言，匯入 5 時會略過標籤，匯入 6 時附帶檔案的 HTML 頁面會是空的。
 //!
 //! 留言檔：`{ "version": 1, "page": 匯出路徑, "threads": [{ id, quote, from, to, created, resolved, messages }] }`。
 //! `from` / `to` 是留言範圍在正文裡的位置（UTF-16，跟 JS 的字串索引一樣），原文被整段刪掉時是 null；
@@ -42,11 +45,14 @@ use crate::{Error, Result, Workspace};
 
 pub const MANIFEST_PATH: &str = ".share-doc/manifest.json";
 /// 匯出格式的版本（見檔案開頭的說明）。
-pub const MANIFEST_VERSION: u32 = 5;
+pub const MANIFEST_VERSION: u32 = 6;
 /// 每一頁的留言（見檔案開頭的說明）。
 pub const COMMENTS_DIR: &str = ".share-doc/comments";
 /// 頁面 Doc 裡放留言的 Y.Map（跟 `packages/model/src/comments.ts` 一樣）。
 const COMMENTS: &str = "comments";
+/// HTML 頁面 Doc 裡放附帶檔案的 Y.Map 和它的 key（跟 `packages/model/src/site.ts` 一樣）。
+pub const SITE: &str = "site";
+const SITE_BUNDLE: &str = "bundle";
 
 #[derive(Debug, Clone)]
 pub struct ExportFile {
@@ -93,6 +99,55 @@ struct ManifestNode {
     /// 貼著的標籤：標籤 ID → `user` / `auto`（第 5 版）。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     labels: BTreeMap<String, String>,
+    /// HTML 頁面附帶的檔案（第 6 版）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    site: Option<ManifestSite>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ManifestSite {
+    /// 整包放在哪個資料夾（匯出路徑）。
+    dir: String,
+    /// 入口的 HTML 在這包裡的路徑（內容是頁面的正文）。
+    entry: String,
+    /// 其他檔案：這包裡的路徑 → MIME。
+    files: BTreeMap<String, String>,
+}
+
+/// 這包裡的路徑：不能跑到外面（`..`）、不能是絕對路徑。
+fn site_path_ok(p: &str) -> bool {
+    !p.is_empty() && !p.starts_with('/') && !p.contains('\\') && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+/// HTML 頁面附帶的檔案：(入口, [(路徑, blob ID, MIME)])。沒有、或格式不對回傳 None。
+pub fn read_site(doc: &Doc) -> Option<(String, Vec<(String, String, String)>)> {
+    let m = doc.get_or_insert_map(SITE);
+    let txn = doc.transact();
+    let Some(Out::Any(a)) = m.get(&txn, SITE_BUNDLE) else { return None };
+    let j = any_to_json(&a);
+    let entry = j["entry"].as_str().filter(|e| site_path_ok(e))?.to_string();
+    let mut files = vec![];
+    for (path, f) in j["files"].as_object()? {
+        let (Some(id), Some(mime)) = (f["id"].as_str(), f["mime"].as_str()) else { continue };
+        if site_path_ok(path) && *path != entry && is_valid_blob_id(id) {
+            files.push((path.clone(), id.to_string(), mime.to_string()));
+        }
+    }
+    files.sort();
+    Some((entry, files))
+}
+
+fn write_site(doc: &Doc, entry: &str, files: &[(String, String, String, usize)]) {
+    let m = doc.get_or_insert_map(SITE);
+    let files: HashMap<String, Any> = files
+        .iter()
+        .map(|(path, id, mime, size)| {
+            let f = HashMap::from([("id".to_string(), Any::from(id.as_str())), ("mime".to_string(), Any::from(mime.as_str())), ("size".to_string(), Any::from(*size as f64))]);
+            (path.clone(), Any::from(f))
+        })
+        .collect();
+    let bundle = HashMap::from([("entry".to_string(), Any::from(entry)), ("files".to_string(), Any::from(files))]);
+    m.insert(&mut doc.transact_mut(), SITE_BUNDLE, Any::from(bundle));
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -359,6 +414,8 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
 
     let mut bundle = ExportBundle::default();
     let mut assets: BTreeMap<String, String> = BTreeMap::new();
+    // HTML 頁面附帶的檔案：同一個 blob 可以出現在好幾個路徑（各頁各放一份），所以不跟 assets/ 那些共用同一張表
+    let mut site_assets: Vec<(String, String)> = vec![];
     let people = read_people(ws.doc(WORKSPACE_DOC)?);
     let mut node_labels = read_node_labels(ws.doc(WORKSPACE_DOC)?);
     let mut manifest = Manifest {
@@ -379,6 +436,7 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
             order: n.order.clone(),
             rows: vec![],
             labels: node_labels.remove(&n.id).unwrap_or_default(),
+            site: None,
         };
         match n.kind {
             NodeKind::Folder => {}
@@ -393,7 +451,22 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
                 bundle.files.push(ExportFile { path, data: format!("{}{}", frontmatter(&props), body).into_bytes() });
             }
             NodeKind::Html => {
-                bundle.files.push(ExportFile { path, data: note_body(ws.doc(&n.id)?).into_bytes() });
+                let doc = ws.doc(&n.id)?;
+                let body = note_body(doc).into_bytes();
+                match read_site(doc) {
+                    None => bundle.files.push(ExportFile { path, data: body }),
+                    Some((entry, files)) => {
+                        // 整包放在 `<標題>.site/`，入口（正文）也放進去：資料夾裡的相對路徑才接得起來
+                        let dir = format!("{}.site", path.strip_suffix(".html").unwrap_or(&path));
+                        bundle.files.push(ExportFile { path: format!("{dir}/{entry}"), data: body });
+                        let mut listed = BTreeMap::new();
+                        for (p, id, mime) in files {
+                            site_assets.push((id, format!("{dir}/{p}")));
+                            listed.insert(p, mime);
+                        }
+                        mnode.site = Some(ManifestSite { dir, entry, files: listed });
+                    }
+                }
             }
             NodeKind::Database => {
                 let snap = crate::db::snapshot(ws, &n.id)?;
@@ -467,6 +540,7 @@ pub fn export_workspace(ws: &mut Workspace, mime_of: &dyn Fn(&str) -> Option<Str
     }
     bundle.files.push(ExportFile { path: MANIFEST_PATH.into(), data: serde_json::to_vec_pretty(&manifest).unwrap() });
     bundle.assets = assets.into_iter().collect();
+    bundle.assets.extend(site_assets);
     Ok(bundle)
 }
 
@@ -821,6 +895,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
         order: String,
         path: String,
         rows: Vec<(String, String, String)>, // (id, 檔名, order)
+        site: Option<(String, String, Vec<(String, String)>)>, // (資料夾, 入口, [(路徑, MIME)])
     }
     let mut nodes: Vec<PlanNode> = vec![];
     if let Some(m) = &manifest {
@@ -839,6 +914,9 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                 order: n.order.clone(),
                 path: n.path.clone(),
                 rows: n.rows.iter().map(|r| (r.id.clone(), r.path.clone(), r.order.clone())).collect(),
+                site: n.site.as_ref().filter(|s| site_path_ok(&s.dir) && site_path_ok(&s.entry)).map(|s| {
+                    (s.dir.clone(), s.entry.clone(), s.files.iter().filter(|(p, _)| site_path_ok(p)).map(|(p, m)| (p.clone(), m.clone())).collect())
+                }),
             });
         }
     } else {
@@ -854,7 +932,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                 }
                 let id = new_id();
                 let kind = if db_dirs.contains(&acc) { NodeKind::Database } else { NodeKind::Folder };
-                nodes.push(PlanNode { id: id.clone(), kind, title: seg.to_string(), parent: parent.clone(), order: String::new(), path: acc.clone(), rows: vec![] });
+                nodes.push(PlanNode { id: id.clone(), kind, title: seg.to_string(), parent: parent.clone(), order: String::new(), path: acc.clone(), rows: vec![], site: None });
                 dirs.insert(acc.clone(), id.clone());
                 parent = id;
             }
@@ -889,6 +967,7 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                 order: String::new(),
                 path: p.clone(),
                 rows: vec![],
+                site: None,
             });
         }
         // 依目錄內的順序補上排序鍵
@@ -985,7 +1064,22 @@ pub fn plan_import(files: &[(String, Vec<u8>)]) -> Result<ImportPlan> {
                 plan.notes += 1;
             }
             NodeKind::Html => {
-                plan.docs.push((n.id.clone(), body_doc(&text(&n.path).unwrap_or_default(), &[])));
+                match &n.site {
+                    None => plan.docs.push((n.id.clone(), body_doc(&text(&n.path).unwrap_or_default(), &[]))),
+                    Some((dir, entry, listed)) => {
+                        let d = new_doc();
+                        d.get_or_insert_text(NOTE_BODY).insert(&mut d.transact_mut(), 0, &text(&format!("{dir}/{entry}")).unwrap_or_default());
+                        let mut files = vec![];
+                        for (p, mime) in listed {
+                            // 匯出之後被刪掉的檔案：清單裡就不放了
+                            let Some(data) = by_path.get(format!("{dir}/{p}").as_str()) else { continue };
+                            plan.blobs.push((mime.clone(), data.to_vec()));
+                            files.push((p.clone(), blob_id(data), mime.clone(), data.len()));
+                        }
+                        write_site(&d, entry, &files);
+                        plan.docs.push((n.id.clone(), encode_state(&d)));
+                    }
+                }
                 plan.notes += 1;
             }
             NodeKind::Database => {

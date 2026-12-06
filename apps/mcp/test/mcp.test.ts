@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { addLabel, addPerson, addReply, createNode, linkPerson, notificationsFor, readLabels, readNodeLabels, readPeople, readRow, readThreads, readTree, rowsOf, updateLabel } from '@share-doc/model'
+import { addLabel, addPerson, addReply, createNode, linkPerson, notificationsFor, readLabels, readNodeLabels, readPeople, readRow, readThreads, readTree, rowsOf, updateLabel, writeSite } from '@share-doc/model'
 import { afterAll, afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest'
 import { signUp, type TestAccount } from '../../../packages/sync-client/testing/relay'
 import * as Y from 'yjs'
@@ -78,7 +78,7 @@ describe('MCP server（經過 Relay）', () => {
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
         'add_comment', 'add_row', 'backlinks', 'create_database', 'create_html_page', 'create_page', 'edit_page', 'list_comments', 'list_pages',
-        'list_labels', 'read_database', 'read_page', 'resolve_comment', 'search', 'set_labels', 'update_row',
+        'list_labels', 'read_database', 'read_page', 'read_page_file', 'resolve_comment', 'search', 'set_labels', 'update_row',
       ].sort(),
     )
   })
@@ -313,6 +313,41 @@ describe('MCP server（經過 Relay）', () => {
     expect(warn.text).toContain('不能用 localStorage')
     expect((await call('create_html_page', { title: '空的', html: '   ' })).isError).toBe(true)
     viewer.registry.release(node.id)
+  })
+
+  it('HTML 頁面附帶的檔案（上傳的 zip）：read_page 列出檔案，read_page_file 讀其中一個', async () => {
+    const room = randomUUID()
+    const viewer = await app(room)
+    const id = createNode(viewer.workspace, { kind: 'html', title: '展示' })
+    const enc = new TextEncoder()
+    const app_ = await viewer.host.putBlob(enc.encode('export const answer = 42'), 'text/javascript')
+    const lib = await viewer.host.putBlob(enc.encode('x'.repeat(1000)), 'text/javascript')
+    const png = await viewer.host.putBlob(new Uint8Array([1, 2, 3]), 'image/png')
+    await viewer.withDoc(id, (d) => {
+      d.getText('body').insert(0, '<script type="module" src="js/app.js"></script>')
+      writeSite(d, {
+        entry: 'index.html',
+        files: {
+          'js/app.js': { id: app_.id, mime: 'text/javascript', size: 24 },
+          'vendor/three.module.js': { id: lib.id, mime: 'text/javascript', size: 1000 },
+          'img/a.png': { id: png.id, mime: 'image/png', size: 3 },
+        },
+      })
+    })
+    await viewer.flush()
+
+    const call = await mcp(await open(room))
+    const read = (await call('read_page', { page: '展示' })).text
+    expect(read).toContain('<script type="module" src="js/app.js"></script>')
+    expect(read).toContain('這一頁附帶 3 個檔案')
+    expect(read).toContain('- js/app.js（24 B）')
+    expect(read).toContain('- vendor/three.module.js（1000 B，函式庫）')
+    expect(read).toContain('- img/a.png（3 B，不是文字檔）')
+    // blob 走 HTTP，比文件晚一點到
+    await vi.waitFor(async () => expect((await call('read_page_file', { page: '展示', path: './js/app.js' })).text).toContain('export const answer = 42'), { timeout: 10_000 })
+    expect((await call('read_page_file', { page: '展示', path: 'img/a.png' })).text).toContain('不是文字檔')
+    expect((await call('read_page_file', { page: '展示', path: 'nope.js' })).isError).toBe(true)
+    expect((await call('read_page_file', { page: '展示', path: 'index.html' })).text).toContain('用 read_page 讀')
   })
 
   it('晚加入：MCP 啟動時先等第一次同步，看得到 App 已經寫好的內容；搜尋和反向連結', async () => {

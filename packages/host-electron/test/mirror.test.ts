@@ -6,6 +6,7 @@ import { DocRegistry } from '@share-doc/host-api'
 import { afterAll, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { DesktopBackend } from '../src/backend'
+import { MirrorWriter } from '../src/mirror'
 import { dispatch } from '../src/bridge'
 import { createElectronHost } from '../src/renderer'
 
@@ -50,6 +51,26 @@ async function setup(mirrorDir: string) {
 }
 
 describe('鏡像資料夾', () => {
+  it('HTML 頁面附帶的檔案：路徑不是內容雜湊，重新上傳換了內容要重寫；沒換的不重寫', () => {
+    const dir = tmp('sd-mirror-site-')
+    const blobs: Record<string, Uint8Array> = { a1: Buffer.from('v1'), a2: Buffer.from('v2'), ['f'.repeat(64)]: Buffer.from('img') }
+    let assets = [{ blobId: 'a1', path: '展示.site/js/app.js' }, { blobId: 'f'.repeat(64), path: `assets/${'f'.repeat(64)}.png` }]
+    let reads = 0
+    const w = new MirrorWriter(dir, () => ({
+      exportWorkspace: () => ({ files: [{ path: '展示.site/index.html', data: Buffer.from('<p>') }], assets }),
+      getBlob: (id) => (reads++, blobs[id] ? { data: blobs[id] } : null),
+    }))
+    expect(w.flush()).toMatchObject({ written: 3 })
+    expect(readFileSync(join(dir, '展示.site/js/app.js'), 'utf8')).toBe('v1')
+    reads = 0
+    expect(w.flush()).toMatchObject({ written: 0 })
+    expect(reads).toBe(0)
+    assets = [{ blobId: 'a2', path: '展示.site/js/app.js' }, assets[1]!]
+    expect(w.flush()).toMatchObject({ written: 1 })
+    expect(readFileSync(join(dir, '展示.site/js/app.js'), 'utf8')).toBe('v2')
+    w.dispose()
+  })
+
   it('寫出 Markdown；改名、刪除、資料夾都跟著變；關閉後不再寫', async () => {
     const dir = join(tmp('sd-mirror-'), 'out') // 還不存在的資料夾也可以
     const { backend, host, reg, tree, node } = await setup(dir)

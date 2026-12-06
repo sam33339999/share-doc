@@ -7,6 +7,7 @@ import {
   addReply, addThread, findMentions, participantsOf, readThreads, recordComment, setResolved, type CommentAuthor,
   accountsOf, personForMember, recordAssignment,
   addLabel, addNodeLabel, nodesWithLabel, readLabels, readNodeLabels, removeNodeLabel,
+  isSiteText, isSiteVendor, normalizeSitePath, readSite,
 } from '@share-doc/model'
 import zhTW from '@share-doc/i18n/locales/zh-TW.json'
 import type * as Y from 'yjs'
@@ -25,6 +26,11 @@ const HAS_BODY: ReadonlySet<TreeNode['kind']> = new Set(['note', 'html'])
 
 /** 可以用 MCP 新增的欄位類型（rollup、file 要在 App 裡設定）。 */
 export const CREATABLE_TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'person', 'relation', 'formula'] as const
+
+/** read_page_file 一次最多回傳多少字。 */
+const FILE_MAX_CHARS = 60_000
+
+const fileSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
 const DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/
 
@@ -112,9 +118,38 @@ export class Tools {
     if (n.kind === 'html') {
       // 原始碼放在 code fence 裡；fence 比內容裡最長的連續反引號再多一個，內容裡有 ``` 也不會被截斷
       const fence = '`'.repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1)))
-      return [`# ${n.title || '未命名'}`, `HTML 頁面 · id: ${n.id}`, '', body ? `${fence}html\n${body}\n${fence}` : '（還沒有內容）'].join('\n')
+      const site = await this.s.withDoc(n.id, readSite)
+      // 附帶的檔案（上傳的 zip）只列路徑和大小：函式庫動輒上 MB，要看哪個檔案再用 read_page_file 讀
+      const files = site
+        ? [
+            '',
+            `這一頁附帶 ${Object.keys(site.files).length} 個檔案（上傳的 zip；上面的原始碼是入口 ${site.entry}，裡面的相對路徑指到這些檔案）。用 read_page_file 讀某一個檔案的內容：`,
+            ...Object.entries(site.files).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, f]) => `- ${path}（${fileSize(f.size)}${isSiteVendor(path, f.size) ? '，函式庫' : ''}${isSiteText(path) ? '' : '，不是文字檔'}）`),
+          ]
+        : []
+      return [`# ${n.title || '未命名'}`, `HTML 頁面 · id: ${n.id}`, '', body ? `${fence}html\n${body}\n${fence}` : '（還沒有內容）', ...files].join('\n')
     }
     return [`# ${n.title || '未命名'}`, `筆記 · id: ${n.id}${await this.commentNote(n.id)}${this.labelNote(n.id)}`, '', body || '（正文是空的）'].join('\n')
+  }
+
+  /** HTML 頁面附帶的檔案（上傳的 zip）裡的一個文字檔。 */
+  async readPageFile(input: { page: string; path: string; offset?: number }): Promise<string> {
+    const n = await this.resolveKind(input.page, 'html')
+    const site = await this.s.withDoc(n.id, readSite)
+    if (!site) throw new ToolError(`HTML 頁面「${n.title}」沒有附帶的檔案，原始碼用 read_page 讀。`)
+    const path = normalizeSitePath(input.path) ?? ''
+    if (path === site.entry) throw new ToolError(`${path} 是入口，它的內容就是這一頁的原始碼，用 read_page 讀、用 edit_page 改。`)
+    const f = site.files[path]
+    if (!f) throw new ToolError(`這一頁沒有「${input.path}」這個檔案。用 read_page 看有哪些檔案。`)
+    if (!isSiteText(path)) throw new ToolError(`${path} 不是文字檔（${f.mime}，${fileSize(f.size)}），不能讀內容。`)
+    const blob = await this.s.host.getBlob(f.id)
+    if (!blob) throw new ToolError(`${path} 的內容還沒同步過來，稍後再試。`)
+    const text = new TextDecoder().decode(blob.data)
+    const from = Math.max(0, Math.min(input.offset ?? 0, text.length))
+    const part = text.slice(from, from + FILE_MAX_CHARS)
+    const fence = '`'.repeat(Math.max(3, ...[...part.matchAll(/`+/g)].map((m) => m[0].length + 1)))
+    const more = from + part.length < text.length ? `\n（只顯示第 ${from}–${from + part.length} 個字，全部 ${text.length} 個字；要看後面的，offset 給 ${from + part.length}）` : ''
+    return [`${path} · HTML 頁面「${n.title}」附帶的檔案 · ${fileSize(f.size)}（唯讀：要改這個檔案，請使用者重新上傳 zip）`, '', `${fence}\n${part}\n${fence}${more}`].join('\n')
   }
 
   /** 筆記貼著的標籤（read_page 的第二行）。 */

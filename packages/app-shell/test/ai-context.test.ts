@@ -44,6 +44,23 @@ describe('頁面內容', () => {
     expect(await gatherPageContext(deps, undefined, null)).toBeNull()
   })
 
+  it('HTML 頁面附帶的檔案（上傳的 zip）：只列路徑和大小，函式庫標出來，內容不放', async () => {
+    const page = new Y.Doc()
+    page.getText('body').insert(0, '<script type="module" src="js/app.js"></script>')
+    page.getMap('site').set('bundle', {
+      entry: 'index.html',
+      files: {
+        'vendor/three.module.js': { id: 'b'.repeat(64), mime: 'text/javascript', size: 1_200_000 },
+        'js/app.js': { id: 'a'.repeat(64), mime: 'text/javascript', size: 300 },
+      },
+    })
+    const ctx = await gatherPageContext(setup({ h1: page }), node('h1', 'html', '展示'), null)
+    expect(ctx).toMatchObject({ kind: 'html', truncated: false })
+    expect(ctx!.text.startsWith('<script type="module" src="js/app.js"></script>\n\n')).toBe(true)
+    expect(ctx!.text).toContain('entry file (index.html)')
+    expect(ctx!.text).toContain('- js/app.js (300 bytes)\n- vendor/three.module.js (1200000 bytes, library)')
+  })
+
   it('資料庫：欄位說明＋表格，選項顯示名稱、計算型欄位用查詢結果、照檢視的順序', () => {
     const { doc, sum, r1, r2 } = sampleDb()
     const t = databaseText(doc, [], [r2, r1], { [r1]: { [sum]: { display: '2' } } })

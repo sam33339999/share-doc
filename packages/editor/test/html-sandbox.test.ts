@@ -12,7 +12,7 @@ describe('HTML 頁面的沙盒', () => {
   it('預設不能連網：只允許內嵌的 script、樣式和 data: / blob: 資源', () => {
     const csp = sandboxCsp('offline')
     expect(csp).toContain("default-src 'none'")
-    expect(csp).toContain("connect-src 'none'")
+    expect(csp).toMatch(/connect-src blob:(;|$)/)
     expect(csp).toContain("form-action 'none'")
     expect(csp).not.toMatch(/https:/)
     expect(csp).toMatch(/script-src 'unsafe-inline'/)

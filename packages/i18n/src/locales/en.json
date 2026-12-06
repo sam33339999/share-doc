@@ -132,6 +132,38 @@
     "networkHint": "Let this page load resources from the internet (CDN scripts, images, fonts) and make connections. Only affects this device; off by default, so the page can only use what it embeds.",
     "frameTitle": "HTML page preview (sandboxed)"
   },
+  "site": {
+    "button": "Files",
+    "buttonCount": "Files ({{count}})",
+    "title": "Files on this page",
+    "description": "Upload a zip (HTML, CSS, JavaScript, images…) and this page shows the site inside it. The entry HTML becomes this page's source; the other files are stored with their original folder structure.",
+    "upload": "Upload zip",
+    "replace": "Upload a new zip",
+    "working": "Working…",
+    "download": "Download zip",
+    "remove": "Remove attached files",
+    "removed": "Attached files removed; the source is still here",
+    "uploaded": "Added {{count}} files",
+    "entry": "Entry",
+    "vendor": "Library",
+    "summary": "{{count}} files, {{size}} attached",
+    "pickEntry": "This zip has {{count}} HTML files. Which one is the entry?",
+    "pickEntryHint": "The entry is the HTML shown first when this page opens. The other HTML files stay in the bundle; links from the entry switch to them.",
+    "useEntry": "Use as entry",
+    "loading": "Loading this page's files…",
+    "missing": "{{count}} files haven't synced to this device yet",
+    "backToEntry": "Back to entry",
+    "fileMissing": "This file hasn't synced to this device yet.",
+    "truncated": "Showing the first {{count}} characters only",
+    "error": {
+      "invalid": "Can't open this file. Make sure it's a zip archive.",
+      "empty": "This zip has no files in it.",
+      "noHtml": "This zip has no HTML file, so there's no page to show.",
+      "tooMany": "This zip has too many files (2,000 at most).",
+      "tooBig": "This zip is too large once unpacked (100 MB at most).",
+      "failed": "Upload failed: {{message}}"
+    }
+  },
   "database": {
     "comingSoon": "Database view",
     "titleProp": "Name",
