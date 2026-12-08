@@ -90,7 +90,9 @@ export function createServer(session: Session, version: string): McpServer {
     'search',
     {
       title: '全文搜尋',
-      description: '搜尋筆記、資料庫和資料列的標題與正文。',
+      description:
+        '搜尋筆記、HTML 頁面、資料庫和資料列的標題、正文與欄位值，依相關程度排序。query 可以是幾個關鍵字，也可以是一整句話：' +
+        '只符合一部分的也會列出來（排在後面）。比對的是字面，沒有同義詞，找不到時換個說法再查。',
       inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() },
       annotations: { readOnlyHint: true },
     },

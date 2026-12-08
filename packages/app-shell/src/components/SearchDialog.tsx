@@ -2,34 +2,36 @@ import type { SearchHit } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
 import { Dialog, DialogContent, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Database, FileCode, FileText, Rows3, Search } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHost } from '../host-context'
+import { markRanges } from '../search-marks'
 import { matchShortcut } from '../shortcuts'
 import { useNav } from '../stores'
+import { useWorkspace } from '../workspace-context'
 
-/** 把查詢詞在文字裡標出來（不分大小寫）。 */
-function Highlight({ text, terms }: { text: string; terms: string[] }) {
-  const words = terms.filter(Boolean).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  if (!words.length) return <>{text}</>
-  const parts = text.split(new RegExp(`(${words.join('|')})`, 'gi'))
-  return (
-    <>
-      {parts.map((p, i) =>
-        i % 2 === 1 ? (
-          <mark key={i} className="rounded-sm bg-yellow-200 px-0.5 text-inherit dark:bg-yellow-700/60">
-            {p}
-          </mark>
-        ) : (
-          <Fragment key={i}>{p}</Fragment>
-        ),
-      )}
-    </>
-  )
+/** 把命中的字在文字裡標出來。 */
+function Highlight({ text, terms }: { text: string; terms: readonly string[] }) {
+  const ranges = markRanges(text, terms)
+  if (!ranges.length) return <>{text}</>
+  const parts: ReactNode[] = []
+  let at = 0
+  for (const [from, to] of ranges) {
+    if (from > at) parts.push(<Fragment key={at}>{text.slice(at, from)}</Fragment>)
+    parts.push(
+      <mark key={from} className="rounded-sm bg-yellow-200 px-0.5 text-inherit dark:bg-yellow-700/60">
+        {text.slice(from, to)}
+      </mark>,
+    )
+    at = to
+  }
+  if (at < text.length) parts.push(<Fragment key={at}>{text.slice(at)}</Fragment>)
+  return <>{parts}</>
 }
 
 export function SearchDialog() {
   const t = useT()
   const { host, registry } = useHost()
+  const { tree } = useWorkspace()
   const { searchOpen, setSearchOpen, open, openRow } = useNav()
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -79,7 +81,6 @@ export function SearchDialog() {
     else open(h.id)
     setSearchOpen(false)
   }
-  const terms = query.trim().split(/\s+/)
   const Icon = (k: SearchHit['kind']) => (k === 'database' ? Database : k === 'row' ? Rows3 : k === 'html' ? FileCode : FileText)
 
   return (
@@ -134,12 +135,16 @@ export function SearchDialog() {
                 >
                   <span className="flex items-center gap-2 text-sm font-medium">
                     <I className="size-4 text-muted-foreground" />
-                    <Highlight text={h.title || t('note.titlePlaceholder')} terms={terms} />
-                    <span className="text-xs font-normal text-muted-foreground">{t(`search.${h.kind}`)}</span>
+                    <Highlight text={h.title || t('note.titlePlaceholder')} terms={h.terms} />
+                    <span className="text-xs font-normal text-muted-foreground" data-testid="search-hit-kind">
+                      {t(`search.${h.kind}`)}
+                      {/* 資料列：屬於哪個資料庫 */}
+                      {h.dbId && tree.get(h.dbId)?.title ? ` · ${tree.get(h.dbId)!.title}` : ''}
+                    </span>
                   </span>
                   {h.snippet && (
                     <span className="line-clamp-2 pl-6 text-xs text-muted-foreground">
-                      <Highlight text={h.snippet} terms={terms} />
+                      <Highlight text={h.snippet} terms={h.terms} />
                     </span>
                   )}
                 </button>

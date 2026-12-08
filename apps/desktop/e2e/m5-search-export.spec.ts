@@ -31,10 +31,16 @@ test('全文搜尋：筆記、資料列正文，點結果直接打開資料列',
     await page.getByTestId('search-input').fill('QUICK fox')
     await expect(hits).toHaveCount(1)
     await expect(hits.first()).toContainText('English note')
+    // 一整句話：不用每個字都出現，符合最多的排最前面
+    await page.getByTestId('search-input').fill('向量資料庫要怎麼選型')
+    await expect(hits).toHaveCount(2)
+    await expect(hits.first()).toContainText('週會')
+    await expect(hits.first().locator('mark').first()).toHaveText('向量資料庫')
 
     await page.getByTestId('search-input').fill('三種')
     await expect(hits).toHaveCount(1)
     await expect(hits.first()).toContainText('調查方案') // 等結果更新，避免點到上一個查詢的結果
+    await expect(hits.first().getByTestId('search-hit-kind')).toHaveText('資料列 · 任務')
     await hits.first().click()
     await expect(page.getByTestId('row-page').getByTestId('row-title')).toHaveValue('調查方案')
 

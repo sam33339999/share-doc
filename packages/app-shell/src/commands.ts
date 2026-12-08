@@ -33,7 +33,7 @@ export const COMMANDS = [
   { id: 'back', group: 'navigate', keywords: 'back previous page history return', shortcut: 'back' },
   { id: 'forward', group: 'navigate', keywords: 'forward next page history', shortcut: 'forward' },
   { id: 'switcher', group: 'navigate', keywords: 'quick open switch go to page find title', shortcut: 'switcher' },
-  { id: 'search', group: 'navigate', keywords: 'search find full text content', shortcut: 'search' },
+  { id: 'search', group: 'navigate', keywords: 'search find full text content ask question lookup query', shortcut: 'search' },
   { id: 'toggleSidebar', group: 'navigate', keywords: 'sidebar collapse expand hide show tree', shortcut: 'toggleSidebar' },
   { id: 'notifications', group: 'navigate', keywords: 'notifications inbox mentions unread' },
   { id: 'myTasks', group: 'navigate', keywords: 'my tasks assigned todo checklist due' },

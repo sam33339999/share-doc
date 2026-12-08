@@ -99,6 +99,7 @@ fn large_workspace() {
     time("第一次搜尋（建立索引）", 20_000, || ws.search("預算", 50).unwrap());
     time("搜尋：中文", 500, || ws.search("專案 進度", 50).unwrap());
     time("搜尋：英文前綴", 500, || ws.search("mile", 50).unwrap());
+    time("搜尋：一整句", 500, || ws.search("上個月專案的預算進度放在哪裡", 50).unwrap());
     let bl = time("反向連結", 500, || ws.backlinks("筆記 42").unwrap());
     assert!(!bl.is_empty());
     let tasks = time("我的任務（正文待辦）", 500, || ws.open_tasks(10_000).unwrap());

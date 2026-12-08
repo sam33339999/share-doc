@@ -9,4 +9,8 @@ id: string, kind: HitKind, title: string, snippet: string,
 /**
  * 資料列所屬的資料庫。
  */
-dbId?: string, score: number, };
+dbId?: string, score: number, 
+/**
+ * 這一筆裡命中的字（正規化過：小寫、半形），畫面上用來標出標題和片段裡符合的地方。
+ */
+terms: Array<string>, };

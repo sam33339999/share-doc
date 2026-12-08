@@ -422,10 +422,10 @@
     "needTitle": "Give this page a title first to link to it"
   },
   "search": {
-    "title": "Full-text search",
-    "placeholder": "Search notes, databases and rows…",
+    "title": "Find",
+    "placeholder": "Type keywords, or just ask…",
     "empty": "No matches",
-    "hint": "Type to search (separate words with spaces)",
+    "hint": "Finds notes, HTML pages, databases and rows (including field values). Type a few keywords or a whole sentence: the closer the match, the higher it ranks.",
     "row": "Row",
     "database": "Database",
     "note": "Note",
@@ -807,7 +807,7 @@
     },
     "items": {
       "switcher": "Quick switcher",
-      "search": "Search all content",
+      "search": "Find in all content",
       "toggleSidebar": "Collapse / expand sidebar",
       "back": "Go back",
       "forward": "Go forward",
@@ -875,7 +875,7 @@
       "switcher": "Quick switcher",
       "aiQuick": "Ask AI (press twice)",
       "aiPanel": "Toggle AI panel",
-      "search": "Search all content",
+      "search": "Find in all content",
       "toggleSidebar": "Collapse / expand sidebar",
       "back": "Go back",
       "forward": "Go forward",

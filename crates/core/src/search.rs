@@ -8,7 +8,9 @@
 //! 索引會存起來（桌面版存在 SQLite，Web 版存在 IndexedDB），下次開啟時只重建上次存了之後改過的文件，
 //! 不用把每份文件都讀出來。怎麼判斷「改過」見 [`Fingerprints`]。
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -39,6 +41,8 @@ pub struct SearchHit {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub db_id: Option<String>,
     pub score: f64,
+    /// 這一筆裡命中的字（正規化過：小寫、半形），畫面上用來標出標題和片段裡符合的地方。
+    pub terms: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,6 +52,9 @@ pub struct Entry {
     pub title: String,
     pub body: String,
     pub db_id: Option<String>,
+    /// 資料列的欄位（名稱、顯示的文字），搜尋結果用來標示是哪個欄位命中。內容也在 `body` 的第一行。
+    #[serde(default)]
+    pub fields: Vec<(String, String)>,
 }
 
 fn is_cjk(c: char) -> bool {
@@ -66,18 +73,21 @@ pub fn normalize(s: &str) -> String {
         .collect()
 }
 
-/// 切成索引用的 token。
-pub fn tokens(normalized: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+/// 切成索引用的 token 並數每個出現幾次。第二個值是長度（中日韓一個字算一、其他一個單字算一），
+/// 排序時用來校正長短文。
+pub fn token_counts(normalized: &str) -> (HashMap<String, u32>, u32) {
+    let mut out: HashMap<String, u32> = HashMap::new();
+    let mut len = 0;
     let chars: Vec<char> = normalized.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         if is_cjk(c) {
-            out.insert(c.to_string());
+            *out.entry(c.to_string()).or_default() += 1;
+            len += 1;
             if let Some(&n) = chars.get(i + 1) {
                 if is_cjk(n) {
-                    out.insert([c, n].iter().collect());
+                    *out.entry([c, n].iter().collect()).or_default() += 1;
                 }
             }
             i += 1;
@@ -86,19 +96,57 @@ pub fn tokens(normalized: &str) -> BTreeSet<String> {
             while i < chars.len() && chars[i].is_alphanumeric() && !is_cjk(chars[i]) {
                 i += 1;
             }
-            out.insert(chars[start..i].iter().collect());
+            *out.entry(chars[start..i].iter().collect()).or_default() += 1;
+            len += 1;
         } else {
             i += 1;
         }
     }
-    out
+    (out, len)
 }
+
+/// 切成索引用的 token。
+pub fn tokens(normalized: &str) -> BTreeSet<String> {
+    token_counts(normalized).0.into_keys().collect()
+}
+
+/// 查詢裡的一個詞要查哪些 token：有 bigram 時就不用單字（單字太常見，只會拉進不相關的結果）。
+fn query_tokens(term: &str) -> Vec<String> {
+    let toks = tokens(term);
+    let has_bigram = toks.iter().any(|t| t.chars().count() == 2 && t.chars().all(is_cjk));
+    toks.into_iter().filter(|t| !(has_bigram && t.chars().count() == 1 && t.chars().all(is_cjk))).collect()
+}
+
+/// 一個 token 在一份文件的標題、內文各出現幾次。
+#[derive(Debug, Default, Clone, Copy)]
+struct Tf {
+    title: u32,
+    body: u32,
+}
+
+// BM25F 的參數。標題命中比內文重要；標題都很短，長度校正輕一點。
+const K1: f64 = 1.2;
+const B_BODY: f64 = 0.75;
+const B_TITLE: f64 = 0.3;
+const TITLE_WEIGHT: f64 = 4.0;
+/// 查詢的每個詞都原樣出現（以前「全部都要符合」的結果）：一定排在只符合一部分的前面。
+const FULL_BONUS: f64 = 1000.0;
+/// 標題就是查詢的詞。
+const EXACT_TITLE_BONUS: f64 = 100.0;
+/// 只符合一部分的結果，分數不到最高分的這個比例就不列（整句問話裡「什麼」「哪裡」這種詞會拉進一堆不相關的）。
+const PARTIAL_CUTOFF: f64 = 0.25;
+/// 查詢最多用幾個 token（用一個 u64 記每份文件命中了哪些）。
+const MAX_QUERY_TOKENS: usize = 64;
 
 #[derive(Default)]
 pub struct SearchIndex {
     entries: HashMap<String, (Entry, String, String)>, // id → (entry, 正規化標題, 正規化內文)
-    postings: BTreeMap<String, HashSet<String>>,
+    postings: BTreeMap<String, HashMap<String, Tf>>,
     doc_tokens: HashMap<String, BTreeSet<String>>,
+    /// id → (標題長度, 內文長度)，單位見 [`token_counts`]
+    lens: HashMap<String, (u32, u32)>,
+    /// 所有文件的標題、內文長度加總（算平均長度）
+    total_len: (u64, u64),
     /// id → (連結目標的正規化標題 → 出現連結的行)，給反向連結用
     links: HashMap<String, HashMap<String, Vec<String>>>,
     /// id → 沒完成的待辦（整行原文），給「我的任務」用
@@ -110,11 +158,21 @@ impl SearchIndex {
         self.remove(&e.id);
         let nt = normalize(&e.title);
         let nb = normalize(&e.body);
-        let toks: BTreeSet<String> = tokens(&nt).into_iter().chain(tokens(&nb)).collect();
-        for t in &toks {
-            self.postings.entry(t.clone()).or_default().insert(e.id.clone());
+        let (title_toks, title_len) = token_counts(&nt);
+        let (body_toks, body_len) = token_counts(&nb);
+        let mut toks = BTreeSet::new();
+        for (t, n) in title_toks {
+            self.postings.entry(t.clone()).or_default().entry(e.id.clone()).or_default().title = n;
+            toks.insert(t);
+        }
+        for (t, n) in body_toks {
+            self.postings.entry(t.clone()).or_default().entry(e.id.clone()).or_default().body = n;
+            toks.insert(t);
         }
         self.doc_tokens.insert(e.id.clone(), toks);
+        self.lens.insert(e.id.clone(), (title_len, body_len));
+        self.total_len.0 += u64::from(title_len);
+        self.total_len.1 += u64::from(body_len);
         let links = crate::links::group_by_target(crate::links::wikilinks(&e.body));
         if !links.is_empty() {
             self.links.insert(e.id.clone(), links);
@@ -131,13 +189,17 @@ impl SearchIndex {
     pub fn remove(&mut self, id: &str) {
         if let Some(toks) = self.doc_tokens.remove(id) {
             for t in toks {
-                if let Some(set) = self.postings.get_mut(&t) {
-                    set.remove(id);
-                    if set.is_empty() {
+                if let Some(docs) = self.postings.get_mut(&t) {
+                    docs.remove(id);
+                    if docs.is_empty() {
                         self.postings.remove(&t);
                     }
                 }
             }
+        }
+        if let Some((t, b)) = self.lens.remove(id) {
+            self.total_len.0 -= u64::from(t);
+            self.total_len.1 -= u64::from(b);
         }
         self.entries.remove(id);
         self.links.remove(id);
@@ -172,105 +234,242 @@ impl SearchIndex {
         self.entries.is_empty()
     }
 
-    fn candidates(&self, term: &str) -> HashSet<String> {
-        let toks = tokens(term);
-        let mut result: Option<HashSet<String>> = None;
-        let cjk_bigram = toks.iter().any(|t| t.chars().count() == 2 && t.chars().all(is_cjk));
-        for t in &toks {
-            let is_cjk_tok = t.chars().all(is_cjk);
-            // 有 bigram 時就不用單字（單字太常見，交集只會變慢）
-            if is_cjk_tok && t.chars().count() == 1 && cjk_bigram {
-                continue;
-            }
-            let set: HashSet<String> = if is_cjk_tok {
-                self.postings.get(t).cloned().unwrap_or_default()
-            } else {
-                // 拉丁單字：前綴比對
-                self.postings
-                    .range(t.clone()..)
-                    .take_while(|(k, _)| k.starts_with(t.as_str()))
-                    .flat_map(|(_, v)| v.iter().cloned())
-                    .collect()
+    /// 有這個 token 的文件。中日韓要一模一樣；其他文字做前綴比對（`mile` 找得到 `milestones`），
+    /// 同一份文件命中好幾個單字時次數加起來。
+    fn postings_for(&self, tok: &str) -> Cow<'_, HashMap<String, Tf>> {
+        if tok.chars().all(is_cjk) {
+            return match self.postings.get(tok) {
+                Some(p) => Cow::Borrowed(p),
+                None => Cow::Owned(HashMap::new()),
             };
-            result = Some(match result {
-                None => set,
-                Some(r) => r.intersection(&set).cloned().collect(),
-            });
         }
-        // 只有標點、空白之類沒有 token 的查詢：退回全部（之後由原文比對過濾）
-        result.unwrap_or_else(|| self.entries.keys().cloned().collect())
+        let mut hit = self.postings.range::<str, _>((Bound::Included(tok), Bound::Unbounded)).take_while(|(k, _)| k.starts_with(tok));
+        let Some((_, first)) = hit.next() else { return Cow::Owned(HashMap::new()) };
+        let Some((_, second)) = hit.next() else { return Cow::Borrowed(first) };
+        let mut out = first.clone();
+        for docs in std::iter::once(second).chain(hit.map(|(_, d)| d)) {
+            for (id, tf) in docs {
+                let e = out.entry(id.clone()).or_default();
+                e.title += tf.title;
+                e.body += tf.body;
+            }
+        }
+        Cow::Owned(out)
     }
 
-    /// 以空白分隔的每個詞都要出現（AND）。
+    /// 依相關程度排序（BM25F：標題和內文分開算）。查詢可以是幾個關鍵字，也可以是一整句話：
+    /// 只要有一部分符合就會出現，符合越多、符合的詞越少見排越前面；每個詞（空白分隔）都原樣出現的一定排最前面。
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
         let terms: Vec<String> = normalize(query).split_whitespace().map(str::to_string).collect();
-        if terms.is_empty() {
+        if terms.is_empty() || limit == 0 {
             return vec![];
         }
-        let mut cand: Option<HashSet<String>> = None;
+        let mut qtoks: Vec<String> = Vec::new();
+        let mut of_term: Vec<Vec<usize>> = Vec::new(); // 每個詞用到 qtoks 的哪幾個
         for t in &terms {
-            let c = self.candidates(t);
-            cand = Some(match cand {
-                None => c,
-                Some(r) => r.intersection(&c).cloned().collect(),
-            });
-        }
-        let mut hits: Vec<SearchHit> = cand
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|id| {
-                let (e, nt, nb) = self.entries.get(&id)?;
-                let mut score = 0.0;
-                for t in &terms {
-                    let in_title = nt.matches(t.as_str()).count();
-                    let in_body = nb.matches(t.as_str()).count();
-                    if in_title + in_body == 0 {
-                        return None; // n-gram 誤判
+            let mut mine = Vec::new();
+            for q in query_tokens(t) {
+                let i = match qtoks.iter().position(|x| *x == q) {
+                    Some(i) => i,
+                    None if qtoks.len() < MAX_QUERY_TOKENS => {
+                        qtoks.push(q);
+                        qtoks.len() - 1
                     }
-                    score += in_title as f64 * 10.0 + (in_body as f64).min(20.0);
-                    if nt == t {
-                        score += 50.0;
+                    None => continue,
+                };
+                mine.push(i);
+            }
+            of_term.push(mine);
+        }
+        let literal = |nt: &str, nb: &str| terms.iter().all(|t| nt.contains(t.as_str()) || nb.contains(t.as_str()));
+
+        // id → (分數, 命中了哪些 token)
+        let mut acc: HashMap<&str, (f64, u64)> = HashMap::new();
+        let mut idf = vec![0.0; qtoks.len()];
+        if qtoks.is_empty() {
+            // 只有標點之類沒有 token 的查詢：直接比對原文
+            for (id, (_, nt, nb)) in &self.entries {
+                if literal(nt, nb) {
+                    acc.insert(id.as_str(), (0.0, 0));
+                }
+            }
+        } else {
+            let n = self.entries.len() as f64;
+            let avg_title = (self.total_len.0 as f64 / n).max(1.0);
+            let avg_body = (self.total_len.1 as f64 / n).max(1.0);
+            for (qi, q) in qtoks.iter().enumerate() {
+                let docs = self.postings_for(q);
+                if docs.is_empty() {
+                    continue;
+                }
+                let df = docs.len() as f64;
+                idf[qi] = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
+                for (id, tf) in docs.iter() {
+                    let Some((id, _)) = self.entries.get_key_value(id.as_str()) else { continue };
+                    let (title_len, body_len) = self.lens.get(id).copied().unwrap_or_default();
+                    let tf = TITLE_WEIGHT * f64::from(tf.title) / (1.0 - B_TITLE + B_TITLE * f64::from(title_len) / avg_title)
+                        + f64::from(tf.body) / (1.0 - B_BODY + B_BODY * f64::from(body_len) / avg_body);
+                    let a = acc.entry(id.as_str()).or_default();
+                    a.0 += idf[qi] * tf * (K1 + 1.0) / (K1 + tf);
+                    a.1 |= 1 << qi;
+                }
+            }
+        }
+        let all: u64 = if qtoks.len() >= 64 { u64::MAX } else { (1 << qtoks.len()) - 1 };
+        let best = acc.values().map(|a| a.0).fold(0.0, f64::max);
+
+        let mut ranked: Vec<(&str, f64, u64, bool)> = acc
+            .into_iter()
+            .filter_map(|(id, (bm25, mask))| {
+                let (e, nt, nb) = self.entries.get(id)?;
+                // 每個 token 都有的才可能每個詞都原樣出現，其他的不用比對原文
+                let full = mask == all && literal(nt, nb);
+                if !full && bm25 < best * PARTIAL_CUTOFF {
+                    return None;
+                }
+                let mut score = bm25;
+                if full {
+                    score += FULL_BONUS;
+                    if terms.iter().any(|t| nt == t) {
+                        score += EXACT_TITLE_BONUS;
                     }
                 }
                 if e.kind != HitKind::Row {
-                    score += 1.0;
+                    score += 1e-3; // 分數一樣時頁面排在資料列前面
                 }
-                Some(SearchHit {
-                    id: e.id.clone(),
-                    kind: e.kind,
-                    title: e.title.clone(),
-                    snippet: snippet(&e.body, nb, &terms[0]),
-                    db_id: e.db_id.clone(),
-                    score,
-                })
+                Some((id, score, mask, full))
             })
             .collect();
-        hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap().then_with(|| a.title.cmp(&b.title)));
-        hits.truncate(limit);
-        hits
+        ranked.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1).unwrap().then_with(|| self.entries[a.0].0.title.cmp(&self.entries[b.0].0.title)).then_with(|| a.0.cmp(b.0))
+        });
+        ranked.truncate(limit);
+
+        ranked
+            .into_iter()
+            .map(|(id, score, mask, _)| {
+                let (e, nt, nb) = &self.entries[id];
+                // 畫面上要標出來的字：整個詞有原樣出現就標整個詞，不然標命中的 token
+                let mut marks: Vec<String> = Vec::new();
+                let mut weights: Vec<(String, f64)> = Vec::new();
+                for (t, mine) in terms.iter().zip(&of_term) {
+                    let whole = nt.contains(t.as_str()) || nb.contains(t.as_str());
+                    if whole && !marks.contains(t) {
+                        marks.push(t.clone());
+                    }
+                    for &qi in mine.iter().filter(|&&qi| mask & (1 << qi) != 0) {
+                        if !whole && !marks.contains(&qtoks[qi]) {
+                            marks.push(qtoks[qi].clone());
+                        }
+                        if !weights.iter().any(|(w, _)| *w == qtoks[qi]) {
+                            weights.push((qtoks[qi].clone(), idf[qi]));
+                        }
+                    }
+                    if mine.is_empty() && whole {
+                        weights.push((t.clone(), 1.0));
+                    }
+                }
+                SearchHit { id: e.id.clone(), kind: e.kind, title: e.title.clone(), snippet: snippet(e, &weights), db_id: e.db_id.clone(), score, terms: marks }
+            })
+            .collect()
     }
 }
 
-/// 第一個符合的地方前後各取一段，壓成一行。
-fn snippet(original: &str, normalized: &str, term: &str) -> String {
-    let orig: Vec<char> = original.chars().collect();
-    let norm: Vec<char> = normalized.chars().collect();
-    // 正規化可能改變字元數（極少數字元的小寫會變成多個字元），對不上時就從頭開始。
-    let pos = if orig.len() == norm.len() {
-        normalized.find(term).map(|b| normalized[..b].chars().count()).unwrap_or(0)
-    } else {
-        0
-    };
-    let start = pos.saturating_sub(30);
-    let end = (pos + term.chars().count() + 50).min(orig.len());
-    let mut s: String = orig[start..end].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+/// 片段大約多長（字元）。
+const PASSAGE_CHARS: usize = 100;
+/// 命中的地方前面留多少。
+const PASSAGE_LEAD: usize = 20;
+/// 每個 token 最多看幾個出現的地方（很長的文件裡常見的詞可能出現上千次）。
+const MAX_OCCURRENCES: usize = 256;
+
+fn one_line(chars: &[char], start: usize, end: usize) -> String {
+    let mut s: String = chars[start..end].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     if start > 0 {
         s.insert(0, '…');
     }
-    if end < orig.len() {
+    if end < chars.len() {
         s.push('…');
     }
     s
+}
+
+/// 開頭的一段。
+fn head(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    one_line(&chars, 0, chars.len().min(PASSAGE_CHARS))
+}
+
+/// 命中最集中的一段（命中的 token 種類越多、越少見越好），壓成一行。沒有命中就回傳 `None`。
+fn passage(text: &str, weights: &[(String, f64)]) -> Option<String> {
+    let norm = normalize(text);
+    let orig: Vec<char> = text.chars().collect();
+    // 正規化可能改變字元數（極少數字元的小寫會變成多個字元），對不上時位置不能用
+    if orig.len() != norm.chars().count() {
+        return weights.iter().any(|(t, _)| norm.contains(t.as_str())).then(|| head(text));
+    }
+    // (位元組位置, 哪個 token)
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    for (ti, (tok, _)) in weights.iter().enumerate() {
+        found.extend(norm.match_indices(tok.as_str()).take(MAX_OCCURRENCES).map(|(b, _)| (b, ti)));
+    }
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_unstable();
+    // 位元組位置換成第幾個字元
+    let mut at: Vec<(usize, usize)> = Vec::with_capacity(found.len());
+    let mut next = 0;
+    for (ci, (b, _)) in norm.char_indices().enumerate() {
+        while next < found.len() && found[next].0 == b {
+            at.push((ci, found[next].1));
+            next += 1;
+        }
+        if next == found.len() {
+            break;
+        }
+    }
+    // 滑動視窗：從每個命中的地方開始的一段裡，命中的 token 種類的權重加起來最高的
+    let span = PASSAGE_CHARS - PASSAGE_LEAD;
+    let mut count = vec![0u32; weights.len()];
+    let (mut best, mut best_score, mut score, mut hi) = (at[0].0, f64::MIN, 0.0, 0);
+    for lo in 0..at.len() {
+        while hi < at.len() && at[hi].0 < at[lo].0 + span {
+            let ti = at[hi].1;
+            score += if count[ti] == 0 { weights[ti].1.max(0.01) } else { 0.001 };
+            count[ti] += 1;
+            hi += 1;
+        }
+        if score > best_score + 1e-9 {
+            best_score = score;
+            best = at[lo].0;
+        }
+        let ti = at[lo].1;
+        count[ti] -= 1;
+        score -= if count[ti] == 0 { weights[ti].1.max(0.01) } else { 0.001 };
+    }
+    let start = best.saturating_sub(PASSAGE_LEAD);
+    Some(one_line(&orig, start, (start + PASSAGE_CHARS).min(orig.len())))
+}
+
+/// 搜尋結果底下顯示的片段。資料列先列出命中的欄位（`欄位: 值`），再接正文裡命中的那一段。
+fn snippet(e: &Entry, weights: &[(String, f64)]) -> String {
+    if e.kind != HitKind::Row {
+        return passage(&e.body, weights).unwrap_or_else(|| head(&e.body));
+    }
+    let mut parts: Vec<String> = e
+        .fields
+        .iter()
+        .filter_map(|(name, value)| Some(format!("{name}: {}", passage(value, weights)?)))
+        .collect();
+    // 第一行是欄位的文字（見 row_text），正文從第二行開始
+    let body = e.body.split_once('\n').map(|(_, b)| b).unwrap_or("");
+    if let Some(p) = passage(body, weights) {
+        parts.push(p);
+    }
+    if parts.is_empty() {
+        return head(&e.body);
+    }
+    parts.join(" · ")
 }
 
 // ── 從 workspace 的文件建立索引 ──
@@ -334,7 +533,8 @@ pub fn html_text(html: &str) -> String {
 /// 存下來的索引格式（含快取的連結解析結果）。解析規則改了也要加一，舊的索引才會重建。
 /// 2：表格裡 `[[標題\|…]]` 跳脫用的 `\` 不算標題（v0.34）。
 /// 3：資料列的欄位文字固定一行（待辦從第二行開始找，v0.39）。
-const SAVED_VERSION: u32 = 3;
+/// 4：資料列多記每個欄位的名稱和文字（搜尋結果標示是哪個欄位命中）。
+const SAVED_VERSION: u32 = 4;
 
 /// 怎麼判斷一份文件在存了索引之後改過。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -391,20 +591,25 @@ fn content_fingerprint(doc: &yrs::Doc) -> u64 {
     u64::from_le_bytes(d[..8].try_into().unwrap())
 }
 
-fn row_text(snap: &crate::db::model::DatabaseSnapshot, row: &crate::db::model::RowData) -> String {
+/// 資料列要索引的欄位：(名稱, 顯示的文字)。標題是搜尋結果的標題，不算在裡面；算出來的欄位、核取方塊不索引。
+fn row_fields(snap: &crate::db::model::DatabaseSnapshot, row: &crate::db::model::RowData) -> Vec<(String, String)> {
     use crate::db::model::{stored_value, PropKind};
-    let mut parts = Vec::new();
+    let mut out = Vec::new();
     for p in &snap.props {
         if matches!(p.kind, PropKind::Title | PropKind::Relation | PropKind::Rollup | PropKind::Formula | PropKind::Checkbox) {
             continue;
         }
         let v = stored_value(p, row.values.get(&p.id));
         if !v.is_empty() {
-            parts.push(v.display());
+            out.push((p.name.clone(), v.display().replace(['\r', '\n'], " ")));
         }
     }
-    // 固定一行：正文從第二行開始（待辦、連結的解析靠這個跳過欄位文字）
-    parts.join(" ").replace(['\r', '\n'], " ")
+    out
+}
+
+/// 欄位的文字接成一行：正文從第二行開始（待辦、連結的解析靠這個跳過欄位文字）。
+fn row_text(fields: &[(String, String)]) -> String {
+    fields.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(" ")
 }
 
 impl crate::Workspace {
@@ -485,7 +690,7 @@ impl crate::Workspace {
             match n.kind {
                 NodeKind::Note | NodeKind::Html if dirty.contains(&n.id) => {
                     let (kind, body) = page_text(n.kind, note_body(self.doc(&n.id)?));
-                    self.search.index.upsert(Entry { id: n.id.clone(), kind, title: n.title.clone(), body, db_id: None });
+                    self.search.index.upsert(Entry { id: n.id.clone(), kind, title: n.title.clone(), body, db_id: None, fields: vec![] });
                 }
                 NodeKind::Note | NodeKind::Html if tree_dirty => {
                     // 檔案樹改了（例如改名）但正文沒改：沿用索引裡的正文，不用把文件讀出來
@@ -495,12 +700,12 @@ impl crate::Workspace {
                         Some(e) if e.kind == kind => e.body.clone(),
                         _ => page_text(n.kind, note_body(self.doc(&n.id)?)).1,
                     };
-                    self.search.index.upsert(Entry { id: n.id.clone(), kind, title: n.title.clone(), body, db_id: None });
+                    self.search.index.upsert(Entry { id: n.id.clone(), kind, title: n.title.clone(), body, db_id: None, fields: vec![] });
                 }
                 NodeKind::Database => {
                     let unchanged = self.search.index.get(&n.id).is_some_and(|e| e.title == n.title && e.kind == HitKind::Database);
                     if (tree_dirty || dirty.contains(&n.id)) && !unchanged {
-                        self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Database, title: n.title.clone(), body: String::new(), db_id: None });
+                        self.search.index.upsert(Entry { id: n.id.clone(), kind: HitKind::Database, title: n.title.clone(), body: String::new(), db_id: None, fields: vec![] });
                     }
                     let known = self.search.rows_of.get(&n.id);
                     let rows_changed = dirty.contains(&n.id) || known.is_none();
@@ -512,8 +717,9 @@ impl crate::Workspace {
                     for r in &snap.rows {
                         if rows_changed || dirty.contains(&r.id) {
                             let body = note_body(self.doc(&r.id)?);
-                            let text = format!("{}\n{}", row_text(&snap, r), body);
-                            self.search.index.upsert(Entry { id: r.id.clone(), kind: HitKind::Row, title: snap.row_title(r), body: text, db_id: Some(n.id.clone()) });
+                            let fields = row_fields(&snap, r);
+                            let text = format!("{}\n{}", row_text(&fields), body);
+                            self.search.index.upsert(Entry { id: r.id.clone(), kind: HitKind::Row, title: snap.row_title(r), body: text, db_id: Some(n.id.clone()), fields });
                             self.search.owner.insert(r.id.clone(), n.id.clone());
                         }
                     }
@@ -630,7 +836,7 @@ mod tests {
 
     fn idx() -> SearchIndex {
         let mut i = SearchIndex::default();
-        let e = |id: &str, title: &str, body: &str| Entry { id: id.into(), kind: HitKind::Note, title: title.into(), body: body.into(), db_id: None };
+        let e = |id: &str, title: &str, body: &str| Entry { id: id.into(), kind: HitKind::Note, title: title.into(), body: body.into(), db_id: None, fields: vec![] };
         i.upsert(e("a", "會議記錄", "今天討論了資料庫的設計，決定使用 CRDT。"));
         i.upsert(e("b", "購物清單", "牛奶、雞蛋、Apple 蘋果"));
         i.upsert(e("c", "Project Plan", "Milestones: M0 skeleton, M1 editor. 中文混合 English 內容"));
@@ -663,16 +869,98 @@ mod tests {
     fn multiple_terms_and_ranking() {
         let i = idx();
         assert_eq!(ids(i.search("中文 english", 10)), vec!["c"]);
-        assert!(i.search("牛奶 crdt", 10).is_empty());
         let mut j = idx();
-        j.upsert(Entry { id: "d".into(), kind: HitKind::Note, title: "資料庫".into(), body: "".into(), db_id: None });
+        j.upsert(Entry { id: "d".into(), kind: HitKind::Note, title: "資料庫".into(), body: "".into(), db_id: None, fields: vec![] });
         assert_eq!(ids(j.search("資料庫", 10)), vec!["d", "a"], "標題完全符合排最前面");
+    }
+
+    fn note(id: &str, title: &str, body: &str) -> Entry {
+        Entry { id: id.into(), kind: HitKind::Note, title: title.into(), body: body.into(), db_id: None, fields: vec![] }
+    }
+
+    #[test]
+    fn partial_matches_rank_after_full_matches() {
+        let i = idx();
+        // 沒有一篇兩個詞都有：各自符合一個的都列出來
+        let mut both = ids(i.search("牛奶 crdt", 10));
+        both.sort();
+        assert_eq!(both, vec!["a", "b"]);
+        // 兩個詞都有的排在只有一個的前面
+        let mut j = idx();
+        j.upsert(note("e", "早餐", "牛奶配 CRDT 論文"));
+        assert_eq!(ids(j.search("牛奶 crdt", 10))[0], "e");
+        assert_eq!(j.search("牛奶 crdt", 10).len(), 3);
+    }
+
+    #[test]
+    fn a_whole_sentence_finds_the_page_about_it() {
+        let mut i = SearchIndex::default();
+        i.upsert(note("quote", "A 客戶報價單", "四月給 A 客戶的報價：伺服器三台，總價 45 萬。"));
+        i.upsert(note("trip", "員工旅遊", "上個月去了宜蘭，大家玩得很開心。"));
+        i.upsert(note("stand", "站立會議", "昨天完成登入頁，今天做設定頁。"));
+        for n in 0..20 {
+            i.upsert(note(&format!("x{n}"), &format!("日誌 {n}"), "今天沒有什麼特別的事，放在這裡備查。"));
+        }
+        // 沒有空白的一整句：以前會被當成一個詞，原文沒有這串字就什麼都找不到
+        let hits = i.search("上次給客戶的報價放在哪裡", 10);
+        assert_eq!(hits[0].id, "quote");
+        assert!(hits[0].terms.contains(&"報價".to_string()) && hits[0].terms.contains(&"客戶".to_string()), "{:?}", hits[0].terms);
+        assert!(!hits.iter().any(|h| h.id == "stand"), "完全不相關的不會出現");
+        assert!(hits.len() < 10, "只沾到常見字的日誌被門檻濾掉：{}", hits.len());
+    }
+
+    #[test]
+    fn rare_terms_and_short_pages_rank_higher() {
+        let mut i = SearchIndex::default();
+        i.upsert(note("long", "雜記", &format!("{}預算{}", "其他內容。".repeat(200), "還有很多。".repeat(200))));
+        i.upsert(note("short", "筆記", "明年的預算規劃"));
+        i.upsert(note("title", "預算", "細節之後補"));
+        i.upsert(note("plan", "規劃", "行程規劃"));
+        for n in 0..10 {
+            i.upsert(note(&format!("x{n}"), "日誌", "今天沒有特別的事"));
+        }
+        assert_eq!(ids(i.search("預算", 10)), vec!["title", "short", "long"], "標題命中的、比較短的排前面");
+        assert_eq!(ids(i.search("預算規劃表", 10))[0], "short", "符合比較多的排前面");
+    }
+
+    #[test]
+    fn row_snippet_names_the_matching_field() {
+        let mut i = SearchIndex::default();
+        i.upsert(Entry {
+            id: "r".into(),
+            kind: HitKind::Row,
+            title: "官網改版".into(),
+            body: "進行中 王小明\n細節：首頁要換新的橫幅".into(),
+            db_id: Some("db".into()),
+            fields: vec![("狀態".into(), "進行中".into()), ("負責人".into(), "王小明".into())],
+        });
+        assert_eq!(i.search("王小明", 5)[0].snippet, "負責人: 王小明");
+        assert_eq!(i.search("橫幅", 5)[0].snippet, "細節：首頁要換新的橫幅");
+        assert_eq!(i.search("進行中 橫幅", 5)[0].snippet, "狀態: 進行中 · 細節：首頁要換新的橫幅");
+        assert_eq!(i.search("官網", 5)[0].snippet, "進行中 王小明 細節：首頁要換新的橫幅", "只有標題命中：從頭顯示");
+    }
+
+    #[test]
+    fn snippet_picks_the_densest_passage() {
+        let mut i = SearchIndex::default();
+        let body = format!("開頭提到一次報價。{}這裡才是重點：客戶要求重新報價，下週回覆。{}", "無關的內容。".repeat(40), "結尾。".repeat(40));
+        i.upsert(note("n", "紀錄", &body));
+        let h = &i.search("客戶 報價", 1)[0];
+        assert!(h.snippet.contains("客戶要求重新報價"), "{}", h.snippet);
+        assert_eq!(h.terms, vec!["客戶", "報價"]);
+    }
+
+    #[test]
+    fn punctuation_only_queries_match_literally() {
+        let mut i = idx();
+        i.upsert(note("p", "符號", "a ++ b"));
+        assert_eq!(ids(i.search("++", 10)), vec!["p"]);
     }
 
     #[test]
     fn update_and_remove() {
         let mut i = idx();
-        i.upsert(Entry { id: "a".into(), kind: HitKind::Note, title: "會議記錄".into(), body: "改成別的內容".into(), db_id: None });
+        i.upsert(Entry { id: "a".into(), kind: HitKind::Note, title: "會議記錄".into(), body: "改成別的內容".into(), db_id: None, fields: vec![] });
         assert!(i.search("資料庫", 10).is_empty());
         assert_eq!(ids(i.search("別的", 10)), vec!["a"]);
         i.remove("a");
@@ -687,7 +975,7 @@ mod tests {
         assert!(h.snippet.contains("CRDT"), "{}", h.snippet);
         let long = format!("{}關鍵字{}", "前".repeat(100), "後".repeat(100));
         let mut j = SearchIndex::default();
-        j.upsert(Entry { id: "x".into(), kind: HitKind::Note, title: "t".into(), body: long, db_id: None });
+        j.upsert(Entry { id: "x".into(), kind: HitKind::Note, title: "t".into(), body: long, db_id: None, fields: vec![] });
         let s = &j.search("關鍵字", 1)[0].snippet;
         assert!(s.starts_with('…') && s.ends_with('…') && s.contains("關鍵字"));
     }
