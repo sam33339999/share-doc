@@ -1,42 +1,20 @@
-import type { SearchHit } from '@share-doc/host-api'
+// 尋找視窗（Ctrl+Shift+F）：打字就列出結果，Enter 打開。要 AI 讀過再回答，轉到「尋找與問答」頁。
 import { useT } from '@share-doc/i18n'
 import { Dialog, DialogContent, DialogTitle } from '@share-doc/ui-kit/components/dialog'
-import { Database, FileCode, FileText, Rows3, Search } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useHost } from '../host-context'
-import { markRanges } from '../search-marks'
+import { MessageCircleQuestionMark, Search } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { openFind } from '../find'
 import { matchShortcut } from '../shortcuts'
 import { useNav } from '../stores'
-import { useWorkspace } from '../workspace-context'
-
-/** 把命中的字在文字裡標出來。 */
-function Highlight({ text, terms }: { text: string; terms: readonly string[] }) {
-  const ranges = markRanges(text, terms)
-  if (!ranges.length) return <>{text}</>
-  const parts: ReactNode[] = []
-  let at = 0
-  for (const [from, to] of ranges) {
-    if (from > at) parts.push(<Fragment key={at}>{text.slice(at, from)}</Fragment>)
-    parts.push(
-      <mark key={from} className="rounded-sm bg-yellow-200 px-0.5 text-inherit dark:bg-yellow-700/60">
-        {text.slice(from, to)}
-      </mark>,
-    )
-    at = to
-  }
-  if (at < text.length) parts.push(<Fragment key={at}>{text.slice(at)}</Fragment>)
-  return <>{parts}</>
-}
+import { HitRow, useOpenHit, useSearchHits } from './SearchHits'
 
 export function SearchDialog() {
   const t = useT()
-  const { host, registry } = useHost()
-  const { tree } = useWorkspace()
-  const { searchOpen, setSearchOpen, open, openRow } = useNav()
+  const { searchOpen, setSearchOpen } = useNav()
   const [query, setQuery] = useState('')
-  const [hits, setHits] = useState<SearchHit[]>([])
   const [active, setActive] = useState(0)
-  const seq = useRef(0)
+  const { hits } = useSearchHits(query, searchOpen)
+  const openHit = useOpenHit()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -58,30 +36,15 @@ export function SearchDialog() {
     }
   }, [searchOpen, seed])
 
-  useEffect(() => {
-    if (!searchOpen) return
-    const my = ++seq.current
-    if (!query.trim()) {
-      setHits([])
-      return
-    }
-    const timer = setTimeout(async () => {
-      await registry.flush() // 先把剛打的字送到 Rust，搜尋結果才會是最新的
-      const r = await host.search(query, 50)
-      if (my === seq.current) {
-        setHits(r)
-        setActive(0)
-      }
-    }, 120)
-    return () => clearTimeout(timer)
-  }, [query, searchOpen, host, registry])
+  // 結果換了：回到第一筆
+  useEffect(() => setActive(0), [hits])
 
-  const go = (h: SearchHit) => {
-    if (h.kind === 'row' && h.dbId) openRow(h.dbId, h.id)
-    else open(h.id)
+  const go = (i: number) => {
+    const h = hits[i]
+    if (!h) return
+    openHit(h)
     setSearchOpen(false)
   }
-  const Icon = (k: SearchHit['kind']) => (k === 'database' ? Database : k === 'row' ? Rows3 : k === 'html' ? FileCode : FileText)
 
   return (
     <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
@@ -108,8 +71,8 @@ export function SearchDialog() {
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault()
                 setActive((a) => Math.max(a - 1, 0))
-              } else if (e.key === 'Enter' && hits[active]) {
-                go(hits[active]!)
+              } else if (e.key === 'Enter') {
+                go(active)
               }
             }}
             data-testid="search-input"
@@ -121,37 +84,17 @@ export function SearchDialog() {
           ) : hits.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">{t('search.empty')}</p>
           ) : (
-            hits.map((h, i) => {
-              const I = Icon(h.kind)
-              return (
-                <button
-                  key={h.id}
-                  role="option"
-                  aria-selected={i === active}
-                  className={`flex w-full flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left ${i === active ? 'bg-accent' : 'hover:bg-muted'}`}
-                  onMouseEnter={() => setActive(i)}
-                  onClick={() => go(h)}
-                  data-testid="search-hit"
-                >
-                  <span className="flex items-center gap-2 text-sm font-medium">
-                    <I className="size-4 text-muted-foreground" />
-                    <Highlight text={h.title || t('note.titlePlaceholder')} terms={h.terms} />
-                    <span className="text-xs font-normal text-muted-foreground" data-testid="search-hit-kind">
-                      {t(`search.${h.kind}`)}
-                      {/* 資料列：屬於哪個資料庫 */}
-                      {h.dbId && tree.get(h.dbId)?.title ? ` · ${tree.get(h.dbId)!.title}` : ''}
-                    </span>
-                  </span>
-                  {h.snippet && (
-                    <span className="line-clamp-2 pl-6 text-xs text-muted-foreground">
-                      <Highlight text={h.snippet} terms={h.terms} />
-                    </span>
-                  )}
-                </button>
-              )
-            })
+            hits.map((h, i) => <HitRow key={h.id} hit={h} active={i === active} onHover={() => setActive(i)} onOpen={() => go(i)} />)
           )}
         </div>
+        <button
+          className="flex w-full items-center gap-2 border-t px-3 py-2 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={() => openFind(query)}
+          data-testid="search-open-find"
+        >
+          <MessageCircleQuestionMark className="size-3.5" />
+          {t('search.openFind')}
+        </button>
       </DialogContent>
     </Dialog>
   )

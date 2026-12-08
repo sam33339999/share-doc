@@ -9,6 +9,7 @@ import { deleteWorkspaceChats } from './ai/chat'
 import { AiCommands, AiPanel, AiQuick } from './components/AiChat'
 import { CommandPalette } from './components/CommandPalette'
 import { NotePage } from './components/NotePage'
+import { FindPage } from './components/FindPage'
 import { MyTasksPage } from './components/MyTasksPage'
 import { HtmlPage } from './components/HtmlPage'
 import { QuickSwitcher } from './components/QuickSwitcher'
@@ -22,6 +23,7 @@ import { HostProvider, useHost } from './host-context'
 import { pushRecent } from './recent'
 import { initNavHistory, syncNavHistory, writeHistory, type HistoryEntry } from './nav-history'
 import { useNav } from './stores'
+import { FIND_PAGE } from './find'
 import { TASKS_PAGE } from './tasks'
 import { LinkMaintenance } from './link-maintenance'
 import { usePresenceUserSync } from './presence'
@@ -59,7 +61,7 @@ function MainPane({ ext }: { ext: AppExtensions }) {
     if (current === null) {
       const last = localStorage.getItem(lastDocKey(info.id))
       if (last && tree.has(last)) open(last)
-    } else if (current !== TASKS_PAGE) {
+    } else if (current !== TASKS_PAGE && current !== FIND_PAGE) {
       localStorage.setItem(lastDocKey(info.id), current)
       pushRecent(info.id, current)
     }
@@ -67,11 +69,12 @@ function MainPane({ ext }: { ext: AppExtensions }) {
 
   const node = current ? tree.get(current) : undefined
   // 視窗標題（桌面版開好幾個視窗時分得出來）
-  const title = current === TASKS_PAGE ? t('tasks.title') : node && node.kind !== 'folder' ? node.title || t('note.titlePlaceholder') : null
+  const title = current === TASKS_PAGE ? t('tasks.title') : current === FIND_PAGE ? t('find.title') : node && node.kind !== 'folder' ? node.title || t('note.titlePlaceholder') : null
   useEffect(() => {
     document.title = title ? `${title} - share-doc` : 'share-doc'
   }, [title])
   if (current === TASKS_PAGE) return <MyTasksPage />
+  if (current === FIND_PAGE) return <FindPage />
   if (!node || node.kind === 'folder') {
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t('note.nothingOpen')}</div>
   }

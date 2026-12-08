@@ -429,7 +429,26 @@
     "row": "資料列",
     "database": "資料庫",
     "note": "筆記",
-    "html": "HTML 頁面"
+    "html": "HTML 頁面",
+    "openFind": "在「尋找與問答」頁打開：讓 AI 讀過再回答"
+  },
+  "find": {
+    "title": "尋找與問答",
+    "placeholder": "輸入關鍵字，或直接問一個問題…",
+    "ask": "問 AI",
+    "stop": "停止",
+    "setup": "設定好 AI 的生成模型後，按 Enter 可以讓 AI 在工作區裡找答案、直接回答。",
+    "openSettings": "打開 AI 設定",
+    "hint": "在所有筆記、HTML 頁面、資料庫和資料列（含欄位的值）裡找。可以打幾個關鍵字，也可以打一整句話。",
+    "hintAsk": "打字就會列出符合的頁面和資料列。按 Enter 讓 AI 在工作區裡找、讀過之後直接回答，並附上來源的連結。",
+    "results": "符合的頁面和資料列",
+    "searching": "正在搜尋「{{label}}」…",
+    "searched": "搜尋「{{label}}」：{{count}} 筆",
+    "searchFailed": "搜尋「{{label}}」失敗",
+    "reading": "正在讀「{{label}}」…",
+    "read": "讀了「{{label}}」",
+    "readFailed": "讀不到「{{label}}」",
+    "missingLink": "找不到「{{title}}」這一頁"
   },
   "backlinks": {
     "title": "連結到這篇",
@@ -812,6 +831,7 @@
       "back": "回到上一頁",
       "forward": "往下一頁",
       "notifications": "打開通知",
+      "findPage": "打開尋找與問答",
       "myTasks": "打開我的任務",
       "newNote": "新增筆記",
       "newDatabase": "新增資料庫",

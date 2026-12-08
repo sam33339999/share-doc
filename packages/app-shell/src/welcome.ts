@@ -15,6 +15,7 @@ const ZH = `這篇介紹 share-doc 的基本用法。看完可以刪掉；之後
 - **Ctrl+K 指令面板**：所有動作都搜得到。例如打「分割」切換成分割模式、打「資料庫」新增資料庫、打「表格」在游標的位置插入表格。
 - **? 快捷鍵總覽**：不在打字的時候按 \`?\`，列出所有快捷鍵。
 - **Ctrl+P 快速切換**：打標題打開頁面；**Ctrl+Shift+F** 在所有頁面和資料列的內容裡找，可以打關鍵字，也可以打一整句話。
+- **尋找與問答**（側欄的問號圖示）：設定 AI 之後，直接問問題，AI 會在工作區裡找、讀過再回答，並附上來源。
 
 ## 寫筆記
 
@@ -48,6 +49,7 @@ const EN = `This page walks you through share-doc. Delete it when you are done; 
 - **Ctrl+K command palette**: every action is searchable. Type "split" to switch to split mode, "database" to create a database, "table" to insert a table at the cursor.
 - **? keyboard shortcuts**: press \`?\` when you are not typing to list every shortcut.
 - **Ctrl+P quick switcher**: type a title to open a page; **Ctrl+Shift+F** finds pages and rows by content: type keywords or a whole sentence.
+- **Find & ask** (the question-mark icon in the sidebar): once AI is set up, ask a question and AI searches the workspace, reads what it finds and answers with its sources.
 
 ## Writing
 

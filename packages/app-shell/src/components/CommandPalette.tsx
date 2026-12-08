@@ -10,7 +10,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import {
   ArrowLeft, ArrowRight, ArrowRightLeft, Bell, BookOpen, Code, Columns2, Copy, Database, Download, Eraser, Eye, FileCode, FilePlus, FileText, FolderPlus, FolderSync, GitBranch, History,
-  Keyboard, ListTodo, LogIn, MessageSquare, MessageSquarePlus, Monitor, Moon, PanelLeft, PanelsLeftRight, PenLine, Pencil, Plus, RefreshCw, Search, Settings, Share2, SquarePlus,
+  Keyboard, ListTodo, LogIn, MessageCircleQuestionMark, MessageSquare, MessageSquarePlus, Monitor, Moon, PanelLeft, PanelsLeftRight, PenLine, Pencil, Plus, RefreshCw, Search, Settings, Share2, SquarePlus,
   Sun, TextSearch, Trash2, Type, Upload, type LucideIcon,
   PanelRight, Sparkles, SquarePen, Tags,
 } from 'lucide-react'
@@ -25,6 +25,7 @@ const ICONS: Record<CommandId, LucideIcon> = {
   forward: ArrowRight,
   switcher: Search,
   search: TextSearch,
+  findPage: MessageCircleQuestionMark,
   toggleSidebar: PanelLeft,
   notifications: Bell,
   myTasks: ListTodo,

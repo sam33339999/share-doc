@@ -2,13 +2,14 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, ListTodo, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, ListTodo, MessageCircleQuestionMark, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useCommand } from '../commands'
 import { canGoBack, canGoForward, goBack, goForward, useNavHistory } from '../nav-history'
 import { inEditor, isMac, isTyping, shortcutText, matchShortcut } from '../shortcuts'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
+import { openFind } from '../find'
 import { TASKS_PAGE } from '../tasks'
 import { useWorkspace } from '../workspace-context'
 import { openPalette } from './CommandPalette'
@@ -144,6 +145,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   useCommand('back', canGoBack(hist) && (() => goBack()))
   useCommand('forward', canGoForward(hist) && (() => goForward()))
   useCommand('myTasks', () => openPage(TASKS_PAGE))
+  useCommand('findPage', () => openFind())
   useCommand('newNote', !readOnly && (() => create('note')))
   useCommand('newDatabase', !readOnly && (() => create('database')))
   useCommand('newHtml', !readOnly && (() => create('html')))
@@ -172,6 +174,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         </IconButton>
         <IconButton label={switcherLabel} onClick={() => setSwitcherOpen(true)} testId="open-switcher" side="right">
           <Search />
+        </IconButton>
+        <IconButton label={t('find.title')} onClick={() => openFind()} testId="open-find" side="right">
+          <MessageCircleQuestionMark />
         </IconButton>
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks" side="right">
           <ListTodo />
@@ -223,6 +228,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         </IconButton>
         <IconButton label={switcherLabel} onClick={() => setSwitcherOpen(true)} testId="open-switcher">
           <Search />
+        </IconButton>
+        <IconButton label={t('find.title')} onClick={() => openFind()} testId="open-find">
+          <MessageCircleQuestionMark />
         </IconButton>
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks">
           <ListTodo />

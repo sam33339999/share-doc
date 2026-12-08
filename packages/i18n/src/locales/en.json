@@ -429,7 +429,26 @@
     "row": "Row",
     "database": "Database",
     "note": "Note",
-    "html": "HTML page"
+    "html": "HTML page",
+    "openFind": "Open in Find & ask: have AI read and answer"
+  },
+  "find": {
+    "title": "Find & ask",
+    "placeholder": "Type keywords, or ask a question…",
+    "ask": "Ask AI",
+    "stop": "Stop",
+    "setup": "Set up an AI generative model to have AI look through the workspace and answer when you press Enter.",
+    "openSettings": "Open AI settings",
+    "hint": "Finds notes, HTML pages, databases and rows (including field values). Type a few keywords or a whole sentence.",
+    "hintAsk": "Matching pages and rows appear as you type. Press Enter to have AI search the workspace, read what it finds and answer, with links to its sources.",
+    "results": "Matching pages and rows",
+    "searching": "Searching “{{label}}”…",
+    "searched": "Searched “{{label}}”: {{count}} results",
+    "searchFailed": "Search for “{{label}}” failed",
+    "reading": "Reading “{{label}}”…",
+    "read": "Read “{{label}}”",
+    "readFailed": "Could not read “{{label}}”",
+    "missingLink": "No page titled “{{title}}”"
   },
   "backlinks": {
     "title": "Linked from",
@@ -812,6 +831,7 @@
       "back": "Go back",
       "forward": "Go forward",
       "notifications": "Open notifications",
+      "findPage": "Open Find & ask",
       "myTasks": "Open my tasks",
       "newNote": "New note",
       "newDatabase": "New database",
