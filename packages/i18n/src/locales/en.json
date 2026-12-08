@@ -430,7 +430,7 @@
     "database": "Database",
     "note": "Note",
     "html": "HTML page",
-    "openFind": "Open in Find & ask: have AI read and answer"
+    "openFind": "Open in Find & ask: have AI read and answer (press again)"
   },
   "find": {
     "title": "Find & ask",
@@ -894,6 +894,7 @@
       "shortcuts": "Keyboard shortcuts",
       "switcher": "Quick switcher",
       "aiQuick": "Ask AI (press twice)",
+      "findPage": "Find & ask (press twice)",
       "aiPanel": "Toggle AI panel",
       "search": "Find in all content",
       "toggleSidebar": "Collapse / expand sidebar",

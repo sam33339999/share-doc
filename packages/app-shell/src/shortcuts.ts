@@ -26,6 +26,8 @@ const BASE = {
   aiQuick: { group: 'general', keys: ['Mod-p'], repeat: 2 },
   aiPanel: { group: 'general', keys: ['Mod-j'] },
   search: { group: 'general', keys: ['Mod-Shift-f'] },
+  // 尋找視窗開著時再按一次同一組鍵（處理在 SearchDialog）
+  findPage: { group: 'general', keys: ['Mod-Shift-f'], repeat: 2 },
   toggleSidebar: { group: 'general', keys: ['Mod-\\'] },
   // 編輯器裡 Mod-b 是粗體（FORMAT_KEYS），所以只在編輯器外有效（處理在 Sidebar）
   toggleSidebarOutside: { group: 'general', keys: ['Mod-b'], outsideEditor: true },

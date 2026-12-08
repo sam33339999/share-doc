@@ -131,4 +131,16 @@ test('尋找視窗可以轉到尋找與問答頁（帶著打的字）；指令�
   await page.getByTestId('palette-input').fill('尋找與問答')
   await page.keyboard.press('Enter')
   await expect(find).toBeVisible()
+
+  // 連按兩次 Ctrl+Shift+F：第一次是尋找視窗，再按一次轉到這一頁（帶著打的字）；快捷鍵總覽列得出來
+  await page.getByTestId('search-hit').click()
+  await expect(find).toBeHidden()
+  await page.keyboard.press('Control+Shift+F')
+  await page.getByTestId('search-input').fill('選型')
+  await page.keyboard.press('Control+Shift+F')
+  await expect(page.getByTestId('search-dialog')).toBeHidden()
+  await expect(find.getByTestId('find-input')).toHaveValue('選型')
+  await find.getByTestId('find-input').blur()
+  await page.keyboard.press('?')
+  await expect(page.getByRole('dialog')).toContainText('尋找與問答（連按兩次）')
 })

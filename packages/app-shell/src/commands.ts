@@ -36,7 +36,7 @@ export const COMMANDS = [
   { id: 'search', group: 'navigate', keywords: 'search find full text content ask question lookup query', shortcut: 'search' },
   { id: 'toggleSidebar', group: 'navigate', keywords: 'sidebar collapse expand hide show tree', shortcut: 'toggleSidebar' },
   { id: 'notifications', group: 'navigate', keywords: 'notifications inbox mentions unread' },
-  { id: 'findPage', group: 'navigate', keywords: 'find ask question answer search workspace ai lookup query knowledge' },
+  { id: 'findPage', group: 'navigate', keywords: 'find ask question answer search workspace ai lookup query knowledge', shortcut: 'findPage' },
   { id: 'myTasks', group: 'navigate', keywords: 'my tasks assigned todo checklist due' },
   { id: 'aiQuick', group: 'navigate', keywords: 'ask ai assistant chat llm question quick' },
   { id: 'aiPanel', group: 'navigate', keywords: 'ai assistant chat panel sidebar llm page toggle', shortcut: 'aiPanel' },

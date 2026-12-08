@@ -151,6 +151,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   useCommand('newHtml', !readOnly && (() => create('html')))
   useCommand('newFolder', !readOnly && (() => create('folder')))
   const toggleHint = shortcutText('toggleSidebar')
+  const findLabel = `${t('find.title')} (${shortcutText('findPage')} ×2)`
   const searchLabel = `${t('search.title')} (${shortcutText('search')})`
   const switcherLabel = `${t('switcher.title')} (${shortcutText('switcher')})`
   const paletteLabel = `${t('commands.title')} (${shortcutText('palette')})`
@@ -175,7 +176,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={switcherLabel} onClick={() => setSwitcherOpen(true)} testId="open-switcher" side="right">
           <Search />
         </IconButton>
-        <IconButton label={t('find.title')} onClick={() => openFind()} testId="open-find" side="right">
+        <IconButton label={findLabel} onClick={() => openFind()} testId="open-find" side="right">
           <MessageCircleQuestionMark />
         </IconButton>
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks" side="right">
@@ -229,7 +230,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={switcherLabel} onClick={() => setSwitcherOpen(true)} testId="open-switcher">
           <Search />
         </IconButton>
-        <IconButton label={t('find.title')} onClick={() => openFind()} testId="open-find">
+        <IconButton label={findLabel} onClick={() => openFind()} testId="open-find">
           <MessageCircleQuestionMark />
         </IconButton>
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks">

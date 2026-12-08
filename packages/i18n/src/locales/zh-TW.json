@@ -430,7 +430,7 @@
     "database": "資料庫",
     "note": "筆記",
     "html": "HTML 頁面",
-    "openFind": "在「尋找與問答」頁打開：讓 AI 讀過再回答"
+    "openFind": "在「尋找與問答」頁打開：讓 AI 讀過再回答（再按一次）"
   },
   "find": {
     "title": "尋找與問答",
@@ -894,6 +894,7 @@
       "shortcuts": "快捷鍵總覽",
       "switcher": "快速切換頁面",
       "aiQuick": "問 AI（連按兩次）",
+      "findPage": "尋找與問答（連按兩次）",
       "aiPanel": "打開／關掉 AI 面板",
       "search": "尋找內容",
       "toggleSidebar": "收起／展開側欄",

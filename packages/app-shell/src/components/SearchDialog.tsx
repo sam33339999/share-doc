@@ -2,9 +2,9 @@
 import { useT } from '@share-doc/i18n'
 import { Dialog, DialogContent, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { MessageCircleQuestionMark, Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { openFind } from '../find'
-import { matchShortcut } from '../shortcuts'
+import { matchShortcut, shortcutText } from '../shortcuts'
 import { useNav } from '../stores'
 import { HitRow, useOpenHit, useSearchHits } from './SearchHits'
 
@@ -12,16 +12,19 @@ export function SearchDialog() {
   const t = useT()
   const { searchOpen, setSearchOpen } = useNav()
   const [query, setQuery] = useState('')
+  const latestQuery = useRef(query)
+  latestQuery.current = query
   const [active, setActive] = useState(0)
   const { hits } = useSearchHits(query, searchOpen)
   const openHit = useOpenHit()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (matchShortcut(e, 'search')) {
-        e.preventDefault()
-        setSearchOpen(true)
-      }
+      if (!matchShortcut(e, 'search')) return
+      e.preventDefault()
+      // 連按：第一次打開尋找視窗，開著時再按一次轉到「尋找與問答」頁（帶著打的字）
+      if (useNav.getState().searchOpen) openFind(latestQuery.current)
+      else setSearchOpen(true)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -93,7 +96,8 @@ export function SearchDialog() {
           data-testid="search-open-find"
         >
           <MessageCircleQuestionMark className="size-3.5" />
-          {t('search.openFind')}
+          <span className="flex-1">{t('search.openFind')}</span>
+          <kbd className="font-sans">{shortcutText('search')}</kbd>
         </button>
       </DialogContent>
     </Dialog>
