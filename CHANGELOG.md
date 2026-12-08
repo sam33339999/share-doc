@@ -10,6 +10,11 @@
 
 ## [未發布]
 
+### 開發
+
+- 推上版號 tag 時自動建置桌面版安裝檔並建立 GitHub Release（`.github/workflows/release.yml`）：Windows x64（安裝程式）、Linux x64 和 arm64（AppImage）、
+  macOS Apple Silicon（zip）。沒有程式碼簽章：Windows 第一次執行會有 SmartScreen 警告，macOS 下載後要先 `xattr -cr share-doc.app`
+
 ## [0.63.0] - 2026-12-08
 
 ### 新增

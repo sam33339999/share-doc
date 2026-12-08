@@ -1,0 +1,131 @@
+name: Release
+
+# 推上版號 tag（`pnpm release` 之後的 `git tag vX.Y.Z` + push）時，建置各平台的桌面版安裝檔並建立 GitHub Release。
+# 也可以手動執行：填 tag 就重建那一版並發布（或補上缺的檔案）；不填只用選的分支試建置，檔案放在這次執行的 Artifacts，不發布。
+#
+# 沒有程式碼簽章：Windows 第一次執行會有 SmartScreen 警告；macOS 只有 ad-hoc 簽章、沒有公證，
+# 下載後要先 `xattr -cr share-doc.app` 才打得開。要正式簽章得另外加憑證（secrets）。
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要建置並發布的版號 tag（例如 v0.63.0）。留空：只試建置目前選的分支，不發布
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, ext: exe, args: --win nsis --x64 }
+          - { name: linux-x64, os: ubuntu-latest, ext: AppImage, args: --linux AppImage --x64 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, ext: AppImage, args: --linux AppImage --arm64 }
+          - { name: mac-arm64, os: macos-latest, ext: zip, args: --mac dir --arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Rust（版本由 rust-toolchain.toml 決定）
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.name }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 版本號一致，而且跟 tag 一樣
+        env:
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          node scripts/version.mjs check
+          version="$(node -p "require('./package.json').version")"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::tag 是 $TAG，但 package.json 的版本是 $version"
+            exit 1
+          fi
+
+      - name: 建置桌面版和它用到的套件（原生模組在這台機器上編譯，所以每個平台各跑一次）
+        run: pnpm turbo run build --filter=@share-doc/desktop...
+
+      - name: 打包
+        working-directory: apps/desktop
+        env:
+          # 沒有簽章憑證：不要去找
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm exec electron-builder ${{ matrix.args }} --publish never '-c.artifactName=share-doc-${version}-${{ matrix.name }}.${ext}'
+
+      - name: macOS：ad-hoc 簽章（Apple Silicon 不簽不能執行）後壓成 zip
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/release
+        run: |
+          codesign --force --deep --sign - mac-arm64/share-doc.app
+          codesign --verify --deep --strict mac-arm64/share-doc.app
+          ditto -c -k --sequesterRsrc --keepParent mac-arm64/share-doc.app "share-doc-$VERSION-${{ matrix.name }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: share-doc-${{ matrix.name }}
+          path: apps/desktop/release/share-doc-*-${{ matrix.name }}.${{ matrix.ext }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: 建立 GitHub Release
+    # 只有版號 tag（推上來的，或手動填的）才發布
+    if: ${{ inputs.tag || github.ref_type == 'tag' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 說明用 CHANGELOG 裡這一版的內容，附上每個檔案的 SHA-256
+        run: |
+          awk -v v="${TAG#v}" 'index($0, "## [" v "]") == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md > notes.md
+          (cd dist && sha256sum share-doc-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: 建立 Release（已經有的話只補上、換掉檔案）
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes.md
+          fi
