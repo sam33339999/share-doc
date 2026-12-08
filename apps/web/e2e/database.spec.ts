@@ -11,8 +11,13 @@ test('Database：formula 在 wasm 裡計算，重新整理後還在', async ({ p
   await page.getByTestId('prop-save').click()
   await page.getByTestId('add-prop').click()
   await page.getByTestId('prop-name').fill('含稅')
-  await page.getByTestId('prop-type').click()
-  await page.getByRole('option', { name: '公式', exact: true }).click()
+  // 選單剛打開的那一瞬間點選項，Firefox 偶爾不會選到（選單還開著）：沒選到就再點一次
+  await expect(async () => {
+    const option = page.getByRole('option', { name: '公式', exact: true })
+    if (!(await option.isVisible())) await page.getByTestId('prop-type').click()
+    await option.click({ timeout: 2000 })
+    await expect(page.getByTestId('formula-input')).toBeVisible({ timeout: 2000 })
+  }).toPass()
   await page.getByTestId('formula-input').fill('round(prop("金額") * 1.05)')
   await expect(page.getByTestId('formula-status')).toContainText('公式正確')
   await page.getByTestId('prop-save').click()
