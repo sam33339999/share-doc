@@ -196,7 +196,8 @@ test('側邊 AI 面板：還沒設定時帶去設定；回答串流出現；附�
   await charts.nth(0).hover()
   await charts.nth(0).getByTestId('code-action-copy').click()
   await expect(charts.nth(0).getByTestId('code-action-copy')).toHaveText('已複製')
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('```mermaid\nflowchart LR\n  A --> B\n```')
+  // Windows 的剪貼簿會把換行存成 \r\n
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n')).toBe('```mermaid\nflowchart LR\n  A --> B\n```')
 
   // 「頁面」分頁跟著目前的頁面：換頁是空的，回來還在；新對話換成空的（原本那段留在列表裡，見 m41）
   await createNote(page, '另一篇')
