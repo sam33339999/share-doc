@@ -6,7 +6,7 @@ import {
 } from '@share-doc/sync-client'
 import {
   aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, performAiStream, BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, parseRoute, stripCommonRoot, planBlobGc, relayOrigin, validateSyncConfig, type BlobGcReport, type GitHubLink, type SyncConfig, type SyncStatus, type Blob, type BlobRef, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type Host, type ImportReport,
-  type Backlink, type OpenTask, type RelayResult, type RelaySharedNode, type SearchHit, type Version, type VersionMeta, type ViewResult, type WorkspaceInfo,
+  type Backlink, type OpenTask, type CardPage, type RelayResult, type RelaySharedNode, type SearchHit, type Version, type VersionMeta, type ViewResult, type WorkspaceInfo,
 } from '@share-doc/host-api'
 import init, {
   cryptoDeviceCode, cryptoFingerprint, cryptoNewAccount, cryptoNewDeviceRequest, cryptoNewLinkKey, cryptoOpenDeviceApproval, cryptoRewrapLinkItems, e2eeOpenGuestUpload, e2eeSealGuestUpload, cryptoNewWorkspaceKey, cryptoPublicOf, cryptoRestoreAccount, cryptoWrapKey, e2eeBlobRelayIdWith, e2eeSealBlobDataWith, e2eeSealSnapshot,
@@ -374,6 +374,10 @@ class OpenWorkspace {
 
   backlinks(title: string): Backlink[] {
     return JSON.parse(this.ws.backlinks(title)) as Backlink[]
+  }
+
+  cardPages(limit = 2000): CardPage[] {
+    return JSON.parse(this.ws.cardPages(limit)) as CardPage[]
   }
 
   openTasks(limit = 500): OpenTask[] {
@@ -1150,6 +1154,7 @@ export function createWasmHost(opts: WasmHostOptions = {}): Host {
     search: async (query, limit) => (await ws()).search(query, limit),
     backlinks: async (title) => (await ws()).backlinks(title),
     openTasks: async (limit) => (await ws()).openTasks(limit),
+    cardPages: async (limit) => (await ws()).cardPages(limit),
     listVersions: async (docId) => (await ws()).listVersions(docId),
     getVersion: async (id) => (await ws()).getVersion(id),
     saveVersion: async (docId, kind, name) => (await ws()).saveVersion(docId, kind, name),

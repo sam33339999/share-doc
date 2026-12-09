@@ -9,6 +9,7 @@ const INSTRUCTIONS = `share-doc 是一個即時共編的筆記和資料庫 App�
 
 - 頁面可以用 ID、標題，或「資料庫標題/列標題」指定。不確定時先用 list_pages 或 search。
 - 正文是 Markdown，支援 [[頁面標題]] 和 [[資料庫/列]] 連結、Mermaid、表格、:::center / :::row 版面。
+- 複習卡片寫在正文裡：一行「問題 :: 答案」（:: 兩邊要有空白）是問答卡片，「{{答案}}」是挖空卡片（一行一張）。使用者在 App 的「複習」頁複習，進度不用你管。
   底線、螢光筆、文字顏色寫成 <u>…</u>、<mark>…</mark>、<span style="color: #d44c47">…</span>（同一行裡成對；顏色用 #hex，其他 HTML 不會顯示）。
 - 修改前先用 read_page 看目前的內容；edit_page 的 anchor 要逐字複製正文裡只出現一次的一段。
 - 需要互動、圖表、自訂版面時，可以用 create_html_page 做 HTML 頁面（例如儀表板、小工具、簡報）。App 把它放在沙盒裡執行：

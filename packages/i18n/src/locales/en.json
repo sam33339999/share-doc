@@ -697,7 +697,9 @@
       "inlineCode": "Inline code",
       "underline": "Underline",
       "highlight": "Highlight",
-      "color": "Text color"
+      "color": "Text color",
+      "flashcard": "Flashcard",
+      "cloze": "Cloze (fill in the blank)"
     }
   },
   "e2ee": {
@@ -803,6 +805,111 @@
     "noChecklistMine": "No open checklist items mention you. Write `@your name` in an item to list it here.",
     "markDone": "Mark as done",
     "noDoneProp": "This database has no checkbox property, so it can’t be marked done here (the first checkbox property counts as “done”)"
+  },
+  "review": {
+    "title": "Review",
+    "today": "Today",
+    "localOnly": "You can only view this workspace, so your review progress stays on this device.",
+    "start": "Start review ({{count}})",
+    "nothingDue": "All done for today",
+    "empty": "There are no cards to review in this workspace yet.",
+    "cards": "{{count}} cards",
+    "times": "{{count}} reviews",
+    "interval": {
+      "days": "{{count}} d",
+      "months": "{{count}} mo",
+      "years": "{{count}} y"
+    },
+    "tiles": {
+      "due": "To review today",
+      "dueNote": "{{due}} due · {{fresh}} new · {{done}} done",
+      "streak": "Streak",
+      "streakNote": "A little every day beats a lot at once",
+      "retention": "Retention (30 days)",
+      "retentionNote": "Share remembered across {{count}} reviews; target {{target}}",
+      "retentionNone": "Shown once you’ve reviewed",
+      "total": "Cards",
+      "totalNote": "On average {{interval}} before the next review is needed",
+      "totalNone": "None reviewed yet"
+    },
+    "forecast": {
+      "title": "Next 14 days",
+      "note": "Cards coming due each day (today includes overdue)"
+    },
+    "curve": {
+      "title": "Forgetting curve",
+      "note": "If you stopped reviewing now, how much of your reviewed cards you’d still recall on average (the gray line is the target)",
+      "empty": "Review a few cards and your forgetting curve will appear here.",
+      "now": "Now",
+      "day": "Day {{count}}",
+      "aria": "Forgetting curve: average recall is {{now}} now and {{later}} after {{days}} days"
+    },
+    "activity": {
+      "title": "Last 12 weeks",
+      "note": "Reviews per day; {{count}} in the last 30 days",
+      "less": "Less",
+      "more": "More"
+    },
+    "stages": {
+      "title": "How well you know them",
+      "new": "Not seen yet",
+      "young": "Learning",
+      "youngHint": "interval under 21 days",
+      "mature": "Mature",
+      "matureHint": "interval of 21 days or more"
+    },
+    "kind": {
+      "qa": "Q&A",
+      "cloze": "Cloze",
+      "excerpt": "Excerpt"
+    },
+    "decks": {
+      "title": "Pages with cards",
+      "note": "Click a title to open the page; editing the text edits the card",
+      "page": "Page",
+      "due": "Due",
+      "fresh": "New",
+      "total": "All"
+    },
+    "grade": {
+      "again": "Forgot",
+      "hard": "Hard",
+      "good": "Good",
+      "easy": "Easy"
+    },
+    "session": {
+      "exit": "Finish",
+      "reveal": "Show answer",
+      "revealExcerpt": "Done reading",
+      "retry": "You forgot this one — once more",
+      "stillForgot": "Still forgot",
+      "gotIt": "Got it",
+      "finished": "Review complete",
+      "finishedNote": "You reviewed {{count}} cards. Their next reviews are scheduled.",
+      "back": "Back to overview"
+    },
+    "howto": {
+      "title": "How to make cards",
+      "qa": "Q&A: write “question :: answer” on any line of a note (with spaces around ::). Works in lists and quotes too.",
+      "qaExample": "Products of photosynthesis :: glucose and oxygen",
+      "cloze": "Cloze: wrap the word to remember in {{l}} {{r}}; it’s hidden during review.",
+      "clozeExample": "The highest mountain in Taiwan is {{l}}Yushan{{r}}, at {{l}}3952{{r}} m",
+      "excerpt": "Book excerpts: select text in a book on the bookshelf and choose “Excerpt to note”; the quote is scheduled for review automatically.",
+      "slash": "Type / in a note to find “Flashcard” and “Cloze”. Cards are part of the note: edit the text to edit the card, delete the line to remove it."
+    },
+    "methods": {
+      "title": "The memory methods behind this page",
+      "curve": "Forgetting curve",
+      "curveText": "Without review you forget more and more, fastest at the start (Ebbinghaus, 1885). Each review flattens the curve, so the next one can wait longer.",
+      "spacing": "Spaced repetition",
+      "spacingText": "Instead of repeating many times at once, review when you’re about to forget, at growing intervals (days, weeks, months). For the same time spent you retain far more than by cramming.",
+      "recall": "Active recall",
+      "recallText": "Hide the answer and try to produce it before looking. Retrieving strengthens memory more than rereading, so Q&A and cloze cards beat rereading excerpts; rewrite important excerpts as questions.",
+      "fsrs": "Scheduling (FSRS)",
+      "fsrsText": "Each card keeps two numbers: stability (days until recall probability falls to 90%) and difficulty. They update with every rating, and the next review lands on the day recall would fall to 90%. Cards you forgot come back once more in the same session.",
+      "tips": "Tips for good cards",
+      "tipsText": "One fact per card; use your own words; understand before you memorize; review a little every day (at most 20 new cards a day)."
+    }
   },
   "books": {
     "title": "Bookshelf",
@@ -935,7 +1042,8 @@
       "aiQuick": "Ask AI",
       "aiPanel": "Toggle AI panel",
       "aiNew": "New AI chat",
-      "labelSettings": "Labels and automatic labeling settings"
+      "labelSettings": "Labels and automatic labeling settings",
+      "review": "Open review"
     }
   },
   "shortcuts": {

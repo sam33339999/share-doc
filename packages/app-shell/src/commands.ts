@@ -38,6 +38,7 @@ export const COMMANDS = [
   { id: 'notifications', group: 'navigate', keywords: 'notifications inbox mentions unread' },
   { id: 'findPage', group: 'navigate', keywords: 'find ask question answer search workspace ai lookup query knowledge', shortcut: 'findPage' },
   { id: 'myTasks', group: 'navigate', keywords: 'my tasks assigned todo checklist due' },
+  { id: 'review', group: 'navigate', keywords: 'review flashcards cards spaced repetition memory study anki srs dashboard forgetting curve' },
   { id: 'books', group: 'navigate', keywords: 'books bookshelf library ebook epub reader read reading' },
   { id: 'aiQuick', group: 'navigate', keywords: 'ask ai assistant chat llm question quick' },
   { id: 'aiPanel', group: 'navigate', keywords: 'ai assistant chat panel sidebar llm page toggle', shortcut: 'aiPanel' },

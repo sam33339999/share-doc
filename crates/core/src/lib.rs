@@ -3,6 +3,7 @@
 //! 這個 crate 不直接碰 IO；持久化透過 [`store::Store`] 介面注入。
 
 pub mod blob;
+pub mod cards;
 pub mod crypto;
 pub mod e2ee;
 pub mod engine;

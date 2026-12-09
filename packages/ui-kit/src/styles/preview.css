@@ -15,6 +15,10 @@
 /* AI 的回答（側邊面板、懸浮視窗）：跟著容器的寬度，不要閱讀版面的留白 */
 .sd-reading.sd-ai-answer { max-width: none; margin: 0; padding: 0; font-size: 14px; line-height: 1.65; }
 .sd-ai-answer > :last-child { margin-bottom: 0; }
+/* 複習的卡片：字大一點，一樣不要閱讀版面的留白 */
+.sd-reading.sd-review-card { max-width: none; min-height: 0; margin: 0; padding: 0; font-size: 18px; line-height: 1.7; }
+.sd-review-card > :first-child { margin-top: 0; }
+.sd-review-card > :last-child { margin-bottom: 0; }
 /* 程式碼區塊、Mermaid 圖表右上角的按鈕（code-actions.ts）：高度 0 的一列貼在可見範圍的左邊，區塊橫向捲動時按鈕留在右上角 */
 .sd-code-actions {
   position: sticky; left: 0; z-index: 1; height: 0; display: flex; justify-content: flex-end; gap: 4px; overflow: visible;
@@ -210,6 +214,20 @@
 .sd-block > :first-child { margin-top: 0; }
 .sd-block > :last-child { margin-bottom: 0; }
 .cm-sd-layout .sd-block { outline: 1px dotted color-mix(in oklch, var(--border) 80%, transparent); outline-offset: 4px; border-radius: 4px; }
+
+/* 「複習」頁的圖表顏色（深淺色各一組，用 dataviz 的檢查工具驗過色盲也分得出來）：1 藍、2 橘、3 青綠 */
+.sd-review { --viz-1: #257de0; --viz-2: #f47230; --viz-3: #00b894; --viz-grid: #e7e7e7; --viz-axis: #c2c2c2; }
+.dark .sd-review { --viz-1: #338ced; --viz-2: #e76624; --viz-3: #00a888; --viz-grid: #303030; --viz-axis: #474747; }
+
+/* 複習卡片（`問題 :: 答案`、`{{挖空}}`，見 packages/model/src/cards.ts）：分隔是一個小標記，挖空的答案加底線和底色 */
+.sd-card-sep, .cm-sd-card-sep {
+  color: var(--muted-foreground); background: var(--muted); border-radius: 4px; padding: 0 4px; font-size: 0.85em; font-weight: 600;
+}
+.cm-sd-card-back { color: color-mix(in oklch, var(--foreground) 75%, transparent); }
+.sd-cloze, .cm-sd-cloze {
+  background: color-mix(in oklch, var(--primary) 12%, transparent); border-bottom: 1.5px solid color-mix(in oklch, var(--primary) 55%, transparent);
+  border-radius: 2px 2px 0 0; padding: 0 2px;
+}
 
 /* 文字格式：底線、螢光筆、文字顏色（<u>、<mark>、<span style="color">，見 packages/editor/src/inline-html.ts）。
    混合模式用 .cm-sd-*，預覽用標籤本身。選單上的顏色在深色主題換成比較亮的色碼（inline style 要用 !important 蓋過） */

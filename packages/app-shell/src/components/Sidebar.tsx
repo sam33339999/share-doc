@@ -2,7 +2,7 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, LibraryBig, ListTodo, MessageCircleQuestionMark, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, GraduationCap, Keyboard, LibraryBig, ListTodo, MessageCircleQuestionMark, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useCommand } from '../commands'
 import { canGoBack, canGoForward, goBack, goForward, useNavHistory } from '../nav-history'
@@ -12,6 +12,7 @@ import { useNav } from '../stores'
 import { openFind } from '../find'
 import { TASKS_PAGE } from '../tasks'
 import { BOOKS_PAGE } from '../books'
+import { REVIEW_PAGE } from '../review'
 import { useHost } from '../host-context'
 import { useWorkspace } from '../workspace-context'
 import { openPalette } from './CommandPalette'
@@ -148,6 +149,7 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   useCommand('back', canGoBack(hist) && (() => goBack()))
   useCommand('forward', canGoForward(hist) && (() => goForward()))
   useCommand('myTasks', () => openPage(TASKS_PAGE))
+  useCommand('review', () => openPage(REVIEW_PAGE))
   // 書架只有桌面版有（書存在這台電腦）
   const hasBooks = host.platform === 'desktop'
   useCommand('books', hasBooks && (() => openPage(BOOKS_PAGE)))
@@ -187,6 +189,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         </IconButton>
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks" side="right">
           <ListTodo />
+        </IconButton>
+        <IconButton label={t('review.title')} onClick={() => openPage(REVIEW_PAGE)} testId="open-review" side="right">
+          <GraduationCap />
         </IconButton>
         {hasBooks && (
           <IconButton label={t('books.title')} onClick={() => openPage(BOOKS_PAGE)} testId="open-books" side="right">
@@ -256,7 +261,10 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
       <div className="flex flex-wrap items-center gap-1 border-t p-2">
         <SettingsButton />
         <NotificationsButton />
-        {/* 書架放在底部：頂端那排在預設寬度已經排滿了 */}
+        {/* 複習、書架放在底部：頂端那排在預設寬度已經排滿了 */}
+        <IconButton label={t('review.title')} onClick={() => openPage(REVIEW_PAGE)} testId="open-review">
+          <GraduationCap />
+        </IconButton>
         {hasBooks && (
           <IconButton label={t('books.title')} onClick={() => openPage(BOOKS_PAGE)} testId="open-books">
             <LibraryBig />

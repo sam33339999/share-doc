@@ -151,6 +151,8 @@ pub struct SearchIndex {
     links: HashMap<String, HashMap<String, Vec<String>>>,
     /// id → 沒完成的待辦（整行原文），給「我的任務」用
     tasks: HashMap<String, Vec<String>>,
+    /// 正文裡可能有複習卡片的項目（見 cards.rs），給「複習」頁用
+    cards: HashSet<String>,
 }
 
 impl SearchIndex {
@@ -182,6 +184,9 @@ impl SearchIndex {
             if !tasks.is_empty() {
                 self.tasks.insert(e.id.clone(), tasks);
             }
+            if crate::cards::has_cards(&e.body, e.kind == HitKind::Row) {
+                self.cards.insert(e.id.clone());
+            }
         }
         self.entries.insert(e.id.clone(), (e, nt, nb));
     }
@@ -204,6 +209,12 @@ impl SearchIndex {
         self.entries.remove(id);
         self.links.remove(id);
         self.tasks.remove(id);
+        self.cards.remove(id);
+    }
+
+    /// 正文裡可能有複習卡片的項目。
+    pub fn with_cards(&self) -> impl Iterator<Item = &Entry> + '_ {
+        self.cards.iter().filter_map(|id| Some(&self.entries.get(id)?.0))
     }
 
     /// 有沒完成的待辦的項目。

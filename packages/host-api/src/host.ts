@@ -3,6 +3,7 @@ import type { Backlink } from './generated/Backlink'
 import type { FormulaCheck } from './generated/FormulaCheck'
 import type { GifInfo } from './generated/GifInfo'
 import type { GifThumbsMeta } from './generated/GifThumbsMeta'
+import type { CardPage } from './generated/CardPage'
 import type { OpenTask } from './generated/OpenTask'
 import type { SearchHit } from './generated/SearchHit'
 import type { Version } from './generated/Version'
@@ -102,6 +103,11 @@ export interface Host {
    * 規則見 crates/core/src/tasks.rs。`limit` 預設 500。
    */
   openTasks(limit?: number): Promise<OpenTask[]>
+  /**
+   * 正文裡可能有複習卡片（`問題 :: 答案`、`{{挖空}}`、書的摘錄）的筆記和資料列，連同正文（「複習」頁用）。
+   * 只是初步篩選，卡片由 `@share-doc/model` 的 parseCards 解析。垃圾桶裡的不算；依標題排序。`limit` 預設 2000。
+   */
+  cardPages(limit?: number): Promise<CardPage[]>
 
   // ── 版本歷史（筆記和資料列的正文；每台裝置各自保存、不同步，見 docs/architecture.md 4.4） ──
   /** 某份文件的版本，新的在前（不含內容）。 */

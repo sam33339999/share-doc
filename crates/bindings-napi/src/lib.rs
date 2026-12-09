@@ -257,6 +257,13 @@ impl NativeWorkspace {
         serde_json::to_string(&tasks).map_err(|e| napi::Error::from_reason(e.to_string()))
     }
 
+    /// 正文裡可能有複習卡片的筆記和資料列，回傳 CardPage[] 的 JSON。
+    #[napi]
+    pub fn card_pages(&self, limit: u32) -> Result<String> {
+        let pages = self.ws().card_pages(limit as usize).map_err(to_napi)?;
+        serde_json::to_string(&pages).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
     // ── 版本歷史（見 sd_core::history；回傳 JSON，型別見 host-api 的 VersionMeta / Version） ──
 
     /// 某份文件的版本（新的在前），VersionMeta[] 的 JSON。

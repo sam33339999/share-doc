@@ -195,6 +195,13 @@ export function runHostContract(name: string, makeHost: () => Promise<Host>) {
       body.insert(3, 'x')
       await reg.flush()
       expect(await host.openTasks()).toEqual([])
+
+      // 複習卡片：有記號的頁面連同正文；垃圾桶裡的（n2）不算，程式碼區塊裡的不算
+      expect(await host.cardPages()).toEqual([])
+      body.insert(body.length, '首都 :: 台北\n')
+      ;(await reg.acquire('n2')).getText('body').insert(0, '垃圾桶 :: 不算\n')
+      await reg.flush()
+      expect(await host.cardPages()).toEqual([{ id: 'n1', kind: 'note', title: '週會紀錄', body: body.toString() }])
     })
 
     it('版本歷史：手動存、還原前存、改名、刪除；重新打開後第一次修改先存修改前的樣子', async () => {

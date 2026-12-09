@@ -5,7 +5,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import { unzipSync } from 'fflate'
 import {
   BLOB_GC_FIRST_DELAY_MS, BLOB_GC_INTERVAL_MS, BLOB_GRACE_MS, SEARCH_SAVE_INTERVAL_MS, blobStatusOf, clockNow, expandZips, relayOrigin, stripCommonRoot, validateSyncConfig, type Blob, type BlobGcReport, type BlobRef, type BlobStatus, type ExportedFile, type FormulaCheck, type GifInfo, type GifThumbsMeta, type ImportReport,
-  type Backlink, type OpenTask, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
+  type Backlink, type OpenTask, type CardPage, type E2eeAccountStatus, type RelaySharedNode, type GitHubConfig, type GitHubLink, type GitHubPushResult, type GitHubSettings, type RegisterInput, type RelayResult, type RelayUser, type SearchHit, type SyncConfig, type SyncStatus, type Version, type VersionMeta,
   type ViewResult, type WorkspaceInfo, aiConnectionInfo, aiKeyName, decodeAiConnection, nextAiConnection, performAiRequest, performAiStream, type AiConnectionInfo, type AiRequest, type AiResponse, type AiSlot,
 } from '@share-doc/host-api'
 import { fetchSnapshot, GitHubExporter, parseRepo } from '@share-doc/github-bridge'
@@ -920,6 +920,10 @@ export class DesktopBackend {
 
   backlinks(title: string): Backlink[] {
     return JSON.parse(this.ws().backlinks(title)) as Backlink[]
+  }
+
+  cardPages(limit = 2000): CardPage[] {
+    return JSON.parse(this.ws().cardPages(limit)) as CardPage[]
   }
 
   openTasks(limit = 500): OpenTask[] {

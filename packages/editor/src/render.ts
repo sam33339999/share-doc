@@ -8,6 +8,7 @@ import { highlightHtml } from './code-highlight'
 import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { attachEmbedResizer, EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type Embed, type EmbedResizeLabels, type MountEmbed } from './embed'
 import { applyImageSize, attachImageResizer, parseImageAlt, type ImageResizeLabels, type ImageSize } from './image-size'
+import { lineCard, QA_SEPARATOR } from '@share-doc/model/cards'
 import { inlineTagHtml, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
 import { parseLayoutTree, type LayoutNode } from './layout'
 
@@ -141,6 +142,33 @@ function createMd(diagrams: DiagramRenderer) {
     const { tag, paired } = t.meta as { tag: InlineTag; paired: boolean }
     return paired ? inlineTagHtml(tag) : escapeHtml(t.content)
   }
+
+  // 複習卡片（`問題 :: 答案`、`{{挖空}}`，規則見 @share-doc/model 的 cards.ts）：標出分隔和要回想的答案。表格裡的不算
+  const tableCells = new WeakSet<Token[]>()
+  md.core.ruler.before('inline', 'sd_card_cells', (state) => {
+    state.tokens.forEach((t, i) => {
+      const prev = state.tokens[i - 1]?.type
+      if (t.type === 'inline' && t.children && (prev === 'td_open' || prev === 'th_open')) tableCells.add(t.children)
+    })
+  })
+  md.inline.ruler.before('emphasis', 'sd_card', (state, silent) => {
+    const ch = state.src.charCodeAt(state.pos)
+    if ((ch !== 0x3a /* : */ && ch !== 0x7b /* { */) || tableCells.has(state.tokens)) return false
+    const start = state.src.lastIndexOf('\n', state.pos - 1) + 1
+    const end = state.src.indexOf('\n', state.pos)
+    const card = lineCard(state.src.slice(start, end < 0 ? undefined : end))
+    const at = state.pos - start
+    if (card?.kind === 'qa' && card.separator === at - 1) {
+      if (!silent) state.push('html_inline', '', 0).content = '<span class="sd-card-sep">::</span>'
+      state.pos += QA_SEPARATOR.length - 2
+      return true
+    }
+    const cloze = card?.kind === 'cloze' ? card.clozes!.find((c) => c.from === at) : undefined
+    if (!cloze) return false
+    if (!silent) state.push('html_inline', '', 0).content = `<span class="sd-cloze">${escapeHtml(state.src.slice(start + cloze.innerFrom, start + cloze.innerTo))}</span>`
+    state.pos = start + cloze.to
+    return true
+  })
 
   // 每個區塊標上它在原文的行號（data-line），給分割模式的捲動同步用
   md.core.ruler.push('source_lines', (state) => {

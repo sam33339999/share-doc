@@ -52,6 +52,8 @@ export const SLASH_COMMANDS = [
   { id: 'divider', section: 'basic', keywords: 'divider hr rule line', syntax: '---', template: '---\n${}', block: true, blankBefore: true },
   // 嵌入筆記、HTML 頁面、資料庫、資料列（見 embed.ts）；`|400` 是高度。插入後接著列出頁面（跟 [[ 一樣）
   { id: 'embed', section: 'basic', keywords: 'embed note html page database row iframe sandbox', syntax: '![[頁面|高]]', template: '![[${}]]', block: true, reopen: true },
+  // 複習卡片（見 @share-doc/model 的 cards.ts）：寫在筆記裡，「複習」頁會自動排進去
+  { id: 'flashcard', section: 'basic', keywords: 'flashcard card question answer review memory anki srs quiz', syntax: '問題 :: 答案', template: '${} :: ${}', block: true },
   { id: 'left', section: 'layout', keywords: 'left align', syntax: ':::left', template: ':::left\n${}\n:::', block: true, blankBefore: true },
   { id: 'center', section: 'layout', keywords: 'center align', syntax: ':::center', template: ':::center\n${}\n:::', block: true, blankBefore: true },
   { id: 'right', section: 'layout', keywords: 'right align', syntax: ':::right', template: ':::right\n${}\n:::', block: true, blankBefore: true },
@@ -82,6 +84,7 @@ export const SLASH_COMMANDS = [
     template: '<span style="color: #d44c47">${}</span>', block: false,
   },
   { id: 'inlineCode', section: 'inline', keywords: 'inline code', syntax: '`', template: '`${}`', block: false },
+  { id: 'cloze', section: 'inline', keywords: 'cloze blank fill flashcard card review memory anki srs', syntax: '{{答案}}', template: '{{${}}}', block: false },
 ] as const satisfies readonly SlashCommand[]
 
 export type SlashCommandId = (typeof SLASH_COMMANDS)[number]['id']
@@ -100,6 +103,8 @@ const ICONS: Record<SlashCommandId, string> = {
   table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
   divider: '<path d="M5 12h14"/>',
   embed: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/>',
+  flashcard: '<rect width="18" height="14" x="3" y="5" rx="2"/><path d="M7 10h4"/><path d="M7 14h10"/>',
+  cloze: '<path d="M4 7V5a1 1 0 0 1 1-1h2"/><path d="M4 17v2a1 1 0 0 0 1 1h2"/><path d="M20 7V5a1 1 0 0 0-1-1h-2"/><path d="M20 17v2a1 1 0 0 1-1 1h-2"/><path d="M8 12h8"/>',
   left: '<path d="M21 5H3"/><path d="M15 12H3"/><path d="M17 19H3"/>',
   center: '<path d="M21 5H3"/><path d="M17 12H7"/><path d="M19 19H5"/>',
   right: '<path d="M21 5H3"/><path d="M21 12H9"/><path d="M21 19H7"/>',

@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
-  "exports": { ".": "./src/index.ts" },
+  "exports": { ".": "./src/index.ts", "./cards": "./src/cards.ts" },
   "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
   "dependencies": {
     "fractional-indexing": "4.0.0",
+    "ts-fsrs": "6.0.1",
     "yjs": "13.6.33"
   },
   "devDependencies": {

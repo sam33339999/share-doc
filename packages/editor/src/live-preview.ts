@@ -9,6 +9,7 @@ import {
   attachEmbedResizer, EMBED_RE, embedHtml, findEmbedInSource, mountEmbedIn, parseEmbed, resizeEmbedEdit, type EmbedResizeLabels, type MountEmbed,
 } from './embed'
 import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageResizeLabels, type ImageSize } from './image-size'
+import { lineCard, QA_SEPARATOR } from '@share-doc/model/cards'
 import { inlineTagMark, pairInlineTags, scanInlineTags } from './inline-html'
 import { scanLayout } from './layout'
 import { setRatios } from './layout-commands'
@@ -506,6 +507,23 @@ function buildInline(view: EditorView, opts: LivePreviewOptions): DecorationSet 
         if (inactive(line.from)) {
           decos.push(hidden.range(line.from + open.from, a))
           decos.push(hidden.range(b, line.from + close.to))
+        }
+      }
+      // 複習卡片（`問題 :: 答案`、`{{挖空}}`，規則見 @share-doc/model 的 cards.ts）：標出分隔和答案；游標不在那一行時藏起 `{{ }}`
+      const card = line.text.includes('::') || line.text.includes('{{') ? lineCard(line.text) : null
+      if (card && !isInCode(syntaxTree(state).resolveInner(line.from + (card.separator ?? card.clozes![0]!.from) + 1, 1))) {
+        if (card.kind === 'qa') {
+          const sep = line.from + card.separator!
+          decos.push(Decoration.mark({ class: 'cm-sd-card-sep' }).range(sep + 1, sep + QA_SEPARATOR.length - 1))
+          decos.push(Decoration.mark({ class: 'cm-sd-card-back' }).range(sep + QA_SEPARATOR.length, line.to))
+        } else {
+          for (const c of card.clozes!) {
+            decos.push(Decoration.mark({ class: 'cm-sd-cloze' }).range(line.from + c.innerFrom, line.from + c.innerTo))
+            if (inactive(line.from)) {
+              decos.push(hidden.range(line.from + c.from, line.from + c.innerFrom))
+              decos.push(hidden.range(line.from + c.innerTo, line.from + c.to))
+            }
+          }
         }
       }
       pos = line.to + 1

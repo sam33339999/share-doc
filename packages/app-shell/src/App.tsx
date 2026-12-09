@@ -25,6 +25,8 @@ import { initNavHistory, syncNavHistory, writeHistory, type HistoryEntry } from 
 import { useNav } from './stores'
 import { FIND_PAGE } from './find'
 import { TASKS_PAGE } from './tasks'
+import { REVIEW_PAGE } from './review'
+import { ReviewPage } from './components/ReviewPage'
 import { bookIdOf, BOOKS_PAGE, bookTitle, isSpecialPage, useBooks } from './books'
 import { LinkMaintenance } from './link-maintenance'
 import { usePresenceUserSync } from './presence'
@@ -80,6 +82,7 @@ function MainPane({ ext }: { ext: AppExtensions }) {
   // 視窗標題（桌面版開好幾個視窗時分得出來）
   const title =
     current === TASKS_PAGE ? t('tasks.title')
+    : current === REVIEW_PAGE ? t('review.title')
     : current === FIND_PAGE ? t('find.title')
     : bookId ? (book ? bookTitle(book) : t('books.title'))
     : desktop && current === BOOKS_PAGE ? t('books.title')
@@ -89,6 +92,7 @@ function MainPane({ ext }: { ext: AppExtensions }) {
     document.title = title ? `${title} - share-doc` : 'share-doc'
   }, [title])
   if (current === TASKS_PAGE) return <MyTasksPage />
+  if (current === REVIEW_PAGE) return <ReviewPage />
   if (current === FIND_PAGE) return <FindPage />
   if (bookId || (desktop && current === BOOKS_PAGE)) {
     return <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">{t('app.loading')}</div>}>{bookId ? <BookReader key={bookId} id={bookId} /> : <BooksPage />}</Suspense>

@@ -41,6 +41,7 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | A
     hybrid: '.cm-sd-embed[data-embed="示範頁"] > .sd-embed-content[style*="height: 200px"]',
     preview: '.sd-embed[data-embed="示範頁"] > .sd-embed-content[style*="height: 200px"]',
   },
+  flashcard: { md: '首都 :: 台北', hybrid: { selector: '.cm-sd-card-sep', text: '首都 :: 台北' }, preview: '.sd-card-sep' },
   left: { md: ':::left\n靠左\n:::', hybrid: '.sd-align-left', preview: '.sd-align-left' },
   center: { md: ':::center\n置中\n:::', hybrid: '.sd-align-center', preview: '.sd-align-center' },
   right: { md: ':::right\n靠右\n:::', hybrid: '.sd-align-right', preview: '.sd-align-right' },
@@ -59,6 +60,7 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | A
   italic: { md: '*斜*', hybrid: '.cm-sd-em', preview: 'em' },
   strike: { md: '~~刪~~', hybrid: '.cm-sd-strike', preview: 's' },
   inlineCode: { md: '`code`', hybrid: '.cm-sd-code', preview: 'code' },
+  cloze: { md: '最高的山是{{玉山}}', hybrid: { selector: '.cm-sd-cloze', text: '最高的山是玉山' }, preview: '.sd-cloze' },
   underline: { md: '<u>底線</u>', hybrid: { selector: '.cm-sd-u', text: '底線' }, preview: 'u' },
   highlight: { md: '<mark>重點</mark>', hybrid: { selector: '.cm-sd-mark', text: '重點' }, preview: 'mark' },
   color: {

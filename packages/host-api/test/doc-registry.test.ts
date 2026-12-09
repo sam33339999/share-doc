@@ -38,6 +38,7 @@ function fakeHost() {
     search: async () => [],
     backlinks: async () => [],
     openTasks: async () => [],
+    cardPages: async () => [],
     listVersions: async () => [],
     getVersion: async () => null,
     saveVersion: async () => null,

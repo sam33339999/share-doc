@@ -132,6 +132,12 @@ impl WasmWorkspace {
         serde_json::to_string(&links).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    #[wasm_bindgen(js_name = cardPages)]
+    pub fn card_pages(&mut self, limit: u32) -> Result<String, JsError> {
+        let pages = self.inner.card_pages(limit as usize).map_err(js_err)?;
+        serde_json::to_string(&pages).map_err(|e| JsError::new(&e.to_string()))
+    }
+
     #[wasm_bindgen(js_name = openTasks)]
     pub fn open_tasks(&mut self, limit: u32) -> Result<String, JsError> {
         let tasks = self.inner.open_tasks(limit as usize).map_err(js_err)?;
