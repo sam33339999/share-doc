@@ -32,7 +32,8 @@ import { compactHtml, htmlCard, htmlPart, omittedSummary, type HtmlPart } from '
 export const MAX_CONTEXT_CHARS = 100_000
 
 export interface PageContext {
-  kind: Exclude<NodeKind, 'folder'>
+  /** `book`：閱讀器裡開著的書（只有正在讀的那一部分，見 book-notes.ts）。 */
+  kind: Exclude<NodeKind, 'folder'> | 'book'
   title: string
   /** 給模型看的內容。 */
   text: string
@@ -413,7 +414,12 @@ export async function gatherPageContext(deps: Deps, node: TreeNode | undefined, 
   )
 }
 
-const KIND_NAME: Record<PageContext['kind'], string> = { note: 'note (Markdown)', html: 'HTML page (source code)', database: 'database' }
+const KIND_NAME: Record<PageContext['kind'], string> = {
+  note: 'note (Markdown)',
+  html: 'HTML page (source code)',
+  database: 'database',
+  book: 'book in the built-in reader (only the part being read is included: the current chapter, or the pages around the current one)',
+}
 const EMBED_KIND_NAME: Record<EmbeddedContext['kind'], string> = { note: 'note', html: 'html', database: 'database', row: 'database row' }
 const SKIP_REASON: Record<SkippedEmbed['reason'], string> = {
   missing: 'no page with that title',

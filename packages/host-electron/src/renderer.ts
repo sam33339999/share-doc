@@ -27,6 +27,7 @@ export function createElectronHost(bridge: SdBridge = (globalThis as unknown as 
     platform: 'desktop',
     openWindow: (hash) => call<void>('openWindow', hash),
     onNavigate: bridge.onNavigate ? (cb) => bridge.onNavigate!(cb) : undefined,
+    capturePage: (rect) => call<Uint8Array>('capturePage', rect),
     listWorkspaces: () => call<WorkspaceInfo[]>('listWorkspaces'),
     createWorkspace: (name) => call<WorkspaceInfo>('createWorkspace', name),
     renameWorkspace: (id, name) => call<void>('renameWorkspace', id, name),

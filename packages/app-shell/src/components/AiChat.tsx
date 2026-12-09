@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/compo
 import { Tabs, TabsList, TabsTrigger } from '@share-doc/ui-kit/components/tabs'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Globe, ImagePlus, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
+import { BookOpen, ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Globe, ImagePlus, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
@@ -18,7 +18,7 @@ import {
   selectChat, sendChat, setAttach, stopChat, treeIsComplete, UNDO_MS, useAiChat, type AttachedPage, type ChatImageRef, type ChatScope, type ChatSlot, type ChatTurn, type Conversation,
   type SearchCall,
 } from '../ai/chat'
-import { gatherPageContext, type EmbedMode } from '../ai/context'
+import { gatherPageContext, MAX_CONTEXT_CHARS, type EmbedMode } from '../ai/context'
 import { CHAT_IMAGE_MAX_COUNT, filesFromPaste, prepareImage, type DraftImage } from '../ai/images'
 import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_RATIO, AI_PANEL_MIN_WIDTH, useAiPanelWidth } from '../ai/panel-width'
 import { AI_QUICK_DEFAULT_SIZE, AI_QUICK_MAX_RATIO, useAiQuickSize } from '../ai/quick-size'
@@ -30,6 +30,8 @@ import { useHost } from '../host-context'
 import { matchShortcut, shortcutText } from '../shortcuts'
 import { useNav } from '../stores'
 import { TASKS_PAGE } from '../tasks'
+import { bookIdOf, bookPage as bookPageId, isSpecialPage } from '../books'
+import { useReader } from '../book-notes'
 import { useWorkspace } from '../workspace-context'
 import { kindIcon } from './TreeView'
 
@@ -307,6 +309,8 @@ interface ConversationProps {
   /** 打開時預先填入的字。 */
   seed?: string | null
   autoFocus?: boolean
+  /** 接收閱讀器送來的東西（選取的文字、截圖）：放進輸入框，不直接送出。 */
+  acceptAsk?: boolean
   className?: string
 }
 
@@ -316,13 +320,15 @@ interface Pending extends DraftImage {
   url: string
 }
 let pendingSeq = 0
+/** 已經放進輸入框的那一次「問 AI」（面板關著時按的，打開後才收）。 */
+let consumedAsk = 0
 const hasFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes('Files')
 
 /**
  * 對話：訊息列表＋輸入框。Enter 送出、Shift+Enter 換行、回答中按 Esc 或停止鍵停下來。
  * 圖片可以貼上、拖進來、按按鈕選檔；送出前縮圖顯示在輸入框上面，可以移除。
  */
-function ConversationView({ slot, getPage, placeholder, empty, showAttached, above, belowEmpty, seed, autoFocus, className }: ConversationProps) {
+function ConversationView({ slot, getPage, placeholder, empty, showAttached, above, belowEmpty, seed, autoFocus, acceptAsk, className }: ConversationProps) {
   const t = useT()
   const { host } = useHost()
   const { id, conv, busy } = useCurrent(slot)
@@ -384,6 +390,22 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
   useEffect(() => {
     if (seed) setDraft(seed)
   }, [seed])
+  // 閱讀器的「問 AI」：選取的文字（引用的格式）接在輸入框前面、截圖變成附件，焦點放到輸入框讓使用者接著打問題
+  const askSeq = useReader((r) => r.askSeq)
+  useEffect(() => {
+    if (!acceptAsk || askSeq === consumedAsk) return
+    consumedAsk = askSeq
+    const { text, images: shots } = useReader.getState().ask
+    if (text) setDraft((d) => text + d)
+    if (shots.length) addFiles(shots.map((b, i) => new File([b], `screenshot-${i + 1}.png`, { type: b.type || 'image/png' })))
+    requestAnimationFrame(() => {
+      const el = input.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+      el.scrollTop = el.scrollHeight
+    })
+  }, [acceptAsk, askSeq, addFiles])
   useEffect(() => {
     if (autoFocus && state === 'ready') input.current?.focus()
   }, [autoFocus, state, id])
@@ -585,7 +607,7 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
 }
 
 /** 全域對話的「附上目前頁面：週會」。 */
-function AttachToggle({ slot, page, testId }: { slot: ChatSlot; page: TreeNode; testId: string }) {
+function AttachToggle({ slot, page, testId }: { slot: ChatSlot; page: OpenPage; testId: string }) {
   const t = useT()
   const checked = useAiChat((s) => attachOf(s, slot))
   const title = page.title || t('note.titlePlaceholder')
@@ -737,20 +759,41 @@ function ChatTitleMenu({ slot }: { slot: ChatSlot }) {
   )
 }
 
+/** AI 對話眼中「目前的頁面」：檔案樹的頁面，或閱讀器裡開著的書。 */
+interface OpenPage {
+  id: string
+  title: string
+  kind: AttachedPage['kind']
+}
+
+/** 沒有文字的部分（掃描版的 PDF）交給模型的說明。 */
+const NO_BOOK_TEXT = '(This part of the book has no extractable text, for example scanned pages. If the user asks about it, tell them to attach a screenshot of the page with the "Mark & capture" button in the reader.)'
+
 /** 目前打開的頁面（資料夾、「我的任務」、沒開頁面時是 null）和讀它內容的函式。 */
 function useCurrentPage() {
   const { host, registry } = useHost()
   const { doc, tree, info } = useWorkspace()
   const current = useNav((s) => s.current)
   const row = useNav((s) => s.row)
-  const node = current && current !== TASKS_PAGE ? tree.get(current) : undefined
-  const page = node && node.kind !== 'folder' ? node : null
+  const reader = useReader((s) => s.current)
+  const node = current && !isSpecialPage(current) ? tree.get(current) : undefined
+  // 書：閱讀器開著（讀得到內容）才算
+  const book = current && reader && bookIdOf(current) === reader.bookId ? reader : null
+  const page = useMemo<OpenPage | null>(
+    () => (book ? { id: current!, title: book.title, kind: 'book' } : node && node.kind !== 'folder' ? { id: node.id, title: node.title, kind: node.kind } : null),
+    [book, current, node],
+  )
   const getPage = useCallback(async (opts: { embeds?: EmbedMode } = {}): Promise<AttachedPage | null> => {
-    if (!page) return null
-    const ctx = await gatherPageContext({ host, registry, workspace: doc, nodes: tree }, page, row, opts)
-    return ctx && { ...ctx, id: page.id }
-  }, [host, registry, doc, tree, page, row])
-  return { page, row, workspace: info.id, getPage }
+    if (book) {
+      const part = await book.read()
+      const text = part.text.trim() || NO_BOOK_TEXT
+      return { id: bookPageId(book.bookId), kind: 'book', title: `${book.title} — ${part.label}`, text: text.slice(0, MAX_CONTEXT_CHARS), truncated: text.length > MAX_CONTEXT_CHARS }
+    }
+    if (!node || node.kind === 'folder') return null
+    const ctx = await gatherPageContext({ host, registry, workspace: doc, nodes: tree }, node, row, opts)
+    return ctx && { ...ctx, id: node.id }
+  }, [host, registry, doc, tree, node, row, book])
+  return { page, row: book ? null : row, workspace: info.id, getPage }
 }
 
 /** 頁面標題列上的按鈕：打開側邊 AI 面板的「頁面」分頁（已經開在「頁面」分頁就關掉）。 */
@@ -837,7 +880,7 @@ export function AiPanel() {
     if (pageId) resetSlot(pageSlot(workspace, pageId))
   }, [workspace, pageId])
   if (!open) return null
-  const Icon = page ? kindIcon(page.kind) : null
+  const Icon = page ? (page.kind === 'book' ? BookOpen : kindIcon(page.kind)) : null
   const pageTabOff = tab === 'page' && !page
   const switchTab = (next: ChatScope) => {
     if (next === tab) return
@@ -905,7 +948,8 @@ export function AiPanel() {
           slot={slot}
           getPage={getPage}
           placeholder={t('ai.chat.askPage')}
-          empty={t('ai.chat.emptyPage', { kind: t(`ai.chat.kinds.${page.kind}`) })}
+          empty={page.kind === 'book' ? t('ai.chat.emptyBook') : t('ai.chat.emptyPage', { kind: t(`ai.chat.kinds.${page.kind}`) })}
+          acceptAsk={page.kind === 'book'}
           autoFocus
           className="flex-1"
         />
@@ -917,7 +961,7 @@ export function AiPanel() {
 }
 
 /** 全域對話（側邊面板的「全域」分頁）：勾了「附上目前頁面」才附。 */
-function GlobalConversation({ slot, page, getPage, className }: { slot: ChatSlot; page: TreeNode | null; getPage: (opts?: { embeds?: EmbedMode }) => Promise<AttachedPage | null>; className?: string }) {
+function GlobalConversation({ slot, page, getPage, className }: { slot: ChatSlot; page: OpenPage | null; getPage: (opts?: { embeds?: EmbedMode }) => Promise<AttachedPage | null>; className?: string }) {
   const t = useT()
   const attach = useAiChat((s) => attachOf(s, slot))
   return (
@@ -1128,7 +1172,7 @@ function useChatCleanup(workspace: string, tree: Map<string, TreeNode>) {
   }, [host, workspace])
   useEffect(() => {
     if (!ready) return
-    const timer = setTimeout(() => void purgePageChats(workspace, (id) => tree.has(id)).catch((e) => console.warn('[ai] 清理對話失敗', e)), 500)
+    const timer = setTimeout(() => void purgePageChats(workspace, (id) => tree.has(id) || isSpecialPage(id)).catch((e) => console.warn('[ai] 清理對話失敗', e)), 500)
     return () => clearTimeout(timer)
   }, [ready, workspace, tree])
 }

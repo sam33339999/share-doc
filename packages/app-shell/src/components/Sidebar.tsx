@@ -234,7 +234,8 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
             </IconButton>
           </>
         )}
-        <div className="flex-1" />
+        {/* -ml-0.5：這個空白前後各有一個間距，抵掉一個，不然預設寬度下 8 個按鈕差 1px 放不下、最後一個會掉到下一行 */}
+        <div className="-ml-0.5 flex-1" />
         <IconButton label={searchLabel} onClick={() => setSearchOpen(true)} testId="open-search">
           <TextSearch />
         </IconButton>

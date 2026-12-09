@@ -30,6 +30,12 @@ export interface Host {
    */
   onNavigate?(cb: (hash: string) => void): () => void
 
+  /**
+   * 把這個視窗畫面上的一塊擷取成 PNG（座標是視窗內容的 CSS px）。只有桌面版有：閱讀器的「標示並截圖」用它
+   * （EPUB 在沙盒 iframe 裡，網頁自己沒辦法把它畫成圖片）。
+   */
+  capturePage?(rect: { x: number; y: number; width: number; height: number }): Promise<Uint8Array>
+
   // ── Workspace ──
   listWorkspaces(): Promise<WorkspaceInfo[]>
   createWorkspace(name: string): Promise<WorkspaceInfo>

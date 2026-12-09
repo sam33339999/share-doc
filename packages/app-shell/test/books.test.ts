@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bookIdOf, bookPage, bookProgress, BOOKS_PAGE, bookTitle, clampFont, FONT_DEFAULT, FONT_MAX, FONT_MIN, isSpecialPage, sortBooks, type BookMeta } from '../src/books'
+import { bookIdOf, bookPage, bookProgress, BOOKS_PAGE, bookTitle, clampFont, clampZoom, FONT_DEFAULT, FONT_MAX, FONT_MIN, isSpecialPage, sortBooks, usablePdfTitle, ZOOM_MAX, ZOOM_MIN, type BookMeta } from '../src/books'
 import { parseRoute, formatRoute } from '@share-doc/host-api'
 
 const book = (over: Partial<BookMeta>): BookMeta => ({
@@ -58,5 +58,20 @@ describe('字體大小', () => {
     expect(clampFont(0)).toBe(FONT_MIN)
     expect(clampFont(999)).toBe(FONT_MAX)
     expect(clampFont(Number.NaN)).toBe(FONT_DEFAULT)
+  })
+})
+
+describe('PDF', () => {
+  it('縮放限制在範圍內、對齊到 10%', () => {
+    expect(clampZoom(104)).toBe(100)
+    expect(clampZoom(1)).toBe(ZOOM_MIN)
+    expect(clampZoom(9999)).toBe(ZOOM_MAX)
+    expect(clampZoom(Number.NaN)).toBe(100)
+  })
+
+  it('轉檔軟體填的標題不用（改顯示檔名）', () => {
+    expect(usablePdfTitle(' 深度學習 ')).toBe('深度學習')
+    for (const junk of ['Microsoft Word - 報告.doc', 'untitled', 'Untitled', 'report.docx', 'slides.pptx', 'PowerPoint Presentation', 'paper.dvi']) expect(usablePdfTitle(junk)).toBe('')
+    expect(usablePdfTitle('PowerPoint Presentation Tips')).toBe('PowerPoint Presentation Tips')
   })
 })

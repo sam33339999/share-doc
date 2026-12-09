@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { epubBytes } from '../../../packages/media/test/epub-fixture'
+import { pdfBytes } from '../../../packages/media/test/pdf-fixture'
 import { cleanup, launch, type Launched } from './fixtures'
 
-// 書架和 EPUB 閱讀器（只有桌面版）：加入書、打開、目錄、書裡的連結、字體大小、記住讀到哪、移除。
+// 書架和 EPUB／PDF 閱讀器（只有桌面版）：加入書、打開、目錄、書裡的連結、字體大小和縮放、記住讀到哪、移除。
 // 書存在這台裝置（renderer 的 IndexedDB），不進工作區。
 
 let s: Launched
@@ -51,7 +52,7 @@ test('書架：加入 EPUB、重複的不會多一本、不是書和有 DRM 的�
   await expect(card).toHaveCount(1)
 
   await page.getByTestId('book-file').setInputFiles({ name: '筆記.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('不是 zip') })
-  await expect(page.getByText('「筆記.epub」不是 EPUB 檔')).toBeVisible()
+  await expect(page.getByText('「筆記.epub」不是 EPUB 或 PDF 檔')).toBeVisible()
   await page.getByTestId('book-file').setInputFiles(epubFile('鎖住的.epub', { encryption: 'drm' }))
   await expect(page.getByText('「鎖住的.epub」有 DRM 保護，打不開')).toBeVisible()
   await expect(card).toHaveCount(1)
@@ -177,4 +178,109 @@ test('書不在這台裝置：說明原因，可以回書架；指令面板找�
   await page.getByTestId('palette-input').fill('書架')
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('books-page')).toBeVisible()
+})
+
+const pdfFile = (name: string, opts: Parameters<typeof pdfBytes>[0] = {}) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(pdfBytes(opts)) })
+const pdfPage = (page: Page, n: number) => page.locator(`[data-testid="pdf-page"][data-page="${n}"]`)
+const pdfScrollTop = (page: Page) => page.getByTestId('pdf-scroller').evaluate((el) => el.scrollTop)
+
+test('PDF：加入書架（封面是第一頁）、頁面和可以選的文字、目錄、跳頁、縮放、記住讀到哪', async () => {
+  const { page } = s
+  const errors: string[] = []
+  page.on('console', (m) => /Content Security Policy|Refused to|fake worker/i.test(m.text()) && errors.push(m.text()))
+  await page.getByTestId('open-books').click()
+  await page.getByTestId('book-file').setInputFiles(pdfFile('報告.pdf', { pages: 12 }))
+  const card = page.getByTestId('book-card')
+  await expect(card).toHaveCount(1)
+  await expect(card.getByTestId('book-title')).toHaveText('Test PDF')
+  await expect(card.getByTestId('book-author')).toHaveText('Jane Doe')
+  await expect(card.getByTestId('book-cover')).toBeVisible()
+
+  // pdf.js 附的字元對照表讀得到（中日韓的 PDF 要用；跟 pdf.js 一樣用 XHR 讀 App 自己的檔案）
+  const cmap = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const r = new XMLHttpRequest()
+        r.open('GET', new URL('pdfjs/cmaps/UniCNS-UTF16-H.bcmap', document.baseURI).href)
+        r.responseType = 'arraybuffer'
+        r.onloadend = () => resolve((r.response as ArrayBuffer | null)?.byteLength ?? 0)
+        r.send()
+      }),
+  )
+  expect(cmap).toBeGreaterThan(1000)
+
+  await card.getByTestId('book-open').click()
+  await expect(page.getByTestId('book-reader')).toHaveAttribute('data-format', 'pdf')
+  await expect(page.getByTestId('pdf-scroller')).toHaveAttribute('data-ready', 'true')
+  await expect(page.getByTestId('book-reader-title')).toHaveText('Test PDF')
+  await expect(pdfPage(page, 1)).toHaveAttribute('data-page', '1')
+  await expect(pdfPage(page, 1).locator('[data-rendered]')).toBeVisible()
+  await expect(pdfPage(page, 1).locator('.textLayer span').first()).toHaveText('Page 1 text of the test book')
+  await expect(page.getByTestId('book-chapter-title')).toHaveText('Chapter One')
+  await expect(page.getByTestId('pdf-page-input')).toHaveValue('1')
+  await expect(page.getByTestId('book-position')).toContainText('/ 12 頁')
+  // 只畫畫面附近的頁，不是 12 頁全畫
+  expect(await page.getByTestId('pdf-page').count()).toBeLessThan(6)
+
+  // 文字可以選（疊在頁面上的文字圖層）
+  const line = (await pdfPage(page, 1).locator('.textLayer span').first().boundingBox())!
+  await page.mouse.move(line.x + 2, line.y + line.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(line.x + line.width - 2, line.y + line.height / 2, { steps: 5 })
+  await page.mouse.up()
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('Page 1 text of the test book')
+
+  // 下一頁、跳到第 7 頁、目錄跳到最後一章
+  await page.getByTestId('book-next').click()
+  await expect(page.getByTestId('pdf-page-input')).toHaveValue('2')
+  await page.getByTestId('pdf-page-input').fill('7')
+  await page.getByTestId('pdf-page-input').press('Enter')
+  await expect(pdfPage(page, 7).locator('.textLayer span').first()).toHaveText('Page 7 text of the test book')
+  await expect(pdfPage(page, 7)).toBeInViewport()
+  await page.getByTestId('book-toc').click()
+  await expect(page.getByTestId('book-toc-item')).toHaveText(['Chapter One', 'Last Chapter'])
+  await page.getByTestId('book-toc-item').nth(1).click()
+  await expect(page.getByTestId('pdf-page-input')).toHaveValue('12')
+  await expect(page.getByTestId('book-chapter-title')).toHaveText('Last Chapter')
+  await expect(page.getByTestId('book-next')).toBeDisabled()
+
+  // 縮放：頁面變寬，還是在同一頁
+  await page.getByTestId('pdf-page-input').fill('5')
+  await page.getByTestId('pdf-page-input').press('Enter')
+  await expect(pdfPage(page, 5).locator('[data-rendered]')).toBeVisible()
+  const width = async () => (await pdfPage(page, 5).boundingBox())!.width
+  const before = await width()
+  await expect(page.getByTestId('book-font-size')).toHaveText('100%')
+  await page.getByTestId('book-font-smaller').click()
+  await page.getByTestId('book-font-smaller').click()
+  await expect(page.getByTestId('book-font-size')).toHaveText('80%')
+  await expect.poll(width).toBeCloseTo(before * 0.8, -1)
+  await expect(page.getByTestId('pdf-page-input')).toHaveValue('5')
+
+  // 往下捲半頁，回書架看進度，重開 App 回到同一個地方
+  await page.getByTestId('pdf-scroller').evaluate((el) => (el.scrollTop += 300))
+  const top = await pdfScrollTop(page)
+  await page.getByTestId('book-back').click()
+  await expect(page.getByTestId('book-progress')).toHaveText(/讀到 3\d%/)
+  await s.app.close()
+  s = await launch(s.userData)
+  const again = s.page
+  await again.getByTestId('open-books').click()
+  await again.getByTestId('book-open').click()
+  await expect(again.getByTestId('pdf-scroller')).toHaveAttribute('data-ready', 'true')
+  await expect(again.getByTestId('pdf-page-input')).toHaveValue('5')
+  await expect(again.getByTestId('book-font-size')).toHaveText('80%')
+  expect(Math.abs((await pdfScrollTop(again)) - top)).toBeLessThan(40)
+
+  expect(errors).toEqual([])
+})
+
+test('書架：EPUB 和 PDF 放在一起，不是書的檔案會說明', async () => {
+  const { page } = s
+  await page.getByTestId('open-books').click()
+  await page.getByTestId('book-file').setInputFiles([epubFile('小說.epub'), pdfFile('Microsoft Word - 報告.pdf', { title: 'Microsoft Word - report.doc' }), { name: '圖.png', mimeType: 'image/png', buffer: Buffer.from('PNG') }])
+  await expect(page.getByTestId('book-card')).toHaveCount(2)
+  // PDF 的標題是轉檔軟體填的：改顯示檔名
+  await expect(page.getByTestId('book-title')).toHaveText(['Microsoft Word - 報告', '測試之書'])
+  await expect(page.getByText('「圖.png」不是 EPUB 或 PDF 檔')).toBeVisible()
 })

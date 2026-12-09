@@ -83,6 +83,21 @@ function createWindow(hash = '') {
   return win
 }
 
+/** 把視窗畫面上的一塊擷取成 PNG。範圍限制在視窗內容裡（座標是 CSS px）。 */
+async function capturePage(win: BrowserWindow, rect: unknown): Promise<Uint8Array> {
+  const r = rect as { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | null
+  // renderer 給的是 CSS 像素；視窗縮放過（檢視 → 放大／縮小）的話，視窗座標要乘上縮放比例
+  const zoom = win.webContents.getZoomFactor()
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * zoom) : Number.NaN)
+  const [x, y, width, height] = [n(r?.x), n(r?.y), n(r?.width), n(r?.height)]
+  const [maxW, maxH] = win.getContentSize()
+  if ([x, y, width, height].some(Number.isNaN) || x < 0 || y < 0 || width < 1 || height < 1) throw new TypeError('擷取的範圍不對')
+  const area = { x, y, width: Math.min(width, maxW! - x), height: Math.min(height, maxH! - y) }
+  if (area.width < 1 || area.height < 1) throw new TypeError('擷取的範圍在視窗外面')
+  const image = await win.webContents.capturePage(area)
+  return new Uint8Array(image.toPNG())
+}
+
 /** 外部連結：交給目前的視窗（換到那一頁），沒有視窗就開一個。 */
 function openAppLink(url: string) {
   const hash = appLinkToHash(url)
@@ -187,6 +202,8 @@ void app.whenReady().then(() => {
       return aiStreams.start(sender.id, args[0], args[1], (id, text) => !sender.isDestroyed() && sender.send(AI_STREAM_CHANNEL, id, text))
     }
     if (method === 'aiStreamCancel') return aiStreams.cancel(event.sender.id, args[0])
+    // 閱讀器的「標示並截圖」：擷取發出請求的那個視窗畫面上的一塊
+    if (method === 'capturePage') return capturePage(win, args[0])
     const result = await dispatch(backend, method, args, dialogs)
     if (method === 'openWorkspace') {
       const id = args[0] as string

@@ -20,6 +20,7 @@ import { SHORTCUTS } from './shortcuts'
 import { createEmbedMounter, createTreeStore } from './components/PageEmbed'
 import { createMediaMounter, type CopyGifLink } from './components/MediaEmbed'
 import { useHost } from './host-context'
+import { isBookLink, openBookLink } from './book-notes'
 import { loadRows, openWikiLink } from './links'
 import { useNav } from './stores'
 import { useWorkspace } from './workspace-context'
@@ -154,6 +155,11 @@ export function useEditorSetup(): EditorSetup {
     const onOpenLink = (target: string, kind: 'url' | 'wikilink', from?: HTMLElement) => {
       if (kind === 'url') {
         if (/^https?:\/\//.test(target)) window.open(target, '_blank', 'noopener')
+        // 摘錄附的「連回書裡的位置」：書只在桌面版的書架上
+        else if (isBookLink(target)) {
+          if (host.platform === 'desktop') void openBookLink(target, { open, openRow })
+          else toast(tr('books.desktopOnly'))
+        }
         return
       }
       const { doc, tree } = latest.current

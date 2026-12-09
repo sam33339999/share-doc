@@ -16,9 +16,9 @@ export const bookIdOf = (page: string | null | undefined): string | null => (pag
 /** 不是檔案樹節點的頁面（我的任務、尋找與問答、書架、書）。 */
 export const isSpecialPage = (page: string) => page.startsWith(':')
 
-export type BookFormat = 'epub'
+export type BookFormat = 'epub' | 'pdf'
 
-/** 讀到哪：第幾章（從 0 算）和那一章捲到多少（0–1）。 */
+/** 讀到哪：第幾章（PDF 是第幾頁；從 0 算）和那一章（頁）捲到多少（0–1）。 */
 export interface BookPosition {
   index: number
   fraction: number
@@ -41,7 +41,8 @@ export interface BookMeta {
   cover: Blob | null
 }
 
-export type AddBookError = 'not-epub' | 'encrypted' | 'broken'
+/** `not-book`：不是 EPUB 也不是 PDF；`encrypted`：EPUB 有 DRM；`password`：PDF 要密碼。 */
+export type AddBookError = 'not-book' | 'encrypted' | 'password' | 'broken'
 export type AddBookResult = { ok: true; book: BookMeta; existed: boolean } | { ok: false; error: AddBookError }
 
 const clamp01 = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
@@ -55,6 +56,15 @@ export function bookProgress(position: BookPosition | null, chapters: number): n
 /** 書架的順序：最近讀的在前面，還沒讀過的照加入的時間（新的在前）。 */
 export function sortBooks(books: readonly BookMeta[]): BookMeta[] {
   return [...books].sort((a, b) => (b.opened ?? 0) - (a.opened ?? 0) || b.added - a.added || a.title.localeCompare(b.title))
+}
+
+/** pdf.js 附的字元對照表、標準字型放在哪（桌面版建置時複製到 index.html 旁邊的 `pdfjs/`）。 */
+export const pdfAssetsUrl = () => new URL('pdfjs/', document.baseURI).href
+
+/** PDF 的「標題」欄位常常是轉檔軟體自己填的（`Microsoft Word - 報告.doc`、`untitled`）：這種不用，改顯示檔名。 */
+export function usablePdfTitle(title: string): string {
+  const t = title.trim()
+  return /^(untitled|microsoft word - |powerpoint presentation$)/i.test(t) || /\.(docx?|pptx?|indd|pdf|qxd|tex|dvi)$/i.test(t) ? '' : t
 }
 
 /** 顯示用的書名：沒有書名就用檔名（去掉副檔名）。 */
@@ -75,6 +85,23 @@ export const useReaderFont = create<{ size: number; set: (size: number) => void 
     const next = clampFont(size)
     localStorage.setItem(FONT_KEY, String(next))
     set({ size: next })
+  },
+}))
+
+// ── PDF 的縮放（記在這台裝置，所有書共用；100% 是頁面跟閱讀區一樣寬） ──
+
+const ZOOM_KEY = 'sd:reader-zoom'
+export const ZOOM_MIN = 50
+export const ZOOM_MAX = 300
+export const ZOOM_STEP = 10
+export const clampZoom = (n: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number.isFinite(n) ? Math.round(n / ZOOM_STEP) * ZOOM_STEP : 100))
+
+export const useReaderZoom = create<{ zoom: number; set: (zoom: number) => void }>((set) => ({
+  zoom: clampZoom(Number((typeof localStorage !== 'undefined' && localStorage.getItem(ZOOM_KEY)) || 100)),
+  set: (zoom) => {
+    const next = clampZoom(zoom)
+    localStorage.setItem(ZOOM_KEY, String(next))
+    set({ zoom: next })
   },
 }))
 
@@ -168,30 +195,34 @@ export async function addBook(file: File): Promise<AddBookResult> {
   const id = await sha256(buffer)
   const existing = await getBook(id)
   if (existing) return { ok: true, book: existing, existed: true }
-  const { EpubError, openEpub } = await import('@share-doc/media/epub')
+  const base = { id, fileName: file.name, size: buffer.byteLength, added: Date.now(), opened: null, position: null, progress: 0 }
   let book: BookMeta
-  try {
-    const epub = openEpub(new Uint8Array(buffer))
-    const cover = epub.cover()
-    book = {
-      id,
-      format: 'epub',
-      title: epub.info.title,
-      author: epub.info.author,
-      fileName: file.name,
-      size: buffer.byteLength,
-      added: Date.now(),
-      opened: null,
-      position: null,
-      progress: 0,
-      cover: cover ? new Blob([cover.data as BlobPart], { type: cover.mime }) : null,
+  const { looksLikePdf, openPdf, PdfError } = await import('@share-doc/media/pdf')
+  if (looksLikePdf(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024)))) {
+    try {
+      // pdf.js 會把交給它的資料拿走：給它一份複本，原本的留著存檔
+      const pdf = await openPdf(new Uint8Array(buffer.slice(0)), { assetsUrl: pdfAssetsUrl() })
+      try {
+        book = { ...base, format: 'pdf', title: usablePdfTitle(pdf.info.title), author: pdf.info.author, cover: await pdf.cover(360) }
+      } finally {
+        pdf.close()
+      }
+    } catch (e) {
+      return { ok: false, error: e instanceof PdfError && e.code === 'password' ? 'password' : 'broken' }
     }
-  } catch (e) {
-    return { ok: false, error: e instanceof EpubError ? e.code : 'broken' }
+  } else {
+    const { EpubError, openEpub } = await import('@share-doc/media/epub')
+    try {
+      const epub = openEpub(new Uint8Array(buffer))
+      const cover = epub.cover()
+      book = { ...base, format: 'epub', title: epub.info.title, author: epub.info.author, cover: cover ? new Blob([cover.data as BlobPart], { type: cover.mime }) : null }
+    } catch (e) {
+      return { ok: false, error: e instanceof EpubError ? (e.code === 'not-epub' ? 'not-book' : e.code) : 'broken' }
+    }
   }
   const tx = (await open()).transaction([BOOKS, FILES], 'readwrite')
   tx.objectStore(BOOKS).put(book)
-  tx.objectStore(FILES).put(new Blob([buffer], { type: 'application/epub+zip' }), id)
+  tx.objectStore(FILES).put(new Blob([buffer], { type: book.format === 'pdf' ? 'application/pdf' : 'application/epub+zip' }), id)
   await done(tx)
   await changed()
   return { ok: true, book, existed: false }
