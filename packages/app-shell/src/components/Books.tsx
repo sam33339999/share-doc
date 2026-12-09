@@ -30,6 +30,8 @@ import { useReadOnly } from './SyncPanel'
 
 const ACCEPT = '.epub,.pdf,application/epub+zip,application/pdf'
 const percent = (n: number) => Math.round(n * 100)
+/** PDF 的閱讀區比這個還窄就當成被擠掉了（不重算版面）。 */
+const MIN_VIEW_WIDTH = 160
 /** 截圖存進筆記時，附上的那一塊文字最多幾個字。 */
 const MAX_CAPTURE_TEXT = 2000
 
@@ -835,12 +837,15 @@ function PdfReader({ book, pdf }: { book: BookMeta; pdf: Pdf }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pdf, total])
 
+  const squeezed = useRef(false)
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
     const measure = () => {
       pending.current ??= live.current.position
-      setViewport({ width: el.clientWidth, height: el.clientHeight })
+      // 被擠到幾乎沒有寬度（視窗小、AI 面板打開）：版面先不動，不然算不出位置，回來時會跑到第 1 頁
+      squeezed.current = el.clientWidth < MIN_VIEW_WIDTH
+      if (!squeezed.current) setViewport({ width: el.clientWidth, height: el.clientHeight })
     }
     measure()
     const o = new ResizeObserver(measure)
@@ -890,7 +895,7 @@ function PdfReader({ book, pdf }: { book: BookMeta; pdf: Pdf }) {
     setScrollTop(el.scrollTop)
     el.setAttribute('data-ready', 'true')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout])
+  }, [layout, viewport])
 
   const go = useCallback(
     (page: number) => {
@@ -1056,6 +1061,7 @@ function PdfReader({ book, pdf }: { book: BookMeta; pdf: Pdf }) {
         onMouseDown={() => setPicked(null)}
         onScroll={(e) => {
           setPicked(null)
+          if (squeezed.current) return
           setScrollTop(e.currentTarget.scrollTop)
           clearTimeout(saveTimer.current)
           saveTimer.current = setTimeout(save, 500)
