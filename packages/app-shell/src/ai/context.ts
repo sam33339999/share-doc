@@ -1,6 +1,7 @@
 // AI 對話要附上的「目前頁面」：筆記、HTML 頁面、資料庫（和點開的資料列）轉成給模型看的文字。
 //
 // 送出問題的當下才讀（讀到的是最新的內容），放在系統提示裡。太長會截斷，畫面上要告訴使用者（不能默默截掉）。
+import { CARD_SYNTAX_NOTE } from './cards'
 import type { DocRegistry, Host } from '@share-doc/host-api'
 import {
   DEFAULT_VIEW,
@@ -518,6 +519,7 @@ export function systemPrompt(page: PageContext | null, opts: { search?: { today:
   const base = [
     'You are the assistant built into share-doc, a collaborative notes app (Markdown notes, HTML pages, databases).',
     'Reply in the language the user writes in. Format replies in Markdown. Be direct: lead with the answer.',
+    `${CARD_SYNTAX_NOTE} When asked to make flashcards, write one card per line in this syntax (a plain list, not a table or code block), so the user can insert them into a note and review them.`,
     ...(opts.search ? ['', ...searchInstructions(opts.search.today)] : []),
   ]
   if (!page) return base.join('\n')

@@ -91,6 +91,7 @@ async function checkEditing(page: Page, ed: Locator, where: string) {
   // 選取好幾個區塊：版面工具列
   await page.keyboard.press('ControlOrMeta+a')
   await expect(page.getByTestId('layout-toolbar'), `${where}：版面工具列`).toContainText(/已選 \d+ 個區塊/)
+  await expect(page.getByTestId('layout-toolbar').getByTestId('toolbar-cards'), `${where}：工具列的「用 AI 出成複習卡片」`).toBeVisible()
   await page.keyboard.press('ControlOrMeta+End')
 
   // 選取文字：格式工具列（粗體、文字顏色）和快捷鍵

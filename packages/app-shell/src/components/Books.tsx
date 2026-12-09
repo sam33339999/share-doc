@@ -2,6 +2,9 @@
 //
 // 閱讀器：一次顯示一章，放在不能跑腳本的沙盒 iframe（`sandbox="allow-same-origin"`）裡捲動閱讀。
 // 同源所以外面可以讀它的 DOM：記住捲到哪、攔下連結（書裡的連結換章、外部連結交給系統瀏覽器）、把按鍵轉給 App 的快捷鍵。
+import { GalleryVerticalEnd } from 'lucide-react'
+import { cardsMarkdown } from '../ai/cards'
+import { draftCards } from './CardsDialog'
 import { useT } from '@share-doc/i18n'
 import { resolveEpubPath, type Epub } from '@share-doc/media/epub'
 import { PDF_LAYER_CSS, type Pdf, type PdfTocItem } from '@share-doc/media/pdf'
@@ -301,13 +304,13 @@ interface Picked {
 }
 
 /** 選取文字後浮在旁邊的兩個動作。按下去時不能讓選取消失（mousedown 不做預設動作）。 */
-function SelectionBar({ picked, onAsk, onExcerpt }: { picked: Picked; onAsk: () => void; onExcerpt: (() => void) | null }) {
+function SelectionBar({ picked, onAsk, onExcerpt, onCards }: { picked: Picked; onAsk: () => void; onExcerpt: (() => void) | null; onCards: (() => void) | null }) {
   const t = useT()
   const above = picked.top > 96
   return (
     <div
       className="fixed z-40 flex -translate-x-1/2 items-center gap-0.5 rounded-md border bg-popover p-0.5 text-popover-foreground shadow-md"
-      style={{ left: Math.min(innerWidth - 130, Math.max(130, picked.x)), top: above ? picked.top - 40 : picked.bottom + 8 }}
+      style={{ left: Math.min(innerWidth - 190, Math.max(190, picked.x)), top: above ? picked.top - 40 : picked.bottom + 8 }}
       onMouseDown={(e) => e.preventDefault()}
       data-testid="book-selection-bar"
     >
@@ -318,6 +321,10 @@ function SelectionBar({ picked, onAsk, onExcerpt }: { picked: Picked; onAsk: () 
       <Button variant="ghost" size="sm" onClick={() => onExcerpt?.()} disabled={!onExcerpt} title={onExcerpt ? undefined : t('books.excerptReadOnly')} data-testid="book-excerpt">
         <NotebookPen />
         {t('books.excerpt')}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => onCards?.()} disabled={!onCards} title={onCards ? undefined : t('books.excerptReadOnly')} data-testid="book-cards">
+        <GalleryVerticalEnd />
+        {t('review.ai.fromBook')}
       </Button>
     </div>
   )
@@ -345,6 +352,16 @@ function useBookActions(book: BookMeta) {
       toast.error(t('error.generic', { message: String(e) }))
     }
   }
+  /** 用 AI 把選取的文字出成複習卡片：確定之後加到這本書的讀書筆記最後面，下面附上連回書裡的位置。 */
+  const cards = (p: Picked) =>
+    draftCards({
+      text: p.text,
+      save: async (list) => {
+        const note = ensureBookNote({ id: info.id, doc, tree }, book)
+        await appendToNote(registry, note.id, `${cardsMarkdown(list)}\n\n— [${`${title} · ${p.label}`.replace(/([\\[\]])/g, '\\$1')}](${formatBookLink(book.id, p.position)})\n`)
+        return t('review.ai.savedToNote', { count: list.length, title })
+      },
+    })
   const askImage = (image: Blob) => {
     useAiChat.getState().setPanelOpen(true, 'page')
     askAboutBook({ images: [image] })
@@ -362,7 +379,7 @@ function useBookActions(book: BookMeta) {
     }
   }
   const capturePage = useMemo(() => host.capturePage?.bind(host) ?? null, [host])
-  return { ask, askImage, excerpt: readOnly ? null : excerpt, saveCapture: readOnly ? null : saveCapture, capturePage }
+  return { ask, askImage, cards: readOnly ? null : cards, excerpt: readOnly ? null : excerpt, saveCapture: readOnly ? null : saveCapture, capturePage }
 }
 
 /** 閱讀器開著的時候登記自己：AI 面板的「頁面」分頁把這本書當成目前的頁面，送出問題時呼叫 `read` 拿正在讀的部分。 */
@@ -737,7 +754,7 @@ function EpubReader({ book, epub }: { book: BookMeta; epub: Epub }) {
   return (
     <ReaderChrome
       book={book}
-      overlay={picked && <SelectionBar picked={picked} onAsk={() => (actions.ask(picked.text), setPicked(null))} onExcerpt={actions.excerpt && (() => (void actions.excerpt!(picked), setPicked(null)))} />}
+      overlay={picked && <SelectionBar picked={picked} onAsk={() => (actions.ask(picked.text), setPicked(null))} onExcerpt={actions.excerpt && (() => (void actions.excerpt!(picked), setPicked(null)))} onCards={actions.cards && (() => (actions.cards!(picked), setPicked(null)))} />}
       locate={locate}
       subtitle={currentItem?.label ?? ''}
       toc={toc.map((item) => ({ label: item.label, depth: item.depth, current: item === currentItem, go: () => go(item.index, { fragment: item.fragment }) }))}
@@ -1040,7 +1057,7 @@ function PdfReader({ book, pdf }: { book: BookMeta; pdf: Pdf }) {
   return (
     <ReaderChrome
       book={book}
-      overlay={picked && <SelectionBar picked={picked} onAsk={() => (actions.ask(picked.text), setPicked(null))} onExcerpt={actions.excerpt && (() => (void actions.excerpt!(picked), setPicked(null)))} />}
+      overlay={picked && <SelectionBar picked={picked} onAsk={() => (actions.ask(picked.text), setPicked(null))} onExcerpt={actions.excerpt && (() => (void actions.excerpt!(picked), setPicked(null)))} onCards={actions.cards && (() => (actions.cards!(picked), setPicked(null)))} />}
       locate={locate}
       subtitle={tocEntries[currentAt]?.label ?? ''}
       toc={tocEntries.map((item, n) => ({ label: item.label, depth: item.depth, current: n === currentAt, go: () => go(item.page) }))}

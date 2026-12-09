@@ -895,7 +895,8 @@
       "cloze": "Cloze: wrap the word to remember in {{l}} {{r}}; it’s hidden during review.",
       "clozeExample": "The highest mountain in Taiwan is {{l}}Yushan{{r}}, at {{l}}3952{{r}} m",
       "excerpt": "Book excerpts: select text in a book on the bookshelf and choose “Excerpt to note”; the quote is scheduled for review automatically.",
-      "slash": "Type / in a note to find “Flashcard” and “Cloze”. Cards are part of the note: edit the text to edit the card, delete the line to remove it."
+      "slash": "Type / in a note to find “Flashcard” and “Cloze”. Cards are part of the note: edit the text to edit the card, delete the line to remove it.",
+      "ai": "With AI: select text in a note and use the last toolbar button, “Make review cards with AI”; in a book, select text and choose “Make cards”. You review and edit the suggestions before anything is written (AI must be set up first)."
     },
     "methods": {
       "title": "The memory methods behind this page",
@@ -909,7 +910,24 @@
       "fsrsText": "Each card keeps two numbers: stability (days until recall probability falls to 90%) and difficulty. They update with every rating, and the next review lands on the day recall would fall to 90%. Cards you forgot come back once more in the same session.",
       "tips": "Tips for good cards",
       "tipsText": "One fact per card; use your own words; understand before you memorize; review a little every day (at most 20 new cards a day)."
-    }
+    },
+    "ai": {
+      "title": "Make cards with AI",
+      "description": "Cards AI suggests from the text you selected. Edit or remove them; nothing is written to the note until you confirm.",
+      "fromSelection": "Make review cards with AI",
+      "fromBook": "Make cards",
+      "setup": "AI (a generative model) isn’t set up yet. Once it is, you can make cards with AI.",
+      "loading": "AI is writing cards…",
+      "none": "AI didn’t make any cards from this text. Try a longer, more specific passage.",
+      "card": "Card {{n}}",
+      "remove": "Remove this card",
+      "hint": "Use “question :: answer”, or wrap the word to remember in {{l}} {{r}}; cards in the wrong format (outlined in red) aren’t added.",
+      "cancel": "Cancel",
+      "save": "Add to note ({{count}})",
+      "saved": "Added {{count}} cards below the selected paragraph",
+      "savedToNote": "Added {{count}} cards to the reading note for “{{title}}”"
+    },
+    "howtoButton": "How to make cards"
   },
   "books": {
     "title": "Bookshelf",

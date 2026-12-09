@@ -8,7 +8,7 @@ import {
 } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { ArrowLeft, BookOpen, Brain, CircleCheck, Flame, GraduationCap, Layers, Target } from 'lucide-react'
+import { ArrowLeft, BookOpen, Brain, CircleCheck, CircleHelp, Flame, GraduationCap, Layers, Target } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { openBookLink } from '../book-notes'
 import { useHost } from '../host-context'
@@ -223,7 +223,7 @@ const BRACES = { l: '{{', r: '}}' }
 function HowTo() {
   const t = useT()
   return (
-    <section className="flex flex-col gap-3 rounded-lg border bg-card p-5" data-testid="review-howto">
+    <section id="review-howto" className="flex flex-col gap-3 rounded-lg border bg-card p-5" data-testid="review-howto">
       <h2 className="text-sm font-medium">{t('review.howto.title')}</h2>
       <ul className="flex flex-col gap-3 text-sm">
         {(['qa', 'cloze', 'excerpt'] as const).map((k) => (
@@ -233,6 +233,7 @@ function HowTo() {
           </li>
         ))}
       </ul>
+      <p className="text-sm">{t('review.howto.ai')}</p>
       <p className="text-xs text-muted-foreground">{t('review.howto.slash')}</p>
     </section>
   )
@@ -454,6 +455,12 @@ export function ReviewPage() {
             <h1 className="text-2xl font-semibold">{t('review.title')}</h1>
             {progress.localOnly && <p className="text-xs text-muted-foreground" data-testid="review-local-only">{t('review.localOnly')}</p>}
           </div>
+          {summary && summary.total > 0 && (
+            <Button variant="ghost" size="lg" onClick={() => document.getElementById('review-howto')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} data-testid="review-howto-button">
+              <CircleHelp />
+              {t('review.howtoButton')}
+            </Button>
+          )}
           {summary && summary.total > 0 && (
             <Button size="lg" disabled={queue.length === 0} onClick={() => start(queue)} data-testid="review-start">
               {queue.length ? t('review.start', { count: queue.length }) : t('review.nothingDue')}

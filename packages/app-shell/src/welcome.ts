@@ -27,6 +27,14 @@ const ZH = `這篇介紹 share-doc 的基本用法。看完可以刪掉；之後
 - [ ] 勾一下這個待辦
 - [ ] 打 \`/\` 插入一個表格
 
+## 複習
+
+把要記的東西寫成卡片，側欄底部的**複習**（畢業帽圖示）會在快忘記的時候拿出來考你。
+
+- 問答卡片：一行寫 \`問題 :: 答案\`（\`::\` 兩邊要有空白）。
+- 挖空卡片：用 \`{{ }}\` 把要記的詞包起來，例如 \`台灣最高的山是{{玉山}}\`。
+- 打 \`/\` 選「問答卡片」「挖空卡片」也可以；設定 AI 之後，選取一段文字，工具列的最後一個按鈕可以請 AI 幫你出題。
+
 ## 顯示模式
 
 右上角可以切換**原始碼**、**混合**、**分割**、**預覽**；Ctrl+E 在編輯和預覽之間切換。
@@ -60,6 +68,14 @@ const EN = `This page walks you through share-doc. Delete it when you are done; 
 
 - [ ] Tick this to-do
 - [ ] Type \`/\` and insert a table
+
+## Review
+
+Write what you want to remember as cards; **Review** at the bottom of the sidebar (the graduation cap) quizzes you just before you would forget.
+
+- Q&A card: a line like \`question :: answer\` (with spaces around \`::\`).
+- Cloze card: wrap the word to remember in \`{{ }}\`, e.g. \`The highest mountain in Taiwan is {{Yushan}}\`.
+- You can also type \`/\` and pick "Flashcard" or "Cloze"; once AI is set up, select some text and use the last toolbar button to have AI write the cards.
 
 ## Display modes
 

@@ -33,6 +33,8 @@ export interface LayoutToolbarLabels {
   format?: FormatToolbarLabels
   /** 留言按鈕：`run` 收到選取的範圍。 */
   comment?: { label: string; run: (view: EditorView, from: number, to: number) => void }
+  /** 「用 AI 出成複習卡片」按鈕：`run` 收到選取的範圍。 */
+  cards?: { label: string; run: (view: EditorView, from: number, to: number) => void }
 }
 
 const ICONS: Record<string, string> = {
@@ -49,6 +51,7 @@ const ICONS: Record<string, string> = {
   highlight: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
   color: '<path d="m4 20 6-16h4l6 16"/><path d="M7 14h10"/>',
   clear: '<path d="M4 7V4h16v3"/><path d="M5 20h6"/><path d="M13 4 8 20"/><path d="m15 15 5 5"/><path d="m20 15-5 5"/>',
+  cards: '<rect width="18" height="14" x="3" y="5" rx="2"/><path d="M7 10h4"/><path d="M7 14h10"/>',
   comment: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/>',
 }
 
@@ -67,7 +70,7 @@ function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | 
   const sel = state.selection.main
   if (sel.empty || state.readOnly || !state.field(focusField, false)) return null
   const count = blocksInRange(state, sel.from, sel.to).length
-  if (!count && !labels.format && !labels.comment) return null
+  if (!count && !labels.format && !labels.comment && !labels.cards) return null
   return {
     pos: sel.head,
     above: sel.head === sel.from,
@@ -108,8 +111,16 @@ function tooltipFor(state: EditorState, labels: LayoutToolbarLabels): Tooltip | 
           return true
         })
       }
+      if (labels.cards) {
+        const { cards } = labels
+        button('cards', cards.label, () => {
+          const { from, to } = view.state.selection.main
+          cards.run(view, from, to)
+          return true
+        })
+      }
       if (!count) return { dom }
-      if (labels.format || comment) {
+      if (labels.format || comment || labels.cards) {
         const sep = document.createElement('span')
         sep.className = 'cm-sd-toolbar-sep'
         dom.appendChild(sep)

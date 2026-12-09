@@ -27,6 +27,7 @@ import { FIND_PAGE } from './find'
 import { TASKS_PAGE } from './tasks'
 import { REVIEW_PAGE } from './review'
 import { ReviewPage } from './components/ReviewPage'
+import { CardsDialog } from './components/CardsDialog'
 import { bookIdOf, BOOKS_PAGE, bookTitle, isSpecialPage, useBooks } from './books'
 import { LinkMaintenance } from './link-maintenance'
 import { usePresenceUserSync } from './presence'
@@ -408,6 +409,7 @@ function Shell({ ext }: { ext: AppExtensions }) {
         <SearchDialog />
         <CommandPalette />
         <ShortcutsDialog />
+        <CardsDialog />
         <PageCommands />
         <GlobalCommands />
         <WelcomeSeeder />

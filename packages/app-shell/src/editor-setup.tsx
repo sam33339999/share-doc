@@ -3,6 +3,8 @@
 // 編輯器 = 顯示方式（原始碼 / 混合）+ 編輯功能。編輯功能（`/` 選單、`[[` 自動完成、貼上檔案、選取後的格式、留言和版面工具列、格式快捷鍵、
 // 留言的標示和 Ctrl+Alt+M、指令面板要用的「最後有焦點的編輯器」）
 // 跟顯示方式無關，全部放在 `editing` 一份清單；加新的編輯功能時加在那裡，所有模式就都有，不會只做到其中一個。
+import { cardsMarkdown } from './ai/cards'
+import { draftCards } from './components/CardsDialog'
 import type { Extension } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
 import {
@@ -64,6 +66,21 @@ function useToolbar() {
           clear: t('format.clear'),
         },
         comment: { label: t('comments.add'), run: (view, from, to) => void startCommentFromView(view, from, to) },
+        // 用 AI 把選取的文字出成複習卡片：確定之後加在選取的那一段下面（一張一個清單項目）
+        cards: {
+          label: t('review.ai.fromSelection'),
+          run: (view, from, to) =>
+            draftCards({
+              text: view.state.sliceDoc(from, to),
+              save: (cards) => {
+                if (!view.dom.isConnected) throw new Error(t('ai.chat.noEditor'))
+                const line = view.state.doc.lineAt(Math.min(view.state.selection.main.to, view.state.doc.length))
+                const next = line.number < view.state.doc.lines ? view.state.doc.line(line.number + 1).text : ''
+                view.dispatch({ changes: { from: line.to, insert: `\n\n${cardsMarkdown(cards)}${next.trim() ? '\n' : ''}` } })
+                return t('review.ai.saved', { count: cards.length })
+              },
+            }),
+        },
       }),
     [t],
   )

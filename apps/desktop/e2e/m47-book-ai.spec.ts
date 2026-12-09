@@ -26,12 +26,18 @@ const read = (req: IncomingMessage) =>
 
 test.beforeAll(async () => {
   server = createServer(async (req, res) => {
-    const body = JSON.parse((await read(req)) || '{}') as { messages?: { role: string; content: unknown }[] }
+    const body = JSON.parse((await read(req)) || '{}') as { stream?: boolean; messages?: { role: string; content: unknown }[] }
     const text = (role: string) => {
       const m = body.messages?.findLast((x) => x.role === role)?.content
       return typeof m === 'string' ? m : JSON.stringify(m ?? '')
     }
     seen.push({ system: text('system'), user: text('user') })
+    // 不是串流的請求（用 AI 出卡片）：回兩張卡片
+    if (!body.stream) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ choices: [{ message: { content: '這本書的主角 :: 測試員\n故事發生在{{實驗室}}' } }] }))
+      return
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: '這一段在講開頭。' } }] })}\n\ndata: [DONE]\n\n`)
   })
@@ -193,6 +199,27 @@ test('EPUB：摘錄到讀書筆記（第一次自動建一篇），筆記裡的�
   await editor(page).getByText('測試之書 · 第三章　結尾').click({ modifiers: ['ControlOrMeta'] })
   doc = await frameOf(page, 2)
   await expect(doc.locator('h1')).toHaveText('結尾')
+})
+
+test('EPUB：選取文字用 AI 出卡片，確定後加到讀書筆記，複習頁找得到', async () => {
+  const { page } = s
+  await setUpAi(page)
+  await addAndOpen(page, epub())
+  await page.getByTestId('book-toc').click()
+  await page.getByTestId('book-toc-item').nth(2).click()
+  const doc = await frameOf(page, 1)
+  await expect(doc.locator('#part')).toBeInViewport()
+  await selectAcross(doc.locator('#part'))
+  await page.getByTestId('book-selection-bar').getByTestId('book-cards').click()
+  const dlg = page.getByTestId('cards-dialog')
+  await expect(dlg.getByTestId('cards-input')).toHaveCount(2)
+  // 送出去的是選取的那段，當成資料
+  expect(seen.at(-1)!.user).toContain('<material>')
+  await dlg.getByTestId('cards-save').click()
+  await expect(page.getByText('加了 2 張卡片到「測試之書」的讀書筆記')).toBeVisible()
+  await expect(treeItem(page, '測試之書')).toBeVisible()
+  await page.getByTestId('open-review').click()
+  await expect(page.getByTestId('review-kinds')).toHaveText('問答 1 · 挖空 1 · 摘錄 0')
 })
 
 test('PDF：選取文字問 AI（附這一頁和前後幾頁）、摘錄附頁碼，連結回到那一頁', async () => {
