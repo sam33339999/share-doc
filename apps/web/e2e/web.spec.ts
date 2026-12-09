@@ -138,3 +138,20 @@ test('版本歷史：存在 IndexedDB，重新整理後還在，可以還原', a
   await expect(items).toHaveCount(2)
   await expect(items.first()).toHaveAttribute('data-kind', 'restore')
 })
+
+test('書架只有桌面版有：Web 版沒有入口，網址寫了書架也不顯示', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('workspace-name')).toHaveText('我的工作區')
+  await expect(page.getByTestId('open-my-tasks')).toBeVisible()
+  await expect(page.getByTestId('open-books')).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.getByTestId('palette-input').fill('書架')
+  await expect(page.getByTestId('palette-item').filter({ hasText: '打開書架' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await page.evaluate(() => (location.hash = `${location.hash.split('/').slice(0, 2).join('/')}/${encodeURIComponent(':books')}`))
+  await expect(page.getByTestId('books-page')).toHaveCount(0)
+  await page.evaluate(() => (location.hash = `${location.hash.split('/').slice(0, 2).join('/')}/${encodeURIComponent(`:book:${'0'.repeat(64)}`)}`))
+  await expect(page.getByTestId('book-missing')).toHaveCount(0)
+  await expect(page.getByTestId('book-reader')).toHaveCount(0)
+})

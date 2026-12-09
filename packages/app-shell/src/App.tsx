@@ -25,6 +25,7 @@ import { initNavHistory, syncNavHistory, writeHistory, type HistoryEntry } from 
 import { useNav } from './stores'
 import { FIND_PAGE } from './find'
 import { TASKS_PAGE } from './tasks'
+import { bookIdOf, BOOKS_PAGE, bookTitle, isSpecialPage, useBooks } from './books'
 import { LinkMaintenance } from './link-maintenance'
 import { usePresenceUserSync } from './presence'
 import { useTheme } from './theme'
@@ -33,6 +34,9 @@ import { useWorkspace, WorkspaceProvider } from './workspace-context'
 
 // Database（TanStack Table、dnd-kit…）只有打開資料庫時才載入，不放進主 bundle。
 const DatabasePage = lazy(() => import('./components/DatabasePage').then((m) => ({ default: m.DatabasePage })))
+// 書架和閱讀器（EPUB 的解析）只有打開時才載入。
+const BooksPage = lazy(() => import('./components/Books').then((m) => ({ default: m.BooksPage })))
+const BookReader = lazy(() => import('./components/Books').then((m) => ({ default: m.BookReader })))
 
 const LAST_WS_KEY = 'sd:last-workspace'
 const lastDocKey = (ws: string) => `sd:last-doc:${ws}`
@@ -53,15 +57,20 @@ function Loading() {
 
 function MainPane({ ext }: { ext: AppExtensions }) {
   const t = useT()
+  const { host } = useHost()
   const { tree, info } = useWorkspace()
   const { current, open } = useNav()
+  // 書架、書：只有桌面版有（書存在這台電腦，見 books.ts）
+  const desktop = host.platform === 'desktop'
+  const bookId = desktop ? bookIdOf(current) : null
+  const book = useBooks((s) => (bookId ? s.books?.find((b) => b.id === bookId) : undefined))
 
   // 記住每個 workspace 最後開啟的文件
   useEffect(() => {
     if (current === null) {
       const last = localStorage.getItem(lastDocKey(info.id))
       if (last && tree.has(last)) open(last)
-    } else if (current !== TASKS_PAGE && current !== FIND_PAGE) {
+    } else if (!isSpecialPage(current)) {
       localStorage.setItem(lastDocKey(info.id), current)
       pushRecent(info.id, current)
     }
@@ -69,12 +78,21 @@ function MainPane({ ext }: { ext: AppExtensions }) {
 
   const node = current ? tree.get(current) : undefined
   // 視窗標題（桌面版開好幾個視窗時分得出來）
-  const title = current === TASKS_PAGE ? t('tasks.title') : current === FIND_PAGE ? t('find.title') : node && node.kind !== 'folder' ? node.title || t('note.titlePlaceholder') : null
+  const title =
+    current === TASKS_PAGE ? t('tasks.title')
+    : current === FIND_PAGE ? t('find.title')
+    : bookId ? (book ? bookTitle(book) : t('books.title'))
+    : desktop && current === BOOKS_PAGE ? t('books.title')
+    : node && node.kind !== 'folder' ? node.title || t('note.titlePlaceholder')
+    : null
   useEffect(() => {
     document.title = title ? `${title} - share-doc` : 'share-doc'
   }, [title])
   if (current === TASKS_PAGE) return <MyTasksPage />
   if (current === FIND_PAGE) return <FindPage />
+  if (bookId || (desktop && current === BOOKS_PAGE)) {
+    return <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">{t('app.loading')}</div>}>{bookId ? <BookReader key={bookId} id={bookId} /> : <BooksPage />}</Suspense>
+  }
   if (!node || node.kind === 'folder') {
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t('note.nothingOpen')}</div>
   }

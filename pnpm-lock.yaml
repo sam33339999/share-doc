@@ -686,6 +686,9 @@ importers:
       '@share-doc/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       lucide-react:
         specifier: ^1.83.0
         version: 1.83.0(@types/react@19.3.3)(react@19.3.1)

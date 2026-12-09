@@ -2,7 +2,7 @@ import { useT } from '@share-doc/i18n'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
-import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, ListTodo, MessageCircleQuestionMark, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, Keyboard, LibraryBig, ListTodo, MessageCircleQuestionMark, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useCommand } from '../commands'
 import { canGoBack, canGoForward, goBack, goForward, useNavHistory } from '../nav-history'
@@ -11,6 +11,8 @@ import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
 import { openFind } from '../find'
 import { TASKS_PAGE } from '../tasks'
+import { BOOKS_PAGE } from '../books'
+import { useHost } from '../host-context'
 import { useWorkspace } from '../workspace-context'
 import { openPalette } from './CommandPalette'
 import { LabelFilterBar, LabelNotes, useActiveLabel } from './LabelFilter'
@@ -128,6 +130,7 @@ function ResizeHandle() {
 
 export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactNode }) {
   const t = useT()
+  const { host } = useHost()
   const create = useCreateNode()
   const setSwitcherOpen = useNav((s) => s.setSwitcherOpen)
   const setSearchOpen = useNav((s) => s.setSearchOpen)
@@ -145,6 +148,9 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   useCommand('back', canGoBack(hist) && (() => goBack()))
   useCommand('forward', canGoForward(hist) && (() => goForward()))
   useCommand('myTasks', () => openPage(TASKS_PAGE))
+  // 書架只有桌面版有（書存在這台電腦）
+  const hasBooks = host.platform === 'desktop'
+  useCommand('books', hasBooks && (() => openPage(BOOKS_PAGE)))
   useCommand('findPage', () => openFind())
   useCommand('newNote', !readOnly && (() => create('note')))
   useCommand('newDatabase', !readOnly && (() => create('database')))
@@ -182,6 +188,11 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <IconButton label={t('tasks.title')} onClick={() => openPage(TASKS_PAGE)} testId="open-my-tasks" side="right">
           <ListTodo />
         </IconButton>
+        {hasBooks && (
+          <IconButton label={t('books.title')} onClick={() => openPage(BOOKS_PAGE)} testId="open-books" side="right">
+            <LibraryBig />
+          </IconButton>
+        )}
         <div className="flex-1" />
         <IconButton label={paletteLabel} onClick={() => openPalette()} testId="open-palette" side="right">
           <Command />
@@ -244,6 +255,12 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
       <div className="flex flex-wrap items-center gap-1 border-t p-2">
         <SettingsButton />
         <NotificationsButton />
+        {/* 書架放在底部：頂端那排在預設寬度已經排滿了 */}
+        {hasBooks && (
+          <IconButton label={t('books.title')} onClick={() => openPage(BOOKS_PAGE)} testId="open-books">
+            <LibraryBig />
+          </IconButton>
+        )}
         <IconButton label={paletteLabel} onClick={() => openPalette()} testId="open-palette">
           <Command />
         </IconButton>

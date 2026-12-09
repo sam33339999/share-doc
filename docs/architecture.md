@@ -168,6 +168,33 @@
     搜尋只索引入口；版本歷史只記入口的原始碼，舊版本搭配的是現在的檔案。
   - 匯出：`<標題>.site/` 整包（manifest 第 6 版，節點的 `site`：`dir`、`entry`、`files`）。MCP：`read_page` 列出檔案，`read_page_file` 讀文字檔。
 
+### 3.7 電子書（只有桌面版，2026-12-09）
+
+為了「在同一個視窗裡讀書、問 AI、記筆記」，不是檔案庫：書不是工作區的一部分。
+
+- **書只存在這台裝置**：renderer 的 IndexedDB `sd-books`（`packages/app-shell/src/books.ts`），跟 AI 對話一樣不進工作區、
+  不同步到 Relay、不匯出、MCP 讀不到。所以同步協定、blob 回收、E2EE、匯出格式都不用動，Relay 也不會存到別人有版權的書。
+  書目資料（`books`：書名、作者、封面、讀到哪）和檔案本體（`files`）分開存，列書架時不用讀檔案。書架不分工作區。
+- **書的 ID 是檔案內容的 SHA-256**：同一個檔案加兩次只有一本；在另一台電腦加同一個檔案，ID 一樣
+  （之後筆記連回書裡的位置靠它認書，那台電腦沒有這本書時顯示「這本書不在這台裝置上」）。
+- **頁面**：`:books`（書架）、`:book:<ID>`（閱讀頁），跟 `:tasks`、`:find` 一樣是特殊頁面（`isSpecialPage`），不是檔案樹的節點。
+  Web 版沒有入口，這兩個路由也不顯示（`host.platform === 'desktop'`）。
+- **EPUB**（`packages/media/src/epub.ts`）：整個檔案留在記憶體，要哪個檔才用 fflate 解哪個；讀 OPF（書名、作者、章節順序、封面）
+  和目錄（EPUB 3 的 nav，沒有就用 NCX）。有 DRM 的（`META-INF/encryption.xml` 裡有字型混淆以外的加密）直接說打不開。
+- **章節怎麼顯示**：一次一章，放在 `<iframe sandbox="allow-same-origin" srcdoc>`（沒有 `allow-scripts`，書裡的腳本跑不了）裡上下捲動。
+  - 章節是 XHTML，照 XML 解析再搬進 HTML 文件序列化（HTML 解析器會把 `<title/>`、`<a id="x"/>` 讀錯）。
+  - `<script>`、`<iframe>`、`on*` 屬性拿掉；圖片換成 `blob:`、樣式表（含 `@import`）整份貼進 `<style>`、
+    字型換成 `data:`（App 的 CSP 的 font-src 沒有 `blob:`；超過 1.5 MB 的字型不放）。
+  - 章節自己帶一份 CSP（`default-src 'none'`，只開 `blob:`／`data:` 的圖片和字型）：書裡寫的外部資源一律不連出去。
+  - 同源，所以外面讀得到它的 DOM：記捲動位置、攔連結（書裡的連結換章，`http(s)` 交給系統瀏覽器；框架本身不會被導覽走，
+    main process 的 `will-frame-navigate` 也會擋）、把按鍵轉一份給 App（不然焦點在書裡時 Ctrl+K 這些沒反應）。
+  - 閱讀器的樣式接在書的樣式後面：字體大小（`html` 的 `font-size`，70–220%，記在這台裝置）、欄寬、跟著 App 的深淺色
+    （深色時蓋掉書自己指定的文字和背景顏色）。直排的書先一律橫排顯示。
+- **讀到哪**：第幾章 + 那一章捲到多少（0–1），捲動停下半秒、換章、離開時寫回 `books`；整本的進度 =（章 + 比例）／章數。
+
+還沒做的（順序見 roadmap）：PDF、選文字／截圖問 AI、標示後截圖存進筆記（標示不留在書上，直接變成圖）、摘錄和筆記連回書裡的位置；
+直排、分頁（現在是整章捲動）、書內搜尋。
+
 ## 4. 本地儲存
 
 | 平台 | 儲存 |
