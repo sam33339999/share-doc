@@ -110,3 +110,24 @@ test('筆記的標籤：建立、貼上、拿掉；每個模式都看得到；�
   await s.page.getByTestId('open-settings').click()
   await expect(s.page.getByTestId('settings-dialog').getByTestId('labels-description').first()).toHaveValue('公司的會議和專案')
 })
+
+test('標題比側欄寬時，標籤的色點還是留在側欄裡（那一列的最右邊）', async () => {
+  const { page } = s
+  const long = '一個非常非常長的標題 Runtime Qwen4-35B-A3B-Jetson-AGX-Orin-64GB 部署筆記'
+  await createNote(page, long)
+  await page.getByTestId('note-labels').getByTestId('note-label-add').click()
+  const query = page.getByTestId('note-label-menu').getByTestId('note-label-query')
+  await query.fill('工作')
+  await query.press('Enter')
+  await page.keyboard.press('Escape')
+
+  const row = page.locator('[data-testid="tree-item"]').filter({ hasText: long })
+  const dots = row.getByTestId('tree-label-dots')
+  await expect(dots).toBeVisible()
+  const side = (await page.locator('[data-region="sidebar"]').boundingBox())!
+  const box = (await dots.boundingBox())!
+  const title = (await row.locator('.sd-tree-title').boundingBox())!
+  // 色點整個在側欄裡，而且在標題的右邊（標題讓出位置、被截成「…」）
+  expect(box.x + box.width).toBeLessThanOrEqual(side.x + side.width)
+  expect(box.x).toBeGreaterThanOrEqual(title.x + title.width)
+})

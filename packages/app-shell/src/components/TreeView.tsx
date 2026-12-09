@@ -231,7 +231,7 @@ const TreeItem = memo(function TreeItem({ node, depth }: { node: TreeNode; depth
             {isRenaming ? (
               <RenameInput node={node} onDone={() => setRenaming(null)} />
             ) : (
-              <span className={cn('sd-tree-title truncate', !node.title && 'text-muted-foreground')}>{label}</span>
+              <span className={cn('sd-tree-title truncate', !node.title && 'text-muted-foreground')} title={label}>{label}</span>
             )}
             {!isFolder && !isRenaming && <LabelDots id={node.id} />}
           </div>

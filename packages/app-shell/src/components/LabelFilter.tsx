@@ -98,7 +98,7 @@ export function LabelNotes({ labelId, name }: { labelId: string; name: string })
             data-node-id={n.id}
           >
             <FileText className="size-4 shrink-0 text-muted-foreground" />
-            <span className={cn('truncate', !n.title && 'text-muted-foreground')}>{n.title || t('note.titlePlaceholder')}</span>
+            <span className={cn('truncate', !n.title && 'text-muted-foreground')} title={n.title || t('note.titlePlaceholder')}>{n.title || t('note.titlePlaceholder')}</span>
           </button>
         </li>
       ))}

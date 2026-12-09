@@ -26,6 +26,16 @@ test('側欄可以收起、展開、拖曳調整寬度，重開 App 後還記得
     await expect(bar).toHaveAttribute('data-collapsed', 'false')
     const before = await width(bar)
 
+    // 標題比側欄寬：這一列不會超出側欄，尾巴變成「…」，游標停上去看得到完整的標題
+    const long = '一個非常非常長的標題 Runtime Qwen4-35B-A3B-Jetson-AGX-Orin-64GB 部署筆記'
+    await createNote(page, long)
+    const title = treeItem(page, long).locator('.sd-tree-title')
+    await expect(title).toHaveAttribute('title', long)
+    const barBox = (await bar.boundingBox())!
+    const rowBox = (await treeItem(page, long).boundingBox())!
+    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(barBox.x + barBox.width)
+    expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+
     // 拖曳右邊的把手：變寬
     const handle = page.getByTestId('sidebar-resize')
     const h = (await handle.boundingBox())!
