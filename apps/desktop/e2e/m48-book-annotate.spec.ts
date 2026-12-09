@@ -254,3 +254,59 @@ test('PDF：只擷取框起來的範圍，拿去問 AI（圖片附在問題裡�
   await page.getByTestId('mode-source').click()
   expect(await editor(page).innerText()).toMatch(/!\[Test PDF · 第 4 頁\]\(blob:[0-9a-f]{64}\)\s+> Page 4 text of the test book\n>\n> — \[Test PDF · 第 4 頁\]\(book:[0-9a-f]{40}#i=3&f=0\.\d{3}\)/)
 })
+
+const GREEN: [number, number, number] = [0x21, 0xc4, 0x5e]
+
+test('PDF：AI 面板的相機按鈕附上目前的畫面；沒有文字的頁面（掃描版）問 AI 會自動附上畫面，有文字的頁面不會', async () => {
+  const { page } = s
+  // 夠寬：AI 面板開著的時候閱讀區還看得到
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1280, 820))
+  await setUpAi(page)
+  await addAndOpen(page, { name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfBytes({ pages: 8, noTextPages: [5, 6, 7, 8] })) })
+  await expect(page.getByTestId('pdf-scroller')).toHaveAttribute('data-ready', 'true')
+  await page.getByTestId('ai-button').click()
+  const panel = page.getByTestId('ai-panel')
+  await expect(panel).toHaveAttribute('data-tab', 'page')
+  const input = panel.getByTestId('ai-input')
+  let asked = 0
+  const ask = async (q: string) => {
+    await input.fill(q)
+    await input.press('Enter')
+    await expect.poll(() => seen.length).toBe(++asked)
+    await expect(panel.getByTestId('ai-turn')).toHaveCount(asked * 2)
+    await expect(panel.getByTestId('ai-turn').last()).toContainText('圈起來的是標題。')
+  }
+  const imageOf = (parts: Part[]) => parts.find((p) => p.type === 'image_url')?.image_url?.url
+
+  // 有文字的頁面：只送文字
+  await ask('這一頁在講什麼？')
+  expect(seen).toHaveLength(1)
+  expect(imageOf(seen[0]!)).toBeUndefined()
+
+  // 相機按鈕：整個閱讀區變成一張圖放進輸入框
+  const view = await boxOf(page.getByTestId('book-view'))
+  expect(view.width).toBeGreaterThan(200)
+  await panel.getByTestId('ai-view-capture').click()
+  const draft = panel.getByTestId('ai-image-draft')
+  await expect(draft).toHaveCount(1)
+  const scale = await page.evaluate(() => devicePixelRatio)
+  const shot = await inspect(draft.locator('img'), GREEN)
+  expect(shot.width).toBe(Math.round(view.width * scale))
+  expect(shot.height).toBe(Math.round(view.height * scale))
+  await ask('圖裡有什麼？')
+  expect(seen).toHaveLength(2)
+  expect(imageOf(seen[1]!)).toMatch(/^data:image\//)
+  await expect(draft).toHaveCount(0)
+
+  // 沒有文字的頁面：沒按任何按鈕，送出時自動附上畫面（看得到那一頁的色塊）
+  await page.getByTestId('pdf-page-input').fill('7')
+  await page.getByTestId('pdf-page-input').press('Enter')
+  await expect(page.locator('[data-testid="pdf-page"][data-page="7"]')).toBeInViewport()
+  await expect(page.locator('[data-testid="pdf-page"][data-page="7"] > div')).toHaveAttribute('data-rendered', /./)
+  await ask('這一頁畫了什麼？')
+  expect(seen).toHaveLength(3)
+  expect(imageOf(seen[2]!)).toMatch(/^data:image\//)
+  const sent = panel.getByTestId('ai-turn-image').last()
+  await expect(sent).toBeVisible()
+  expect((await inspect(sent, GREEN)).hits).toBeGreaterThan(500)
+})

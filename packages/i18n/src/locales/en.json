@@ -1175,6 +1175,8 @@
       "image": "Image",
       "imageTitle": "Image",
       "imageAdd": "Attach images (you can also paste or drop them)",
+      "viewAdd": "Attach the current view: add what the book shows right now as an image (figures, formulas, scanned pages)",
+      "viewHidden": "The reading area is too narrow to capture. Widen the window and try again",
       "imageRemove": "Remove image",
       "imageDrop": "Drop to attach images",
       "imageOnly": "Only images can be attached",

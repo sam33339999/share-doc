@@ -1,7 +1,7 @@
 import { createNode, readTree, trashNode } from '@share-doc/model'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
-import { captureMarkdown, ensureBookNote, excerptMarkdown, formatBookLink, isBookLink, parseBookLink, positionToRow, rowToPosition, tidySelection } from '../src/book-notes'
+import { captureMarkdown, ensureBookNote, excerptMarkdown, formatBookLink, isBookLink, parseBookLink, positionToRow, rowToPosition, tidySelection, useReader, viewWhenNoText } from '../src/book-notes'
 import type { BookMeta } from '../src/books'
 
 const ID = 'ab12'.repeat(16)
@@ -110,5 +110,31 @@ describe('ensureBookNote', () => {
     expect(other.created).toBe(true)
     expect(other.id).not.toBe(a.id)
     expect([...store.keys()].sort()).toEqual([`sd:book-note:w:${ID}`, `sd:book-note:w:${'cd34'.repeat(16)}`])
+  })
+})
+
+describe('viewWhenNoText：正在看的那一頁沒有文字才自動附上畫面', () => {
+  const shot = new Blob(['png'], { type: 'image/png' })
+  const open = (part: { text: string; noTextHere?: boolean }, capture: (() => Promise<Blob | null>) | null = async () => shot) =>
+    useReader.setState({ current: { bookId: ID, title: '書', read: async () => ({ label: '第 1 頁', ...part }) }, capture })
+
+  it('有文字不附；整段沒有文字、或只有這一頁沒有文字就附', async () => {
+    open({ text: '第一頁的字' })
+    expect(await viewWhenNoText()).toBeNull()
+    open({ text: '' })
+    expect(await viewWhenNoText()).toBe(shot)
+    open({ text: '[Page 1]\n前一頁的字', noTextHere: true })
+    expect(await viewWhenNoText()).toBe(shot)
+  })
+
+  it('不能擷取（Web 版）、閱讀區看不見、擷取失敗、沒有開書：不附，照樣可以送出', async () => {
+    open({ text: '' }, null)
+    expect(await viewWhenNoText()).toBeNull()
+    open({ text: '' }, async () => null)
+    expect(await viewWhenNoText()).toBeNull()
+    open({ text: '' }, async () => Promise.reject(new Error('boom')))
+    expect(await viewWhenNoText()).toBeNull()
+    useReader.setState({ current: null, capture: async () => shot })
+    expect(await viewWhenNoText()).toBeNull()
   })
 })

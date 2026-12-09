@@ -4,6 +4,8 @@ export interface PdfFixtureOptions {
   title?: string
   /** 不要目錄。 */
   noOutline?: boolean
+  /** 這幾頁（從 1 算）沒有文字，只畫一個色塊：掃描版、整頁是圖的樣子。 */
+  noTextPages?: number[]
 }
 
 export function pdfBytes(opts: PdfFixtureOptions = {}): Uint8Array {
@@ -17,7 +19,7 @@ export function pdfBytes(opts: PdfFixtureOptions = {}): Uint8Array {
   objects.set(1, `<< /Type /Catalog /Pages 2 0 R${opts.noOutline ? '' : ` /Outlines ${outlineId} 0 R`} >>`)
   objects.set(2, `<< /Type /Pages /Kids [${Array.from({ length: pages }, (_v, i) => `${pageId(i)} 0 R`).join(' ')}] /Count ${pages} >>`)
   for (let i = 0; i < pages; i++) {
-    const stream = `BT /F1 18 Tf 40 340 Td (Page ${i + 1} text of the test book) Tj ET`
+    const stream = opts.noTextPages?.includes(i + 1) ? '0.13 0.77 0.37 rg 40 200 220 160 re f' : `BT /F1 18 Tf 40 340 Td (Page ${i + 1} text of the test book) Tj ET`
     objects.set(pageId(i), `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents ${pageId(i) + 1} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`)
     objects.set(pageId(i) + 1, `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`)
   }

@@ -147,6 +147,8 @@ export interface ReadingPart {
   label: string
   /** 沒有文字（掃描版的 PDF）時是空字串。 */
   text: string
+  /** 使用者正在看的那一頁（章）本身沒有文字：掃描頁、整頁是圖。前後幾頁有字時 `text` 不是空的，所以另外記。 */
+  noTextHere?: boolean
 }
 
 export interface OpenReader {
@@ -161,7 +163,25 @@ export const useReader = create<{
   /** 每要求一次加一：AI 對話看到變了就把 `ask` 放進輸入框。 */
   askSeq: number
   ask: { text: string; images: Blob[] }
-}>(() => ({ current: null, askSeq: 0, ask: { text: '', images: [] } }))
+  /** 把閱讀區現在的畫面擷取成 PNG（只有桌面版有）；閱讀區被擠到看不見時是 null。 */
+  capture: (() => Promise<Blob | null>) | null
+}>(() => ({ current: null, askSeq: 0, ask: { text: '', images: [] }, capture: null }))
+
+/**
+ * 正在讀的這一頁沒有文字（掃描版、整頁是圖）時，把目前的畫面擷取下來，問 AI 時自動附上；
+ * 有文字、不能擷取（Web 版、閱讀區看不見）是 null。
+ */
+export async function viewWhenNoText(): Promise<Blob | null> {
+  const { current, capture } = useReader.getState()
+  if (!current || !capture) return null
+  try {
+    const part = await current.read()
+    if (part.text.trim() && !part.noTextHere) return null
+    return await capture()
+  } catch {
+    return null
+  }
+}
 
 /** 把選取的文字（引用的格式）和圖片放進 AI 對話的輸入框，讓使用者接著打問題。 */
 export function askAboutBook(input: { text?: string; images?: Blob[] }) {

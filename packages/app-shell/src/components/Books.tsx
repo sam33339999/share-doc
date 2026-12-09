@@ -34,6 +34,10 @@ const percent = (n: number) => Math.round(n * 100)
 const MIN_VIEW_WIDTH = 160
 /** 截圖存進筆記時，附上的那一塊文字最多幾個字。 */
 const MAX_CAPTURE_TEXT = 2000
+/** 前後幾頁有字、正在看的這一頁沒有時，交給模型的說明。 */
+const NO_PAGE_TEXT = '(This page has no extractable text, for example a scanned page or a full-page figure. A screenshot of what the user sees is attached to their message when one could be taken.)'
+/** 閱讀區比這個還窄（或矮）就不擷取：拍下來也看不出東西。 */
+const MIN_VIEW = 80
 
 function useObjectUrl(blob: Blob | null): string | null {
   const [url, setUrl] = useState<string | null>(null)
@@ -357,7 +361,8 @@ function useBookActions(book: BookMeta) {
       toast.error(t('error.generic', { message: String(e) }))
     }
   }
-  return { ask, askImage, excerpt: readOnly ? null : excerpt, saveCapture: readOnly ? null : saveCapture, capturePage: host.capturePage?.bind(host) ?? null }
+  const capturePage = useMemo(() => host.capturePage?.bind(host) ?? null, [host])
+  return { ask, askImage, excerpt: readOnly ? null : excerpt, saveCapture: readOnly ? null : saveCapture, capturePage }
 }
 
 /** 閱讀器開著的時候登記自己：AI 面板的「頁面」分頁把這本書當成目前的頁面，送出問題時呼叫 `read` 拿正在讀的部分。 */
@@ -404,6 +409,21 @@ function ReaderChrome(p: {
     else await actions.saveCapture?.(shot.image, p.locate(shot.rect))
     setAnnotating(false)
   }
+  // AI 面板的「附上目前畫面」和沒有文字的頁面自動附圖：擷取整個閱讀區（看到什麼就是什麼，畫到一半的標示也在裡面）
+  const view = useRef<HTMLDivElement>(null)
+  const capturePage = actions.capturePage
+  useEffect(() => {
+    if (!capturePage) return
+    const capture = async () => {
+      const box = view.current?.getBoundingClientRect()
+      // 視窗很小的時候 AI 面板會把閱讀區擠到沒有寬度
+      if (!box || box.width < MIN_VIEW || box.height < MIN_VIEW) return null
+      const png = await capturePage({ x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) })
+      return new Blob([png as BlobPart], { type: 'image/png' })
+    }
+    useReader.setState({ capture })
+    return () => useReader.setState((s) => (s.capture === capture ? { capture: null } : {}))
+  }, [capturePage])
   return (
     <div className="flex h-full flex-col" data-region="book-reader" data-testid="book-reader" data-book={p.book.id} data-format={p.book.format}>
       <div className="flex items-center gap-1 border-b px-2 py-1.5">
@@ -468,7 +488,7 @@ function ReaderChrome(p: {
           <AArrowUp />
         </Button>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div ref={view} className="relative min-h-0 flex-1" data-testid="book-view">
         {p.children}
         {annotating && actions.capturePage && <AnnotateLayer capture={actions.capturePage} onDone={onCapture} onCancel={() => setAnnotating(false)} canSave={!!actions.saveCapture} />}
       </div>
@@ -698,7 +718,10 @@ function EpubReader({ book, epub }: { book: BookMeta; epub: Epub }) {
   const chapterLabel = currentItem?.label ?? t('books.section', { n: index + 1 })
   const labelRef = useRef(chapterLabel)
   labelRef.current = chapterLabel
-  useRegisterReader(book, async () => ({ label: chapterLabel, text: chapter?.index === index ? chapter.text : '' }))
+  useRegisterReader(book, async () => {
+    const text = chapter?.index === index ? chapter.text : ''
+    return { label: chapterLabel, text, noTextHere: !text.trim() }
+  })
   /** 畫面上這一塊（視窗座標）裡的文字，和它在這一章的哪裡。 */
   const locate = (rect: DOMRect) => {
     const doc = frame.current?.contentDocument
@@ -922,11 +945,16 @@ function PdfReader({ book, pdf }: { book: BookMeta; pdf: Pdf }) {
     const from = Math.max(0, at - 1)
     const to = Math.min(total - 1, at + 2)
     const parts: string[] = []
+    let noTextHere = false
     for (let i = from; i <= to; i++) {
-      const text = await pdf.text(i).catch(() => '')
+      const text = (await pdf.text(i).catch(() => '')).trim()
+      if (i === at) noTextHere = !text
       if (text) parts.push(`[Page ${i + 1}${i === at ? ' (the page the user is on)' : ''}]\n${text}`)
+      // 前後幾頁有字、這一頁沒有（掃描頁、整頁是圖）：告訴模型這一頁要看圖
+      else if (i === at) parts.push(`[Page ${i + 1} (the page the user is on)]\n${NO_PAGE_TEXT}`)
     }
-    return { label: from === to ? t('books.pageLabel', { n: at + 1 }) : t('books.pagesLabel', { from: from + 1, to: to + 1 }), text: parts.join('\n\n') }
+    const text = parts.length === 1 && noTextHere ? '' : parts.join('\n\n')
+    return { label: from === to ? t('books.pageLabel', { n: at + 1 }) : t('books.pagesLabel', { from: from + 1, to: to + 1 }), text, noTextHere }
   })
 
   /** 畫面上這一塊（視窗座標）裡的文字，和它在第幾頁的哪裡。 */

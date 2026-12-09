@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/compo
 import { Tabs, TabsList, TabsTrigger } from '@share-doc/ui-kit/components/tabs'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { BookOpen, ArrowUp, Check, ChevronDown, Copy, CornerDownLeft, Globe, ImagePlus, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
+import { BookOpen, ArrowUp, Camera, Check, ChevronDown, Copy, CornerDownLeft, Globe, ImagePlus, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
@@ -31,7 +31,7 @@ import { matchShortcut, shortcutText } from '../shortcuts'
 import { useNav } from '../stores'
 import { TASKS_PAGE } from '../tasks'
 import { bookIdOf, bookPage as bookPageId, isSpecialPage } from '../books'
-import { useReader } from '../book-notes'
+import { useReader, viewWhenNoText } from '../book-notes'
 import { useWorkspace } from '../workspace-context'
 import { kindIcon } from './TreeView'
 
@@ -419,15 +419,39 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [turns])
 
-  const send = useCallback(() => {
+  // 書：把閱讀區現在的畫面附上來（圖表、公式、掃描頁這種文字抓不到的）
+  const captureView = useReader((r) => (acceptAsk ? r.capture : null))
+  const [capturing, setCapturing] = useState(false)
+  const attachView = async () => {
+    if (!captureView || capturing) return
+    setCapturing(true)
+    try {
+      const shot = await captureView()
+      if (shot) addFiles([new File([shot], 'screenshot.png', { type: 'image/png' })])
+      else toast.error(t('ai.chat.viewHidden'))
+    } catch (e) {
+      toast.error(t('error.generic', { message: String(e) }))
+    } finally {
+      setCapturing(false)
+    }
+  }
+
+  const send = useCallback(async () => {
     const text = draft.trim()
     if ((!text && !images.length) || preparing || busy || state !== 'ready') return
     setDraft('')
     setImages([])
     for (const i of images) URL.revokeObjectURL(i.url)
     stick.current = true
-    void sendChat(slot, text, { host, target: conn, page: getPage && (() => getPage({ embeds: fullEmbeds ? 'full' : 'auto' })), search, images: images.map(({ blob, mime, width, height }) => ({ blob, mime, width, height })) })
-  }, [draft, images, preparing, busy, state, slot, host, conn, getPage, fullEmbeds, search])
+    const shots: DraftImage[] = images.map(({ blob, mime, width, height }) => ({ blob, mime, width, height }))
+    // 書裡正在看的這一頁沒有文字（掃描版、整頁是圖）、使用者也沒有自己附圖：自動附上目前的畫面，不然模型什麼都看不到
+    if (acceptAsk && !shots.length) {
+      const view = await viewWhenNoText()
+      const auto = view && (await prepareImage(view).catch(() => null))
+      if (auto) shots.push(auto)
+    }
+    void sendChat(slot, text, { host, target: conn, page: getPage && (() => getPage({ embeds: fullEmbeds ? 'full' : 'auto' })), search, images: shots })
+  }, [draft, images, preparing, busy, state, slot, host, conn, getPage, fullEmbeds, search, acceptAsk])
   const canAttach = state !== 'setup'
 
   return (
@@ -544,6 +568,11 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
             <Button size="icon-sm" variant="ghost" className="text-muted-foreground" onClick={() => picker.current?.click()} title={t('ai.chat.imageAdd')} aria-label={t('ai.chat.imageAdd')} data-testid="ai-image-pick">
               <ImagePlus className="size-4" />
             </Button>
+            {captureView && (
+              <Button size="icon-sm" variant="ghost" className="text-muted-foreground" onClick={() => void attachView()} disabled={capturing} title={t('ai.chat.viewAdd')} aria-label={t('ai.chat.viewAdd')} data-testid="ai-view-capture">
+                <Camera className="size-4" />
+              </Button>
+            )}
             <Textarea
               ref={input}
               value={draft}
@@ -562,7 +591,7 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
                 if (e.nativeEvent.isComposing) return
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
-                  send()
+                  void send()
                 } else if (e.key === 'Escape' && busy && id) {
                   // 回答中：Esc 先停止回答，不關掉視窗
                   e.preventDefault()
@@ -576,7 +605,7 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
                 <Square className="size-3.5 fill-current" />
               </Button>
             ) : (
-              <Button size="icon-sm" onClick={send} disabled={(!draft.trim() && !images.length) || preparing > 0 || state !== 'ready'} title={t('ai.chat.send')} aria-label={t('ai.chat.send')} data-testid="ai-send">
+              <Button size="icon-sm" onClick={() => void send()} disabled={(!draft.trim() && !images.length) || preparing > 0 || state !== 'ready'} title={t('ai.chat.send')} aria-label={t('ai.chat.send')} data-testid="ai-send">
                 <ArrowUp className="size-4" />
               </Button>
             )}
@@ -767,7 +796,7 @@ interface OpenPage {
 }
 
 /** 沒有文字的部分（掃描版的 PDF）交給模型的說明。 */
-const NO_BOOK_TEXT = '(This part of the book has no extractable text, for example scanned pages. If the user asks about it, tell them to attach a screenshot of the page with the "Mark & capture" button in the reader.)'
+const NO_BOOK_TEXT = '(This part of the book has no extractable text, for example scanned pages. A screenshot of what the user sees is attached to their message when one could be taken. If there is no image, tell them to attach one with the camera button next to the chat input, or with "Mark & capture" in the reader.)'
 
 /** 目前打開的頁面（資料夾、「我的任務」、沒開頁面時是 null）和讀它內容的函式。 */
 function useCurrentPage() {
