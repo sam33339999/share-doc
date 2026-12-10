@@ -25,6 +25,7 @@ import {
 } from '@share-doc/model'
 import type * as Y from 'yjs'
 import { compactHtml, htmlCard, htmlPart, omittedSummary, type HtmlPart } from './html'
+import { skillInstructions, type Skill } from './skills'
 
 /**
  * 頁面內容最多幾個字元。模型的上下文長度我們不知道（自架的小模型可能只有幾千 tokens），
@@ -515,12 +516,14 @@ export function readEmbedded(page: PageContext | null, input: { title?: unknown;
 /** 網路搜尋工具的名稱。 */
 export const WEB_SEARCH_TOOL = 'web_search'
 
-export function systemPrompt(page: PageContext | null, opts: { search?: { today: string } } = {}): string {
+export function systemPrompt(page: PageContext | null, opts: { search?: { today: string }; skills?: readonly Skill[] } = {}): string {
+  const skills = skillInstructions(opts.skills ?? [])
   const base = [
     'You are the assistant built into share-doc, a collaborative notes app (Markdown notes, HTML pages, databases).',
     'Reply in the language the user writes in. Format replies in Markdown. Be direct: lead with the answer.',
     `${CARD_SYNTAX_NOTE} When asked to make flashcards, write one card per line in this syntax (a plain list, not a table or code block), so the user can insert them into a note and review them.`,
     ...(opts.search ? ['', ...searchInstructions(opts.search.today)] : []),
+    ...(skills.length ? ['', ...skills] : []),
   ]
   if (!page) return base.join('\n')
   return [

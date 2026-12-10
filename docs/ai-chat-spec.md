@@ -225,3 +225,60 @@ interface Attached { page: string; title: string; kind: 'note' | 'html' | 'datab
 - 「2 分鐘內再打開回到剛剛那一段」的時間是先抓的數字（`QUICK_RESUME_MS`）。
 - 列表要不要依日期分組（今天／這週／更早）。對話少的時候沒必要，先不做。
 - 全域對話要不要跨工作區共用一份清單。目前規劃是每個工作區各自一份：附過頁面的對話不該出現在另一個工作區。
+
+## 11. Skill（v0.69，2026-12-11 加的）
+
+Skill 是一包給模型的說明和參考資料，格式跟 Claude Code 等助理用的 Agent Skills 一樣：一個資料夾，裡面有 `SKILL.md`
+（開頭的 frontmatter 有 `name`、`description`，下面是正文），旁邊可以附參考檔案。公開的 skill（GitHub 上的 repo）可以直接裝。
+例子：讀書時問「這段的做法現在還適用嗎」，模型載入裝好的 web 開發 skill，拿裡面的指引跟書上的內容對照。
+
+程式在 `packages/app-shell/src/ai/skills.ts`（工作區的清單在 `packages/model/src/skills.ts`），設定畫面在 `components/SkillsSettings.tsx`。
+
+### 11.1 安裝和存放
+
+- 設定「這台裝置 › AI › Skill」：選 `.zip`、單一個 `SKILL.md`，或選資料夾。選進來的檔案裡每個 `SKILL.md` 所在的資料夾是一個 skill
+  （GitHub 的「Download ZIP」解開後多一層 repo 資料夾、skill 在 `skills/<名稱>/` 底下，都找得到）。只選一個 `.md` 時把它當成 `SKILL.md`。
+- 名稱用 frontmatter 的 `name`（沒有就用資料夾名或檔名），整理成小寫的 ID；同名的再裝一次是更新（檔案整個換掉，開關維持）。
+  沒有 `description` 時用正文的第一個標題或第一行；連這個都沒有就不裝（模型不知道什麼時候用）。
+- 只收文字檔（UTF-8）。圖片、字型之類的二進位檔、超過 1,000,000 字元的檔案略過，畫面上標出略過幾個。
+  一個 skill 最多 2,000 個檔案、總共 20,000,000 字元。
+- 安裝時選放在哪（「安裝到」，記住上次選的，預設這台裝置）：
+  - **這台裝置**：IndexedDB（`sd-ai-skills`：`skills` 一個 skill 一筆，`files` 的 key 是 `[skill, 路徑]`），不同步、不屬於任何工作區。
+    開多個視窗時用 `BroadcastChannel` 通知其他視窗重讀。
+  - **這個工作區（同步）**：清單放在 Workspace Doc 的 `skills`（`id → { name, description, blob, files, skipped, installed }`，
+    讀寫在 `packages/model/src/skills.ts`），內容（正文和附帶的檔案）包成一個 blob（gzip 過的 JSON，`packSkill`／`unpackSkill`）。
+    跟其他內容一樣透過 Relay 同步給這個工作區的成員和自己的其他裝置，加密的工作區一樣加密。只能檢視的成員不能安裝、移除。
+    清單先到、blob 後到：內容還沒下載到的 skill 顯示「同步中」，模型看不到，隔幾秒再試（`useSharedSkillsSync`）。
+  - 這台裝置的 skill 可以按「同步到這個工作區」搬過去（這台裝置的那一份刪掉）。兩邊同名時用這台裝置的那一份。
+- 清理沒人用的 blob 時要認得 skill 的 blob：Rust 端 `crates/core/src/gc.rs` 的 `MAP_ROOTS` 有 `skills`。
+  **Relay 也要是 v0.69 以上**，舊版的 Relay 不認得，會在 30 天後把 skill 的內容當成沒人用的 blob 清掉。
+- 都不進匯出、鏡像資料夾、GitHub 匯出，MCP 讀不到。
+- **要不要用是每台裝置自己的設定**（localStorage `sd:ai-skills`，這台裝置的 skill 的開關記在 skill 上）：
+  - 每個 skill 的開關：關掉的留著但模型看不到。工作區的 skill 關掉只影響這台裝置。
+  - 「暫停所有 skill」：skill 和開關都不動，對話暫時不帶任何 skill。
+  - 兩個都可以在設定裡調，也可以在 AI 面板輸入框下面的「Skill：N 個」點開直接調（`SkillsChip`）。
+
+### 11.2 模型怎麼用（漸進載入）
+
+1. 系統提示只列開著的 skill 的名稱和說明（每個說明最多 1,500 字元，最多列 50 個），放在 `<skills>` 裡。
+2. 請求帶 `use_skill` 工具（參數 `name`）。模型覺得問題屬於某個 skill 時呼叫，拿到 `SKILL.md` 的正文（最多 60,000 字元）
+   和附帶檔案的清單（路徑、大小、Markdown 檔的第一個標題；最多列 400 個）。
+3. 有 skill 附了檔案時多帶 `read_skill_file` 工具（參數 `skill`、`path`、`offset`），一次最多回傳 30,000 字元，長的檔案用 `offset` 接著讀。
+   路徑的大小寫、省略副檔名或前面的資料夾都找得到；找不到時錯誤訊息列出相近的路徑給模型。
+4. 讀到的內容只在那一次回答裡交給模型，不存進對話；回合上只記「用了哪個 skill、讀了哪個檔案」（`ChatTurn.skills`），畫面列出來。
+
+- **App 裡不能執行指令**。很多 skill 是寫給 coding agent 的（「先跑 `npx … search`」）。`use_skill` 的結果後面會加一段 App 的說明：
+  這裡不能跑指令、腳本，skill 要你跑指令查它自己的資料時，改成從檔案清單挑檔案來讀；只對 coding agent 有意義的步驟略過。
+  skill 附的腳本只當成文字存著，模型讀得到、跑不了。
+- 系統提示另外說明：說明裡寫的「每個 … 任務都先執行」在這裡的意思是「使用者問到這個主題時用」，
+  包括檢查內容：使用者問打開的頁面或正在讀的書裡的東西是不是過時、有沒有更好的替代做法，而有 skill 涵蓋這個主題時，載入來對照。
+- 側邊面板、懸浮視窗、頁面對話、讀書時的對話都一樣（都經過 `sendChat`）。「尋找」的直接回答、出複習卡片、建議標籤不用 skill。
+- 生成模型要支援工具呼叫。伺服器不接受工具（帶了工具就失敗、還沒收到任何文字）而且沒開網路搜尋時，不帶工具、系統提示不提 skill 再問一次。
+- 輸入框下面顯示「Skill：N 個」（這次對話會帶的數量；暫停時是「Skill：已暫停」），點開是選單：暫停、個別開關、打開設定。一個 skill 都沒裝時不顯示。
+
+### 11.3 不做的（先）
+
+- 從網址直接安裝（桌面版的 renderer 不能連外，要經過 Host 多一個方法）。現在是下載 zip 再選進來。
+- 跟著帳號走的 skill（所有工作區都有）。現在同步是以工作區為單位，另一個工作區要再裝一次。
+- 執行 skill 附的腳本。
+- 每段對話各自選要用哪些 skill、用 `/名稱` 指定 skill（現在直接在問題裡講名稱，模型就會載入）。

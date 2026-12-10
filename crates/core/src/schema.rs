@@ -2,6 +2,8 @@
 //!
 //! - Workspace Doc（ID = [`WORKSPACE_DOC`]）：`nodes: Y.Map<nodeId, Y.Map>`，存放檔案樹；`people`（人員）、`labels`（標籤，見 `labels` 模組）、
 //!   `classify`（自動分類的設定：`enabled`、`threshold`）。節點上的標籤欄位也見 `labels` 模組。
+//!   `skills`（共用的 AI skill：`id → { name, description, blob, files, skipped, installed }`，`blob` 是內容的 blob ID；
+//!   core 只在清理 blob 時用到，讀寫在 `packages/model/src/skills.ts`）。
 //! - Note Doc（ID = nodeId，或 Database 的 rowId）：`body: Y.Text`、`props: Y.Map`。
 //! - Database Doc（ID = nodeId）：`schema`、`rows`、`views`，見 `db` 模組。
 
@@ -10,6 +12,8 @@ use yrs::{Any, Doc, GetString, Map, MapPrelim, MapRef, Out, ReadTxn, Transact, T
 
 pub const WORKSPACE_DOC: &str = "workspace";
 pub const NODES: &str = "nodes";
+/// Workspace Doc 裡共用的 AI skill 的清單。
+pub const SKILLS: &str = "skills";
 pub const NOTE_BODY: &str = "body";
 pub const NOTE_PROPS: &str = "props";
 

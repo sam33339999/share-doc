@@ -1,4 +1,4 @@
-// 設定「這台裝置 › AI」：生成模型（OpenAI／Anthropic 相容）、決策模型（供應商見 protocols.ts 的 DECISION）、網路搜尋（Exa／Tavily／SearXNG／DeepSeek）的連線。
+// 設定「這台裝置 › AI」：生成模型（OpenAI／Anthropic 相容）、決策模型（供應商見 protocols.ts 的 DECISION）、網路搜尋（Exa／Tavily／SearXNG／DeepSeek）的連線，和 skill（SkillsSettings.tsx）。
 // 設定和 key 都只存在這台裝置；key 交給 Host 保管，介面只知道「授權的來源、有沒有 key」。規格見 docs/settings-and-ai-spec.md §2。
 import { searchSlot, type AiSlot } from '@share-doc/host-api'
 import { useT } from '@share-doc/i18n'
@@ -21,6 +21,7 @@ import { KEY_OPTIONAL, MAX_SEARCH_RESULTS, SEARCH_BASE_URL, SEARCH_ENGINES } fro
 import { defaultGenerative, searchTarget, useAiSettings } from '../ai/settings'
 import { useHost } from '../host-context'
 import { SettingsTabs } from './SettingsTabs'
+import { SkillsPanel } from './SkillsSettings'
 import { sectionDef } from '../settings-nav'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -403,7 +404,7 @@ function SearchPanel() {
 export function AiSettings() {
   return (
     <SettingsTabs tabs={sectionDef('ai').tabs}>
-      {(tab) => (tab === 'generative' ? <GenerativePanel /> : tab === 'decision' ? <DecisionPanel /> : <SearchPanel />)}
+      {(tab) => (tab === 'generative' ? <GenerativePanel /> : tab === 'decision' ? <DecisionPanel /> : tab === 'skills' ? <SkillsPanel /> : <SearchPanel />)}
     </SettingsTabs>
   )
 }

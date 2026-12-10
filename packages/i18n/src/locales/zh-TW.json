@@ -383,7 +383,8 @@
       "labels": "分類",
       "generative": "生成模型",
       "decision": "決策模型",
-      "webSearch": "網路搜尋"
+      "webSearch": "網路搜尋",
+      "skills": "Skill"
     }
   },
   "presence": {
@@ -1307,7 +1308,21 @@
       "imageDrop": "放開就附上圖片",
       "imageOnly": "只能附圖片",
       "imageTooMany": "一則訊息最多附 {{count}} 張圖片",
-      "imageFailed": "讀不了這張圖片：{{name}}"
+      "imageFailed": "讀不了這張圖片：{{name}}",
+      "skillUsing": "正在載入 skill「{{skill}}」…",
+      "skillUsed": "用了 skill「{{skill}}」",
+      "skillFailed": "載入不了 skill「{{skill}}」",
+      "skillReading": "正在讀「{{skill}}」的 {{path}}…",
+      "skillRead": "讀了「{{skill}}」的 {{path}}",
+      "skillReadFailed": "讀不到「{{skill}}」的 {{path}}",
+      "skillsOn": "Skill：{{count}} 個",
+      "skillsOnHint": "這次對話會帶的 skill：{{names}}（模型用得上時會自己載入）。點一下可以暫停或個別開關",
+      "skillsNoneHint": "裝好的 skill 都關掉了。點一下可以打開",
+      "skillsPaused": "Skill：已暫停",
+      "skillsPausedHint": "Skill 暫停中：對話不會帶任何 skill。點一下可以恢復",
+      "skillsPause": "暫停所有 skill",
+      "skillsPauseHint": "skill 留著，下面的開關也不動；只是這台裝置的對話暫時不帶 skill。",
+      "skillsManage": "管理 skill（安裝、移除、同步）…"
     },
     "chats": {
       "title": "AI 對話",
@@ -1340,7 +1355,51 @@
       "testEmpty": "連線成功，但這次沒有搜尋結果。",
       "corsHint": "Web 版從瀏覽器直接連線：搜尋引擎不允許跨來源（CORS）的話會連不上，請改用桌面版或自架的 SearXNG。"
     },
-    "decisionOpenClassify": "到「工作區 › 分類」設定標籤和自動分類"
+    "decisionOpenClassify": "到「工作區 › 分類」設定標籤和自動分類",
+    "skills": {
+      "hint": "Skill 是一包給 AI 的說明和參考資料（一個資料夾裡有 SKILL.md），跟 Claude Code 等助理用的格式一樣。裝好之後，AI 對話遇到相關的問題會自己載入來用，例如讀書時問「這段的做法現在還適用嗎」。生成模型要支援工具呼叫（function calling）。",
+      "storage": "「這台裝置」的 skill 只存在這裡；「這個工作區」的 skill 會跟著 Relay 同步給這個工作區的成員和你的其他裝置（加密的工作區一樣會加密）。要不要用是每台裝置各自決定的：開關和暫停都只影響這台裝置。每次對話會把開著的 skill 的名稱和說明送給模型；skill 的內容只有模型用到時才送。",
+      "install": "安裝（.zip 或 SKILL.md）",
+      "installFolder": "選資料夾",
+      "installing": "安裝中…",
+      "installHint": "GitHub 上的 skill：在 repo 頁面按「Code › Download ZIP」，把下載的 zip 選進來；裡面每個有 SKILL.md 的資料夾會各裝成一個 skill。",
+      "noCommands": "App 裡不能執行指令：skill 附的腳本只會被當成文字讀，需要跑指令的步驟模型會改讀 skill 附帶的檔案。",
+      "empty": "還沒有安裝 skill。",
+      "files": "{{count}} 個檔案",
+      "noFiles": "只有說明",
+      "skipped": "略過 {{count}} 個不是文字的檔案",
+      "enable": "在這台裝置讓 AI 使用「{{name}}」",
+      "remove": "移除",
+      "removeTitle": "移除 skill",
+      "removeConfirm": "要移除「{{name}}」嗎？移除後 AI 對話就用不到它，之後可以再安裝。",
+      "removed": "已移除「{{name}}」",
+      "installed": "已安裝：{{names}}",
+      "notFound": "選的檔案裡找不到 SKILL.md。",
+      "failed": "安裝失敗：{{error}}",
+      "errors": {
+        "unreadable": "{{path}}：不是文字檔，讀不了",
+        "noDescription": "{{path}}：沒有名稱或說明（frontmatter 的 name、description），裝不了"
+      },
+      "target": "安裝到",
+      "targetDevice": "這台裝置",
+      "targetWorkspace": "這個工作區（同步）",
+      "targetHint": {
+        "device": "只有這台裝置用得到，不會同步。",
+        "workspace": "存進這個工作區，同步給所有成員和你的其他裝置。"
+      },
+      "targetReadOnly": "你在這個工作區只能檢視，不能安裝到工作區。",
+      "scope": {
+        "device": "這台裝置",
+        "workspace": "同步"
+      },
+      "share": "同步到這個工作區",
+      "shared": "「{{name}}」已經搬到這個工作區，會同步給其他成員和裝置",
+      "downloading": "「{{name}}」同步中，內容還沒下載到這台裝置…",
+      "pause": "暫停所有 skill",
+      "pauseHint": "skill 留著、開關不動，這台裝置的 AI 對話暫時不帶任何 skill。AI 面板輸入框下面的「Skill」也可以切換。",
+      "removeSharedConfirm": "要從這個工作區移除「{{name}}」嗎？所有成員和你的其他裝置都會用不到它，之後可以再安裝。",
+      "shadowed": "這台裝置也裝了同名的 skill，會用這台裝置的那一份"
+    }
   },
   "classify": {
     "title": "自動分類",

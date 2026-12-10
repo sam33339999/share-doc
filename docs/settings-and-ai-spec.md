@@ -63,6 +63,7 @@
 | 生成模型 | 產生文字（改寫、摘要、問答） | OpenAI 相容、Anthropic 相容的端點 |
 | 決策模型 | 從固定選項裡選一個，附信心值 | Jev |
 | 網路搜尋 | 給 AI 對話的 `web_search` 工具用（見 §2.4） | Exa、Tavily、SearXNG、DeepSeek Search |
+| Skill | 給 AI 對話用的說明和參考資料（`use_skill`、`read_skill_file` 工具；見 docs/ai-chat-spec.md §11） | 不是連線：從 zip、資料夾、`SKILL.md` 安裝，存在這台裝置或這個工作區（同步）；開關、暫停是每台裝置各自的 |
 
 ### 2.1 生成模型
 

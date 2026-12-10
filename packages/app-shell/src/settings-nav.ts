@@ -9,7 +9,7 @@ export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 
 export const SETTINGS_SECTIONS = [
   { id: 'personal', group: 'device', tabs: ['appearance', 'identity'] },
-  { id: 'ai', group: 'device', tabs: ['generative', 'decision', 'webSearch'] },
+  { id: 'ai', group: 'device', tabs: ['generative', 'decision', 'webSearch', 'skills'] },
   { id: 'account', group: 'account', tabs: ['profile', 'tokens', 'invite'] },
   { id: 'workspace', group: 'workspace', tabs: ['people', 'labels'] },
   { id: 'about', group: null, tabs: [] },

@@ -15,6 +15,7 @@ import { READ_PAGE_PARTS, READ_PAGE_TOOL, readEmbedded, systemPrompt, WEB_SEARCH
 import { blobToBase64, type ChatImageData, type DraftImage } from './images'
 import type { ChatMessage, ChatStop, GenerativeTarget, ToolCall } from './protocols'
 import { formatSearchResults, type SearchResult, type SearchTarget } from './search'
+import { enabledSkills, READ_SKILL_FILE_TOOL, skillTools, USE_SKILL_TOOL, type Skill } from './skills'
 
 /** 使用者的回合送出時附了哪一頁。存標題是因為頁面之後可能改名或刪掉。 */
 export interface Attached {
@@ -80,6 +81,16 @@ export interface ChatTurn {
   reads?: PageRead[]
   /** 只有助理的回合有：這次回答搜尋了什麼（模型呼叫 web_search 工具）。 */
   searches?: SearchCall[]
+  /** 只有助理的回合有：這次回答用了哪些 skill、讀了 skill 的哪些檔案（模型呼叫 use_skill、read_skill_file 工具）。 */
+  skills?: SkillUse[]
+}
+
+/** 回答中模型載入了一個 skill（沒有 `path`），或讀了 skill 附帶的一個檔案。內容不存。 */
+export interface SkillUse {
+  id: string
+  skill: string
+  path?: string
+  status: 'running' | 'done' | 'error'
 }
 
 /** 回答中的一次網路搜尋。結果只存標題和網址（畫面上列出來源）；交給模型的內容不存。 */
@@ -552,6 +563,10 @@ export interface SendOptions {
   search?: SearchTarget | null
   /** 這則訊息附的圖片（已經縮好）。有圖片時文字可以是空的。 */
   images?: readonly DraftImage[]
+  /** 裝在這台裝置的 skill（只有開著的會交給模型，模型自己決定要不要用）。 */
+  skills?: readonly Skill[]
+  /** 讀 skill 附帶的檔案（測試用；沒給就從存 skill 的地方讀）。 */
+  readSkillFile?: (id: string, path: string) => Promise<string | undefined>
 }
 
 const controllers = new Map<string, AbortController>()
@@ -625,7 +640,9 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
     const found = new Map<string, SearchResult[]>()
     // 嵌入的頁面只附了摘要時，模型可以自己讀完整的內容
     const reader = page?.embeds?.some((e) => e.full !== undefined) ? [readPageTool(page)] : []
-    const tools = [...reader, ...(search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : [])]
+    const skills = enabledSkills(opts.skills ?? [])
+    const skillHandlers = skillTools(skills, opts.readSkillFile)
+    const tools = [...reader, ...skillHandlers, ...(search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : [])]
     let called = false
     const onTool = (call: ToolCall, result?: { content: string; isError: boolean }) => {
       called = true
@@ -636,6 +653,16 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
           const list = t.reads ?? []
           if (!result) return { ...t, reads: [...list, { id: call.id, title, ...(part ? { part } : {}), status: 'running' }] }
           return { ...t, reads: list.map((x) => (x.id === call.id ? { ...x, status: result.isError ? 'error' : 'done' } : x)) }
+        })
+        return
+      }
+      if (call.name === USE_SKILL_TOOL || call.name === READ_SKILL_FILE_TOOL) {
+        const skill = String((call.name === USE_SKILL_TOOL ? call.input.name : call.input.skill) ?? '')
+        const path = call.name === READ_SKILL_FILE_TOOL && typeof call.input.path === 'string' ? call.input.path : undefined
+        patchTurn(id, reply.id, (t) => {
+          const list = t.skills ?? []
+          if (!result) return { ...t, skills: [...list, { id: call.id, skill, ...(path !== undefined ? { path } : {}), status: 'running' }] }
+          return { ...t, skills: list.map((x) => (x.id === call.id ? { ...x, status: result.isError ? 'error' : 'done' } : x)) }
         })
         return
       }
@@ -650,18 +677,18 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
         return { ...t, searches: list.map((x) => (x.id === call.id ? done : x)) }
       })
     }
-    const input = { system: systemPrompt(page, search ? { search: { today: today() } } : {}), messages }
+    const system = (withSkills: boolean) => systemPrompt(page, { ...(search ? { search: { today: today() } } : {}), ...(withSkills ? { skills } : {}) })
     let wrote = false
     const onText = (delta: string) => {
       wrote = true
       patchTurn(id, reply.id, (t) => ({ ...t, content: t.content + delta }))
     }
-    const ask = (list: ToolHandler[]) => chatWithTools(opts.host, opts.target, input, list, onText, onTool, ctrl.signal)
-    const r = await ask(tools).catch((e: unknown) => {
-      // 有些伺服器、模型不接受工具（自架的小模型常見）：只多帶了讀頁面的工具就失敗時，不帶工具再問一次，
-      // 模型照摘要回答（系統提示會要它告訴使用者可以改成附完整內容）
-      if (!reader.length || search || wrote || called || ctrl.signal.aborted) throw e
-      return ask([])
+    const ask = (list: ToolHandler[], withSkills: boolean) => chatWithTools(opts.host, opts.target, { system: system(withSkills), messages }, list, onText, onTool, ctrl.signal)
+    const r = await ask(tools, skillHandlers.length > 0).catch((e: unknown) => {
+      // 有些伺服器、模型不接受工具（自架的小模型常見）：只多帶了讀頁面、skill 的工具就失敗時，不帶工具再問一次，
+      // 模型照摘要回答（系統提示會要它告訴使用者可以改成附完整內容），skill 這次就不用（系統提示裡也不提）
+      if ((!reader.length && !skillHandlers.length) || search || wrote || called || ctrl.signal.aborted) throw e
+      return ask([], false)
     })
     patchTurn(id, reply.id, (t) => ({ ...t, status: r.aborted ? 'stopped' : 'done', stop: r.stop }))
   } catch (e) {

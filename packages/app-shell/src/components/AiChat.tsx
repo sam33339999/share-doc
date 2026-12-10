@@ -6,12 +6,13 @@ import type { TreeNode } from '@share-doc/model'
 import { Button } from '@share-doc/ui-kit/components/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@share-doc/ui-kit/components/dialog'
 import { Input } from '@share-doc/ui-kit/components/input'
+import { Checkbox } from '@share-doc/ui-kit/components/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@share-doc/ui-kit/components/popover'
 import { Tabs, TabsList, TabsTrigger } from '@share-doc/ui-kit/components/tabs'
 import { Textarea } from '@share-doc/ui-kit/components/textarea'
 import { cn } from '@share-doc/ui-kit/lib/utils'
-import { BookOpen, ArrowUp, Camera, Check, ChevronDown, Copy, CornerDownLeft, Globe, ImagePlus, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { BookOpen, ArrowUp, Blocks, Camera, Check, ChevronDown, Copy, CornerDownLeft, Globe, ImagePlus, Loader2, MessageSquare, PanelRight, Paperclip, Pencil, Search, Sparkles, Square, SquarePen, Trash2, TriangleAlert, X } from 'lucide-react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
   attachOf, chatImage, conversationsIn, currentChatId, deleteChat, globalSlot, loadChats, newChat, pageSlot, purgePageChats, quickSlot, renameChat, resetSlot,
@@ -22,7 +23,8 @@ import { gatherPageContext, MAX_CONTEXT_CHARS, type EmbedMode } from '../ai/cont
 import { CHAT_IMAGE_MAX_COUNT, filesFromPaste, prepareImage, type DraftImage } from '../ai/images'
 import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_RATIO, AI_PANEL_MIN_WIDTH, useAiPanelWidth } from '../ai/panel-width'
 import { AI_QUICK_DEFAULT_SIZE, AI_QUICK_MAX_RATIO, useAiQuickSize } from '../ai/quick-size'
-import { useGenerativeReady, useWebSearch } from '../ai/hooks'
+import { useGenerativeReady, useInstalledSkills, useSharedSkillsSync, useWebSearch } from '../ai/hooks'
+import { setSkillEnabled, useSkillPrefs } from '../ai/skills'
 import { defaultGenerative, useAiSettings } from '../ai/settings'
 import { editorTarget, runCommand, useCommand } from '../commands'
 import { openSettings } from '../settings-nav'
@@ -174,6 +176,21 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
           ))}
         </div>
       )}
+      {!!turn.skills?.length && (
+        // 模型用了哪些 skill、讀了 skill 的哪些檔案
+        <div className="mb-2 flex flex-col gap-1" data-testid="ai-skill-uses">
+          {turn.skills.map((x) => (
+            <div key={x.id} className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="ai-skill-use" data-status={x.status} data-skill={x.skill} data-path={x.path ?? ''}>
+              {x.status === 'running' ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : x.status === 'error' ? <TriangleAlert className="size-3.5 shrink-0" /> : <Blocks className="size-3.5 shrink-0" />}
+              <span className="truncate">
+                {x.path === undefined
+                  ? t(x.status === 'running' ? 'ai.chat.skillUsing' : x.status === 'error' ? 'ai.chat.skillFailed' : 'ai.chat.skillUsed', { skill: x.skill })
+                  : t(x.status === 'running' ? 'ai.chat.skillReading' : x.status === 'error' ? 'ai.chat.skillReadFailed' : 'ai.chat.skillRead', { skill: x.skill, path: x.path })}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
       {!!turn.searches?.length && (
         <div className="mb-2 flex flex-col gap-1" data-testid="ai-searches">
           {turn.searches.map((x) => (
@@ -184,7 +201,7 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
       {turn.content ? (
         <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" onOpenLink={openAnswerLink} codeActions={codeActions} />
       ) : (
-        streaming && !searching && !turn.reads?.some((x) => x.status === 'running') && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
+        streaming && !searching && !turn.reads?.some((x) => x.status === 'running') && !turn.skills?.some((x) => x.status === 'running') && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
       )}
       {streaming && turn.content && <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-foreground/50 align-middle" aria-hidden />}
       {turn.status === 'stopped' && <div className="mt-1 text-xs text-muted-foreground">{t('ai.chat.stopped')}</div>}
@@ -336,6 +353,7 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
   const { state, conn } = useGenerativeReady()
   const webSearch = useWebSearch()
   const search = webSearch.target
+  const skills = useInstalledSkills().active
   const [draft, setDraft] = useState(seed ?? '')
   const [images, setImages] = useState<Pending[]>([])
   /** 還在處理（縮小）的圖片有幾張：處理完才能送出。 */
@@ -450,8 +468,8 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
       const auto = view && (await prepareImage(view).catch(() => null))
       if (auto) shots.push(auto)
     }
-    void sendChat(slot, text, { host, target: conn, page: getPage && (() => getPage({ embeds: fullEmbeds ? 'full' : 'auto' })), search, images: shots })
-  }, [draft, images, preparing, busy, state, slot, host, conn, getPage, fullEmbeds, search, acceptAsk])
+    void sendChat(slot, text, { host, target: conn, page: getPage && (() => getPage({ embeds: fullEmbeds ? 'full' : 'auto' })), search, images: shots, skills })
+  }, [draft, images, preparing, busy, state, slot, host, conn, getPage, fullEmbeds, search, skills, acceptAsk])
   const canAttach = state !== 'setup'
 
   return (
@@ -627,11 +645,86 @@ function ConversationView({ slot, getPage, placeholder, empty, showAttached, abo
                 {search ? t(`ai.search.engines.${search.engine}`) : t('ai.chat.webSearchNotReady')}
               </button>
             )}
+            <SkillsChip />
           </div>
           {turns.length === 0 && belowEmpty}
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * 輸入框下面的「Skill：N 個」：點開可以暫停所有 skill、個別開關（只影響這台裝置），或打開設定。
+ * 一個 skill 都沒裝時不顯示。
+ */
+function SkillsChip() {
+  const t = useT()
+  const { skills, active, pending, paused } = useInstalledSkills()
+  const setPaused = useSkillPrefs((s) => s.setPaused)
+  const [open, setOpen] = useState(false)
+  const pauseId = useId()
+  if (!skills.length && !pending.length) return null
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={cn('flex shrink-0 items-center gap-1 hover:text-foreground', paused && 'text-amber-700 dark:text-amber-400')}
+          title={paused ? t('ai.chat.skillsPausedHint') : active.length ? t('ai.chat.skillsOnHint', { names: active.map((s) => s.name).join('、') }) : t('ai.chat.skillsNoneHint')}
+          data-testid="ai-skills-chip"
+          data-count={active.length}
+          data-paused={paused}
+        >
+          <Blocks className="size-3" />
+          {paused ? t('ai.chat.skillsPaused') : t('ai.chat.skillsOn', { count: active.length })}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" side="top" className="w-72 gap-2 p-3" data-testid="ai-skills-menu">
+        <div className="flex items-start gap-2">
+          <Checkbox id={pauseId} className="mt-0.5" checked={paused} onCheckedChange={(v) => setPaused(v === true)} data-testid="ai-skills-pause" />
+          <label htmlFor={pauseId} className="flex flex-col gap-0.5">
+            <span className="text-sm">{t('ai.chat.skillsPause')}</span>
+            <span className="text-xs text-muted-foreground">{t('ai.chat.skillsPauseHint')}</span>
+          </label>
+        </div>
+        <ul className={cn('flex max-h-56 flex-col gap-1.5 overflow-y-auto border-t pt-2', paused && 'opacity-50')}>
+          {skills.map((s) => (
+            <li key={s.id} className="flex items-start gap-2" data-testid="ai-skills-menu-item" data-skill={s.id} data-enabled={s.enabled}>
+              <Checkbox
+                className="mt-0.5"
+                checked={s.enabled}
+                disabled={paused}
+                onCheckedChange={(v) => void setSkillEnabled(s, v === true)}
+                aria-label={t('ai.skills.enable', { name: s.name })}
+                data-testid="ai-skills-menu-toggle"
+              />
+              <span className="flex min-w-0 flex-col">
+                <span className="text-sm [overflow-wrap:anywhere]">{s.name}</span>
+                <span className="line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">{s.description}</span>
+              </span>
+            </li>
+          ))}
+          {pending.map((s) => (
+            <li key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="ai-skills-menu-pending">
+              <Loader2 className="size-3.5 shrink-0 animate-spin" />
+              {t('ai.skills.downloading', { name: s.name })}
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          className="self-start text-xs text-muted-foreground underline hover:text-foreground"
+          onClick={() => {
+            setOpen(false)
+            openSettings('ai', 'skills')
+          }}
+          data-testid="ai-skills-manage"
+        >
+          {t('ai.chat.skillsManage')}
+        </button>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -1208,7 +1301,7 @@ function useChatCleanup(workspace: string, tree: Map<string, TreeNode>) {
 
 /** 指令面板的「問 AI」「AI 面板」「新的 AI 對話」、面板的快捷鍵（哪裡都能按）；讀進這個工作區的對話。 */
 export function AiCommands() {
-  const { tree, info } = useWorkspace()
+  const { tree, info, doc } = useWorkspace()
   const current = useNav((s) => s.current)
   const open = useAiChat((s) => s.panelOpen)
   const setPanelOpen = useAiChat((s) => s.setPanelOpen)
@@ -1216,6 +1309,7 @@ export function AiCommands() {
   useEffect(() => {
     void loadChats(info.id)
   }, [info.id])
+  useSharedSkillsSync(doc)
   useChatCleanup(info.id, tree)
   useCommand('aiPanel', () => setPanelOpen(!open))
   useCommand('aiQuick', () => {

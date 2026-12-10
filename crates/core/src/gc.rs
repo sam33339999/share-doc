@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, HashSet};
 use serde::Serialize;
 use yrs::{Any, Array, Doc, GetString, Map, Out, ReadTxn, Transact};
 
-use crate::schema::{read_nodes, NodeKind, NODES, NOTE_BODY, NOTE_PROPS, WORKSPACE_DOC};
+use crate::schema::{read_nodes, NodeKind, NODES, NOTE_BODY, NOTE_PROPS, SKILLS, WORKSPACE_DOC};
 use crate::{Result, Workspace};
 
 /// 沒人用的 blob 要連續多久沒人用才刪（30 天）。
@@ -25,8 +25,9 @@ pub const BLOB_GRACE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// 所有文件可能有的文字根。**新增根的時候要加進來**，否則裡面的 blob 會被當成沒人用。
 pub const TEXT_ROOTS: &[&str] = &[NOTE_BODY];
-/// 所有文件可能有的 Map 根（workspace：nodes、people；筆記：props；資料庫：schema、rows、views；HTML 頁面：site，附帶的檔案）。
-pub const MAP_ROOTS: &[&str] = &[NODES, "people", NOTE_PROPS, "schema", "rows", "views", crate::transfer::SITE];
+/// 所有文件可能有的 Map 根（workspace：nodes、people、skills（共用的 AI skill，內容是一個 blob）；筆記：props；
+/// 資料庫：schema、rows、views；HTML 頁面：site，附帶的檔案）。
+pub const MAP_ROOTS: &[&str] = &[NODES, "people", SKILLS, NOTE_PROPS, "schema", "rows", "views", crate::transfer::SITE];
 
 /// 一次清理的結果。
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
@@ -272,6 +273,25 @@ mod tests {
         drop(txn);
         ws.apply_update("h1", &u).unwrap();
         assert_eq!(ws.referenced_blobs().unwrap(), Some(BTreeSet::from([js, img])));
+    }
+
+    #[test]
+    fn shared_skills_are_referenced() {
+        // 工作區共用的 AI skill：清單在 workspace 文件的 `skills`，內容是一個 blob
+        let mut ws = Workspace::open(Box::new(MemoryStore::new()));
+        let (skill, gone) = (id(1), id(2));
+        tree(&mut ws, &[node("n1", NodeKind::Note, false)]);
+        let doc = new_doc();
+        let skills = doc.get_or_insert_map("skills");
+        let entry = |blob: &str| Any::from(std::collections::HashMap::from([("name".to_string(), Any::from("web")), ("blob".to_string(), Any::from(blob))]));
+        let mut txn = doc.transact_mut();
+        skills.insert(&mut txn, "web", entry(&skill));
+        skills.insert(&mut txn, "old", entry(&gone));
+        skills.remove(&mut txn, "old");
+        let u = txn.encode_update_v1();
+        drop(txn);
+        ws.apply_update(WORKSPACE_DOC, &u).unwrap();
+        assert_eq!(ws.referenced_blobs().unwrap(), Some(BTreeSet::from([skill])));
     }
 
     #[test]

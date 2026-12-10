@@ -383,7 +383,8 @@
       "labels": "Labels",
       "generative": "Generative model",
       "decision": "Decision model",
-      "webSearch": "Web search"
+      "webSearch": "Web search",
+      "skills": "Skills"
     }
   },
   "presence": {
@@ -1307,7 +1308,21 @@
       "imageDrop": "Drop to attach images",
       "imageOnly": "Only images can be attached",
       "imageTooMany": "A message can have at most {{count}} images",
-      "imageFailed": "Couldn't read this image: {{name}}"
+      "imageFailed": "Couldn't read this image: {{name}}",
+      "skillUsing": "Loading skill \"{{skill}}\"…",
+      "skillUsed": "Used skill \"{{skill}}\"",
+      "skillFailed": "Could not load skill \"{{skill}}\"",
+      "skillReading": "Reading {{path}} from \"{{skill}}\"…",
+      "skillRead": "Read {{path}} from \"{{skill}}\"",
+      "skillReadFailed": "Could not read {{path}} from \"{{skill}}\"",
+      "skillsOn": "Skills: {{count}}",
+      "skillsOnHint": "Skills this conversation carries: {{names}} (the model loads one when it applies). Click to pause or switch them individually",
+      "skillsNoneHint": "Every installed skill is switched off. Click to turn one on",
+      "skillsPaused": "Skills: paused",
+      "skillsPausedHint": "Skills are paused: conversations carry no skills. Click to resume",
+      "skillsPause": "Pause all skills",
+      "skillsPauseHint": "Skills stay installed and the switches below are kept; conversations on this device just stop carrying skills for now.",
+      "skillsManage": "Manage skills (install, remove, sync)…"
     },
     "chats": {
       "title": "AI chats",
@@ -1340,7 +1355,51 @@
       "testEmpty": "Connected, but this search returned no results.",
       "corsHint": "The web version connects straight from the browser: search engines that don’t allow cross-origin requests (CORS) won’t work; use the desktop app or a self-hosted SearXNG."
     },
-    "decisionOpenClassify": "Set up labels and automatic labeling in “Workspace › Labels”"
+    "decisionOpenClassify": "Set up labels and automatic labeling in “Workspace › Labels”",
+    "skills": {
+      "hint": "A skill is a package of instructions and reference material for the AI (a folder with a SKILL.md), in the same format coding assistants such as Claude Code use. Once installed, the AI chat loads a skill by itself when a question falls under it, for example asking \"is this approach still current?\" while reading a book. The generative model must support tool calls (function calling).",
+      "storage": "Skills on “this device” are stored here only; skills in “this workspace” sync through the Relay to the workspace’s members and your other devices (encrypted workspaces stay encrypted). Whether a skill is used is decided per device: the switches and pause only affect this device. Every conversation sends the name and description of each skill that is turned on to the model; a skill’s content is sent only when the model uses it.",
+      "install": "Install (.zip or SKILL.md)",
+      "installFolder": "Choose folder",
+      "installing": "Installing…",
+      "installHint": "For a skill on GitHub: on the repo page press “Code › Download ZIP” and choose the downloaded zip here; every folder in it that has a SKILL.md is installed as one skill.",
+      "noCommands": "The app cannot run commands: scripts bundled with a skill are only read as text, and where a step needs a command the model reads the skill’s bundled files instead.",
+      "empty": "No skills installed yet.",
+      "files": "{{count}} file(s)",
+      "noFiles": "Instructions only",
+      "skipped": "{{count}} non-text file(s) skipped",
+      "enable": "Let the AI use \"{{name}}\" on this device",
+      "remove": "Remove",
+      "removeTitle": "Remove skill",
+      "removeConfirm": "Remove \"{{name}}\"? The AI chat will no longer be able to use it; you can install it again later.",
+      "removed": "Removed \"{{name}}\"",
+      "installed": "Installed: {{names}}",
+      "notFound": "No SKILL.md found in the chosen files.",
+      "failed": "Install failed: {{error}}",
+      "errors": {
+        "unreadable": "{{path}}: not a text file",
+        "noDescription": "{{path}}: no name or description (the name and description fields in the frontmatter)"
+      },
+      "target": "Install to",
+      "targetDevice": "This device",
+      "targetWorkspace": "This workspace (synced)",
+      "targetHint": {
+        "device": "Only this device can use it; it is not synced.",
+        "workspace": "Stored in this workspace and synced to all members and your other devices."
+      },
+      "targetReadOnly": "You can only view this workspace, so you cannot install into it.",
+      "scope": {
+        "device": "This device",
+        "workspace": "Synced"
+      },
+      "share": "Sync to this workspace",
+      "shared": "\"{{name}}\" moved to this workspace and will sync to other members and devices",
+      "downloading": "\"{{name}}\" is syncing; its content has not reached this device yet…",
+      "pause": "Pause all skills",
+      "pauseHint": "Skills stay installed and the switches are kept; AI conversations on this device carry no skills for now. You can also switch this from “Skills” under the AI panel’s input.",
+      "removeSharedConfirm": "Remove \"{{name}}\" from this workspace? No member, and none of your other devices, will be able to use it; you can install it again later.",
+      "shadowed": "A skill with the same name is installed on this device; that copy is used"
+    }
   },
   "classify": {
     "title": "Automatic labeling",
