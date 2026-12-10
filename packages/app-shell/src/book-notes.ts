@@ -5,6 +5,7 @@ import { createNode, isInTrash, type TreeNode } from '@share-doc/model'
 import type * as Y from 'yjs'
 import { create } from 'zustand'
 import { bookPage, bookTitle, useBooks, type BookMeta, type BookPosition } from './books'
+import type { BookNav } from './ai/book'
 
 // ── 連回書裡的位置 ──
 //
@@ -155,6 +156,8 @@ export interface OpenReader {
   bookId: string
   title: string
   read: () => Promise<ReadingPart>
+  /** 給 AI 對話翻頁用（`turn_page` 工具）。 */
+  nav: BookNav
 }
 
 /** 現在開著的閱讀器（AI 面板的「頁面」分頁把它當成目前的頁面）；要塞進輸入框的東西（選取的文字、截圖）。 */

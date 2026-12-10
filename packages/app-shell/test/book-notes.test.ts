@@ -116,7 +116,7 @@ describe('ensureBookNote', () => {
 describe('viewWhenNoText：正在看的那一頁沒有文字才自動附上畫面', () => {
   const shot = new Blob(['png'], { type: 'image/png' })
   const open = (part: { text: string; noTextHere?: boolean }, capture: (() => Promise<Blob | null>) | null = async () => shot) =>
-    useReader.setState({ current: { bookId: ID, title: '書', read: async () => ({ label: '第 1 頁', ...part }) }, capture })
+    useReader.setState({ current: { bookId: ID, title: '書', read: async () => ({ label: '第 1 頁', ...part }), nav: { unit: 'page', where: () => ({ index: 0, total: 1, label: '第 1 頁' }), go: async () => ({ location: { index: 0, total: 1, label: '第 1 頁' }, text: '' }), toc: () => [] } }, capture })
 
   it('有文字不附；整段沒有文字、或只有這一頁沒有文字就附', async () => {
     open({ text: '第一頁的字' })

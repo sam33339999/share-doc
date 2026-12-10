@@ -10,6 +10,7 @@
 import type { Host, SyncStatus } from '@share-doc/host-api'
 import { t as translate } from '@share-doc/i18n'
 import { create } from 'zustand'
+import { BOOK_TOOL_ROUNDS, TURN_PAGE_TOOL, turnPageTool, type BookLocation, type BookNav } from './book'
 import { chatWithTools, webSearch, type ToolHandler } from './client'
 import { READ_PAGE_PARTS, READ_PAGE_TOOL, readEmbedded, systemPrompt, WEB_SEARCH_TOOL, type EmbeddedContext, type PageContext, type ReadPagePart } from './context'
 import { blobToBase64, type ChatImageData, type DraftImage } from './images'
@@ -83,6 +84,15 @@ export interface ChatTurn {
   searches?: SearchCall[]
   /** 只有助理的回合有：這次回答用了哪些 skill、讀了 skill 的哪些檔案（模型呼叫 use_skill、read_skill_file 工具）。 */
   skills?: SkillUse[]
+  /** 只有助理的回合有：這次回答把書翻到哪（模型呼叫 turn_page 工具），照順序。 */
+  pages?: PageTurn[]
+}
+
+/** 回答中模型翻了一次書。`label` 是翻到的地方（「第 12 頁」「第三章」），翻完才有。 */
+export interface PageTurn {
+  id: string
+  label?: string
+  status: 'running' | 'done' | 'error'
 }
 
 /** 回答中模型載入了一個 skill（沒有 `path`），或讀了 skill 附帶的一個檔案。內容不存。 */
@@ -551,8 +561,8 @@ export function readPageTool(page: PageContext): ToolHandler {
   }
 }
 
-/** 要附上的頁面：內容和頁面的節點 ID。 */
-export type AttachedPage = PageContext & { id: string }
+/** 要附上的頁面：內容和頁面的節點 ID。附的是開著的書時，`book` 是閱讀器的翻頁介面（模型可以翻頁）。 */
+export type AttachedPage = PageContext & { id: string; book?: BookNav }
 
 export interface SendOptions {
   host: Host
@@ -642,7 +652,10 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
     const reader = page?.embeds?.some((e) => e.full !== undefined) ? [readPageTool(page)] : []
     const skills = enabledSkills(opts.skills ?? [])
     const skillHandlers = skillTools(skills, opts.readSkillFile)
-    const tools = [...reader, ...skillHandlers, ...(search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : [])]
+    const book = page?.book ?? null
+    const turned = new Map<string, BookLocation>()
+    const bookHandlers = book ? [turnPageTool(book, (callId, at) => turned.set(callId, at))] : []
+    const tools = [...reader, ...skillHandlers, ...bookHandlers, ...(search ? [webSearchTool(opts.host, search, (callId, results) => found.set(callId, results))] : [])]
     let called = false
     const onTool = (call: ToolCall, result?: { content: string; isError: boolean }) => {
       called = true
@@ -666,6 +679,15 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
         })
         return
       }
+      if (call.name === TURN_PAGE_TOOL) {
+        patchTurn(id, reply.id, (t) => {
+          const list = t.pages ?? []
+          if (!result) return { ...t, pages: [...list, { id: call.id, status: 'running' }] }
+          const label = turned.get(call.id)?.label
+          return { ...t, pages: list.map((x) => (x.id === call.id ? { ...x, ...(label ? { label } : {}), status: result.isError ? 'error' : 'done' } : x)) }
+        })
+        return
+      }
       if (call.name !== WEB_SEARCH_TOOL) return
       const query = typeof call.input.query === 'string' ? call.input.query : ''
       patchTurn(id, reply.id, (t) => {
@@ -677,17 +699,20 @@ export async function sendChat(slot: ChatSlot, text: string, opts: SendOptions):
         return { ...t, searches: list.map((x) => (x.id === call.id ? done : x)) }
       })
     }
-    const system = (withSkills: boolean) => systemPrompt(page, { ...(search ? { search: { today: today() } } : {}), ...(withSkills ? { skills } : {}) })
+    // 系統提示在送出前組好（書現在在哪寫在裡面；回答中翻了頁，提示裡的「使用者在第幾頁」還是送出時的位置）
+    const prompt = (withTools: boolean) => systemPrompt(page, { ...(search ? { search: { today: today() } } : {}), ...(withTools ? { skills, book } : {}) })
+    const prompts = { tools: prompt(true), plain: prompt(false) }
     let wrote = false
     const onText = (delta: string) => {
       wrote = true
       patchTurn(id, reply.id, (t) => ({ ...t, content: t.content + delta }))
     }
-    const ask = (list: ToolHandler[], withSkills: boolean) => chatWithTools(opts.host, opts.target, { system: system(withSkills), messages }, list, onText, onTool, ctrl.signal)
-    const r = await ask(tools, skillHandlers.length > 0).catch((e: unknown) => {
-      // 有些伺服器、模型不接受工具（自架的小模型常見）：只多帶了讀頁面、skill 的工具就失敗時，不帶工具再問一次，
-      // 模型照摘要回答（系統提示會要它告訴使用者可以改成附完整內容），skill 這次就不用（系統提示裡也不提）
-      if ((!reader.length && !skillHandlers.length) || search || wrote || called || ctrl.signal.aborted) throw e
+    const ask = (list: ToolHandler[], withTools: boolean) =>
+      chatWithTools(opts.host, opts.target, { system: withTools ? prompts.tools : prompts.plain, messages }, list, onText, onTool, ctrl.signal, book && withTools ? BOOK_TOOL_ROUNDS : undefined)
+    const r = await ask(tools, true).catch((e: unknown) => {
+      // 有些伺服器、模型不接受工具（自架的小模型常見）：只多帶了讀頁面、skill、翻頁的工具就失敗時，不帶工具再問一次，
+      // 模型照摘要回答（系統提示會要它告訴使用者可以改成附完整內容），skill 和翻頁這次就不用（系統提示裡也不提）
+      if ((!reader.length && !skillHandlers.length && !bookHandlers.length) || search || wrote || called || ctrl.signal.aborted) throw e
       return ask([], false)
     })
     patchTurn(id, reply.id, (t) => ({ ...t, status: r.aborted ? 'stopped' : 'done', stop: r.stop }))

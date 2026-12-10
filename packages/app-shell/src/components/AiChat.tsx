@@ -191,6 +191,17 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
           ))}
         </div>
       )}
+      {!!turn.pages?.length && (
+        // 模型把書翻到哪（照順序）
+        <div className="mb-2 flex flex-col gap-1" data-testid="ai-page-turns">
+          {turn.pages.map((x) => (
+            <div key={x.id} className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="ai-page-turn" data-status={x.status}>
+              {x.status === 'running' ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : x.status === 'error' ? <TriangleAlert className="size-3.5 shrink-0" /> : <BookOpen className="size-3.5 shrink-0" />}
+              <span className="truncate">{x.status === 'running' ? t('ai.chat.turning') : x.status === 'error' ? t('ai.chat.turnFailed') : t('ai.chat.turned', { label: x.label ?? '' })}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {!!turn.searches?.length && (
         <div className="mb-2 flex flex-col gap-1" data-testid="ai-searches">
           {turn.searches.map((x) => (
@@ -201,7 +212,7 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
       {turn.content ? (
         <MarkdownPreview embedded text={turn.content} className="sd-ai-answer" onOpenLink={openAnswerLink} codeActions={codeActions} />
       ) : (
-        streaming && !searching && !turn.reads?.some((x) => x.status === 'running') && !turn.skills?.some((x) => x.status === 'running') && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
+        streaming && !searching && !turn.reads?.some((x) => x.status === 'running') && !turn.skills?.some((x) => x.status === 'running') && !turn.pages?.some((x) => x.status === 'running') && <div className="text-sm text-muted-foreground" data-testid="ai-thinking">{t('ai.chat.thinking')}</div>
       )}
       {streaming && turn.content && <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-foreground/50 align-middle" aria-hidden />}
       {turn.status === 'stopped' && <div className="mt-1 text-xs text-muted-foreground">{t('ai.chat.stopped')}</div>}
@@ -909,7 +920,7 @@ function useCurrentPage() {
     if (book) {
       const part = await book.read()
       const text = part.text.trim() || NO_BOOK_TEXT
-      return { id: bookPageId(book.bookId), kind: 'book', title: `${book.title} — ${part.label}`, text: text.slice(0, MAX_CONTEXT_CHARS), truncated: text.length > MAX_CONTEXT_CHARS }
+      return { id: bookPageId(book.bookId), kind: 'book', title: `${book.title} — ${part.label}`, text: text.slice(0, MAX_CONTEXT_CHARS), truncated: text.length > MAX_CONTEXT_CHARS, book: book.nav }
     }
     if (!node || node.kind === 'folder') return null
     const ctx = await gatherPageContext({ host, registry, workspace: doc, nodes: tree }, node, row, opts)

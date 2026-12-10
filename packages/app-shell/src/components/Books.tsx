@@ -23,6 +23,7 @@ import {
   useBooks, useReaderFont, useReaderZoom, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, type BookMeta, type BookPosition,
 } from '../books'
 import { useAiChat } from '../ai/chat'
+import type { BookNav } from '../ai/book'
 import { appendToNote, askAboutBook, captureMarkdown, ensureBookNote, excerptMarkdown, formatBookLink, rowToPosition, tidySelection, useReader, type ReadingPart } from '../book-notes'
 import { useHost } from '../host-context'
 import { useNav } from '../stores'
@@ -383,11 +384,17 @@ function useBookActions(book: BookMeta) {
 }
 
 /** 閱讀器開著的時候登記自己：AI 面板的「頁面」分頁把這本書當成目前的頁面，送出問題時呼叫 `read` 拿正在讀的部分。 */
-function useRegisterReader(book: BookMeta, read: () => Promise<ReadingPart>) {
-  const latest = useRef(read)
-  latest.current = read
+function useRegisterReader(book: BookMeta, read: () => Promise<ReadingPart>, nav: BookNav) {
+  const latest = useRef({ read, nav })
+  latest.current = { read, nav }
   useEffect(() => {
-    const me = { bookId: book.id, title: bookTitle(book), read: () => latest.current() }
+    const me = {
+      bookId: book.id,
+      title: bookTitle(book),
+      read: () => latest.current.read(),
+      // AI 對話翻頁（turn_page 工具）：每次都用最新的狀態
+      nav: { unit: nav.unit, where: () => latest.current.nav.where(), go: (index: number) => latest.current.nav.go(index), toc: () => latest.current.nav.toc() },
+    }
     useReader.setState({ current: me })
     return () => useReader.setState((s) => (s.current === me ? { current: null } : {}))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -735,10 +742,33 @@ function EpubReader({ book, epub }: { book: BookMeta; epub: Epub }) {
   const chapterLabel = currentItem?.label ?? t('books.section', { n: index + 1 })
   const labelRef = useRef(chapterLabel)
   labelRef.current = chapterLabel
-  useRegisterReader(book, async () => {
-    const text = chapter?.index === index ? chapter.text : ''
-    return { label: chapterLabel, text, noTextHere: !text.trim() }
-  })
+  const labelOf = (i: number) => (toc.find((x) => x.index === i) ?? toc.findLast((x) => x.index >= 0 && x.index < i))?.label ?? t('books.section', { n: i + 1 })
+  useRegisterReader(
+    book,
+    async () => {
+      const text = chapter?.index === index ? chapter.text : ''
+      return { label: chapterLabel, text, noTextHere: !text.trim() }
+    },
+    {
+      unit: 'chapter',
+      where: () => ({ index: live.current.index, total, label: labelOf(live.current.index) }),
+      go: async (to) => {
+        const i = clampIndex(to)
+        go(i)
+        let text = ''
+        try {
+          // 只要文字：產生出來的圖片網址馬上收回
+          const built = epub.chapter(i)
+          text = built.text
+          built.release()
+        } catch (e) {
+          console.warn('[books] 這一章讀不出來', e)
+        }
+        return { location: { index: i, total, label: labelOf(i) }, text }
+      },
+      toc: () => toc.filter((x) => x.index >= 0).map((x) => ({ label: x.label, index: x.index })),
+    },
+  )
   /** 畫面上這一塊（視窗座標）裡的文字，和它在這一章的哪裡。 */
   const locate = (rect: DOMRect) => {
     const doc = frame.current?.contentDocument
@@ -972,6 +1002,18 @@ function PdfReader({ book, pdf }: { book: BookMeta; pdf: Pdf }) {
     }
     const text = parts.length === 1 && noTextHere ? '' : parts.join('\n\n')
     return { label: from === to ? t('books.pageLabel', { n: at + 1 }) : t('books.pagesLabel', { from: from + 1, to: to + 1 }), text, noTextHere }
+  }, {
+    unit: 'page',
+    where: () => ({ index: live.current.position.index, total, label: t('books.pageLabel', { n: live.current.position.index + 1 }) }),
+    go: async (to) => {
+      const i = clampPage(to)
+      go(i)
+      // 捲動的事件晚一點才到：先把位置記成翻過去的那一頁，接著再翻（下一頁）才會從這裡算
+      live.current = { position: { index: i, fraction: 0 } }
+      const text = (await pdf.text(i).catch(() => '')).trim()
+      return { location: { index: i, total, label: t('books.pageLabel', { n: i + 1 }) }, text }
+    },
+    toc: () => toc.map((x) => ({ label: x.label, index: x.page })),
   })
 
   /** 畫面上這一塊（視窗座標）裡的文字，和它在第幾頁的哪裡。 */

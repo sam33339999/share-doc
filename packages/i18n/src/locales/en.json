@@ -1251,7 +1251,7 @@
         "book": "book"
       },
       "emptyPage": "Ask anything about this {{kind}}: summarize, find key points, rewrite, continue… The page's current content is sent to the model with each question.",
-      "emptyBook": "Ask anything about this book: explain a passage, summarize, give examples… The part you are reading (the current chapter of an EPUB, or the pages around the current one of a PDF) is sent to the model with your question.",
+      "emptyBook": "Ask anything about this book: explain a passage, summarize, give examples… The part you are reading (the current chapter of an EPUB, or the pages around the current one of a PDF) is sent to the model with your question. You can also ask the AI to turn pages (“next page”, “go to chapter 3”, “find where it explains X”); the reader follows.",
       "emptyNoPage": "No page is open, so this is a general chat. Open a note, HTML page or database to ask about it.",
       "emptyQuick": "Ask a quick question (page content is not included unless you tick “Include current page”). Press {{key}} again to go back to the quick switcher.",
       "attachPage": "Include current page",
@@ -1322,7 +1322,10 @@
       "skillsPausedHint": "Skills are paused: conversations carry no skills. Click to resume",
       "skillsPause": "Pause all skills",
       "skillsPauseHint": "Skills stay installed and the switches below are kept; conversations on this device just stop carrying skills for now.",
-      "skillsManage": "Manage skills (install, remove, sync)…"
+      "skillsManage": "Manage skills (install, remove, sync)…",
+      "turning": "Turning the page…",
+      "turned": "Turned to \"{{label}}\"",
+      "turnFailed": "Could not turn (already at the start or end, or no such page)"
     },
     "chats": {
       "title": "AI chats",

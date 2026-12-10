@@ -79,7 +79,7 @@ export interface ToolHandler {
   run(input: Record<string, unknown>, ctx: { call: ToolCall; signal?: AbortSignal }): Promise<string>
 }
 
-/** 一次回答裡最多呼叫幾輪工具；到了上限就要模型直接回答（`tool_choice: none`）。 */
+/** 一次回答裡最多呼叫幾輪工具（`chatWithTools` 的 `maxRounds` 可以改）；到了上限就要模型直接回答（`tool_choice: none`）。 */
 export const MAX_TOOL_ROUNDS = 5
 
 /**
@@ -94,6 +94,7 @@ export async function chatWithTools(
   onText: (text: string) => void,
   onTool?: (call: ToolCall, result?: { content: string; isError: boolean }) => void,
   signal?: AbortSignal,
+  maxRounds = MAX_TOOL_ROUNDS,
 ): Promise<StreamResult> {
   if (!tools.length) return streamChat(host, t, input, onText, signal)
   const byName = new Map(tools.map((h) => [h.def.name, h]))
@@ -101,7 +102,7 @@ export async function chatWithTools(
   const messages: ChatMessage[] = [...input.messages]
   let written = ''
   for (let round = 0; ; round++) {
-    const last = round >= MAX_TOOL_ROUNDS
+    const last = round >= maxRounds
     let text = ''
     let first = true
     const r = await streamChat(
