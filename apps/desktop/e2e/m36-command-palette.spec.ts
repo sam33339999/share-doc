@@ -137,6 +137,23 @@ test('指令面板：插入、格式、留言對編輯器做；切換模式、�
   await expect(palette(page)).toBeHidden()
 })
 
+test('Ctrl+,（macOS：⌘,）打開設定，再按一次關掉；在編輯器裡也有效', async () => {
+  const { page } = s
+  await createNote(page, '筆記', '內容')
+  const nav = page.getByTestId('settings-nav')
+  // 焦點在編輯器裡
+  await page.keyboard.press('ControlOrMeta+,')
+  await expect(nav).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+,')
+  await expect(nav).toBeHidden()
+  await expect(editor(page)).toContainText('內容')
+  await expect(editor(page)).not.toContainText(',')
+  // 指令面板上顯示這組快捷鍵
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.getByTestId('palette-input').fill('設定')
+  await expect(command(page, 'settings')).toContainText(',')
+})
+
 test('快捷鍵總覽：不在打字的時候按 ?；在編輯器裡 ? 是打字', async () => {
   const { page } = s
   await createNote(page, '筆記', '內容')

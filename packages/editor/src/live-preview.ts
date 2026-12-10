@@ -10,7 +10,7 @@ import {
 } from './embed'
 import { applyImageSize, attachImageResizer, findImageInSource, parseImageAlt, resizeImageEdit, type ImageResizeLabels, type ImageSize } from './image-size'
 import { lineCard, QA_SEPARATOR } from '@share-doc/model/cards'
-import { inlineTagMark, pairInlineTags, scanInlineTags } from './inline-html'
+import { inlineTagMark, matchBreakTag, pairInlineTags, scanInlineTags } from './inline-html'
 import { scanLayout } from './layout'
 import { setRatios } from './layout-commands'
 import { mountRendered, normalizeImageUrl, renderMarkdown } from './render'
@@ -66,7 +66,29 @@ function isInCode(node: SyntaxNode | null): boolean {
   return false
 }
 
+function inTable(node: SyntaxNode | null): boolean {
+  for (let n = node; n; n = n.parent) if (n.name === 'Table') return true
+  return false
+}
+
 // ── Widgets ──
+
+/** `<br>`：游標不在那一行時換成真的換行。 */
+class BreakWidget extends WidgetType {
+  eq() {
+    return true
+  }
+  toDOM() {
+    const span = document.createElement('span')
+    span.className = 'cm-sd-br'
+    span.appendChild(document.createElement('br'))
+    return span
+  }
+  ignoreEvent() {
+    return false
+  }
+}
+const lineBreak = Decoration.replace({ widget: new BreakWidget() })
 
 class CheckboxWidget extends WidgetType {
   constructor(readonly checked: boolean, readonly pos: number) {
@@ -507,6 +529,18 @@ function buildInline(view: EditorView, opts: LivePreviewOptions): DecorationSet 
         if (inactive(line.from)) {
           decos.push(hidden.range(line.from + open.from, a))
           decos.push(hidden.range(b, line.from + close.to))
+        }
+      }
+      // `<br>`：游標不在那一行時換成換行
+      if (inactive(line.from)) {
+        for (let i = line.text.indexOf('<'); i >= 0; i = line.text.indexOf('<', i + 1)) {
+          const end = matchBreakTag(line.text, i)
+          if (end < 0) continue
+          const node = syntaxTree(state).resolveInner(line.from + i, 1)
+          // 正在編輯的表格顯示原文（一列一行），那裡不換行；沒在編輯的表格整個換成渲染好的樣子
+          if (isInCode(node) || inTable(node)) continue
+          decos.push(lineBreak.range(line.from + i, line.from + end))
+          i = end - 1
         }
       }
       // 複習卡片（`問題 :: 答案`、`{{挖空}}`，規則見 @share-doc/model 的 cards.ts）：標出分隔和答案；游標不在那一行時藏起 `{{ }}`

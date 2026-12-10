@@ -35,6 +35,7 @@ const RENDERS: Record<SlashCommandId, { md: string; hybrid: Selector | Shows | A
   code: { md: '```js\nlet a = 1\n```', hybrid: { selector: '.cm-sd-codeblock', text: 'let a = 1' }, preview: 'pre > code.language-js' },
   mermaid: { md: '```mermaid\nflowchart LR\n  A --> B\n```', hybrid: '.cm-sd-mermaid svg', preview: '.sd-mermaid svg' },
   table: { md: '| a | b |\n| --- | --- |\n| 1 | 2 |', hybrid: '.cm-sd-table table td', preview: 'table td' },
+  lineBreak: { md: '一<br>二', hybrid: { selector: '.cm-sd-br br', text: '一二' }, preview: 'p br' },
   divider: { md: '段落\n\n---', hybrid: '.cm-sd-hr', preview: 'hr' },
   embed: {
     md: '![[示範頁|200]]',

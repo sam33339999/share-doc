@@ -48,6 +48,18 @@ describe('版面容器解析', () => {
 })
 
 describe('Markdown 渲染（預覽模式）', () => {
+  it('<br>、<br/>、<br /> 是換行（表格的格子裡也是）；程式碼裡照原文顯示', () => {
+    const el = document.createElement('div')
+    el.innerHTML = renderMarkdown('| a | b |\n| --- | --- |\n| 一<br>二<br/>三<BR />四 | `<br>` |\n\n段落<br>文字')
+    const [first, second] = [...el.querySelectorAll('tbody td')]
+    expect(first!.querySelectorAll('br')).toHaveLength(3)
+    expect(first!.textContent).toBe('一\n二\n三\n四')
+    expect(second!.querySelector('br')).toBeNull()
+    expect(second!.textContent).toBe('<br>')
+    expect(el.querySelector('p')!.querySelectorAll('br')).toHaveLength(1)
+    expect(el.querySelector('p')!.textContent).toBe('段落\n文字')
+  })
+
   it('對齊、並排、Mermaid、wikilink、待辦', () => {
     const html = renderMarkdown(`:::row 1 2\n${MERMAID}\n|||\n:::center\n看 [[規格|這裡]]\n:::\n:::\n\n- [x] 完成\n- [ ] 未完成`)
     const el = document.createElement('div')

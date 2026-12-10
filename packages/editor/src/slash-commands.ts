@@ -83,6 +83,8 @@ export const SLASH_COMMANDS = [
     id: 'color', section: 'inline', keywords: 'color colour text red', syntax: '<span style="color">',
     template: '<span style="color: #d44c47">${}</span>', block: false,
   },
+  // 換行；表格的格子裡只能這樣換行（表格一列只能寫一行）
+  { id: 'lineBreak', section: 'inline', keywords: 'br line break newline table cell multiline', syntax: '<br>', template: '<br>${}', block: false },
   { id: 'inlineCode', section: 'inline', keywords: 'inline code', syntax: '`', template: '`${}`', block: false },
   { id: 'cloze', section: 'inline', keywords: 'cloze blank fill flashcard card review memory anki srs', syntax: '{{答案}}', template: '{{${}}}', block: false },
 ] as const satisfies readonly SlashCommand[]
@@ -102,6 +104,7 @@ const ICONS: Record<SlashCommandId, string> = {
   mermaid: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
   table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
   divider: '<path d="M5 12h14"/>',
+  lineBreak: '<path d="M20 4v7a4 4 0 0 1-4 4H4"/><path d="m9 10-5 5 5 5"/>',
   embed: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/>',
   flashcard: '<rect width="18" height="14" x="3" y="5" rx="2"/><path d="M7 10h4"/><path d="M7 14h10"/>',
   cloze: '<path d="M4 7V5a1 1 0 0 1 1-1h2"/><path d="M4 17v2a1 1 0 0 0 1 1h2"/><path d="M20 7V5a1 1 0 0 0-1-1h-2"/><path d="M20 17v2a1 1 0 0 1-1 1h-2"/><path d="M8 12h8"/>',

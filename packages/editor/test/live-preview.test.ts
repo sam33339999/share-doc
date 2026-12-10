@@ -59,6 +59,20 @@ describe('live preview', () => {
     expect(v.contentDOM.querySelector('.cm-sd-code')?.textContent).toBe('code')
   })
 
+  it('<br>：游標不在那一行時是換行，在那一行顯示原文；程式碼和正在編輯的表格裡不換', () => {
+    const v = make('一<br/>二 `<br>`\n\n| a |\n| --- |\n| x<br>y |', {}, 0)
+    expect(lineText(v, 0)).toBe('一<br/>二 `<br>`')
+    expect(v.contentDOM.querySelector('.cm-sd-br')).toBeNull()
+    // 游標移到表格裡：第一行變成換行，表格那幾行是原文
+    v.dispatch({ selection: { anchor: v.state.doc.length } })
+    expect(lineText(v, 0)).toBe('一二 <br>')
+    expect(v.contentDOM.querySelectorAll('.cm-sd-br br')).toHaveLength(1)
+    expect(lineText(v, 4)).toBe('| x<br>y |')
+    // 游標離開表格：表格渲染出來，格子裡換行
+    v.dispatch({ selection: { anchor: 0 } })
+    expect(v.contentDOM.querySelector('.cm-sd-table td br')).not.toBeNull()
+  })
+
   it('連結：顯示文字，點擊時打開', () => {
     const onOpenLink = vi.fn()
     const v = make('看 [官網](https://example.com) 這裡\n\n', { onOpenLink })

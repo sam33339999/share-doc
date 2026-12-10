@@ -52,6 +52,19 @@ export function matchInlineTag(src: string, pos: number): InlineTag | null {
   return COLOR.test(color) ? { name: 'span', open: true, color, from: pos, to } : null
 }
 
+/**
+ * 換行：`<br>`、`<br/>`、`<br />`。表格的格子裡只能這樣換行（一列只能寫一行），AI 產生或從別處貼來的 Markdown 也常這樣寫，
+ * 所以預覽和混合模式都把它當成換行（程式碼裡的不算）。
+ */
+const BREAK = /<br\s*\/?>/iy
+
+/** 從 `pos` 開始是不是 `<br>`；是的話回傳結尾的位置，不是回傳 -1。 */
+export function matchBreakTag(src: string, pos: number): number {
+  BREAK.lastIndex = pos
+  const m = BREAK.exec(src)
+  return m ? pos + m[0].length : -1
+}
+
 /** 一對標籤：開頭、結尾，中間是內容。 */
 export interface InlineTagPair {
   open: InlineTag

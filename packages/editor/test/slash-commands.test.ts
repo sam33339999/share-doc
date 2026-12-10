@@ -99,6 +99,7 @@ const INSERTS: Record<SlashCommandId, string> = {
   mermaid: '```mermaid\n‸\n```',
   table: '| ‸ |  |\n| --- | --- |\n|  |  |',
   divider: '---\n‸',
+  lineBreak: '<br>‸',
   embed: '![[‸]]',
   flashcard: '‸ :: ',
   left: ':::left\n‸\n:::',

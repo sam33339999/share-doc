@@ -7,6 +7,7 @@ import { deletePerson, peopleMap, readPeople, renamePerson } from '@share-doc/mo
 import { Info, KeyRound, Monitor, Moon, Settings, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useCommand } from '../commands'
+import { matchShortcut, shortcutText } from '../shortcuts'
 import { useHost } from '../host-context'
 import { useWorkspace } from '../workspace-context'
 import { PRESENCE_COLORS, usePresenceSettings } from '../presence'
@@ -100,6 +101,17 @@ export function SettingsButton() {
   const open = useSettingsNav((s) => s.open)
   const setOpen = useSettingsNav((s) => s.setOpen)
   useCommand('settings', () => openSettings())
+  // Ctrl+,（macOS：⌘,）：打開設定，再按一次關掉
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || !matchShortcut(e, 'settings')) return
+      e.preventDefault()
+      if (useSettingsNav.getState().open) useSettingsNav.getState().setOpen(false)
+      else openSettings()
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [])
   useCommand('aiSettings', () => openSettings('ai'))
   useCommand('labelSettings', () => openSettings('workspace', 'labels'))
   return (
@@ -110,7 +122,7 @@ export function SettingsButton() {
             <Settings />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>{t('settings.title')}</TooltipContent>
+        <TooltipContent>{`${t('settings.title')} (${shortcutText('settings')})`}</TooltipContent>
       </Tooltip>
       <SettingsDialog open={open} onClose={() => setOpen(false)} />
     </>

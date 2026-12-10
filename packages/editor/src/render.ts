@@ -9,7 +9,7 @@ import { defaultDiagramRenderer, type DiagramRenderer } from './diagram'
 import { attachEmbedResizer, EMBED_AT, embedHtml, mountEmbedIn, parseEmbed, type Embed, type EmbedResizeLabels, type MountEmbed } from './embed'
 import { applyImageSize, attachImageResizer, parseImageAlt, type ImageResizeLabels, type ImageSize } from './image-size'
 import { lineCard, QA_SEPARATOR } from '@share-doc/model/cards'
-import { inlineTagHtml, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
+import { inlineTagHtml, matchBreakTag, matchInlineTag, pairInlineTags, type InlineTag } from './inline-html'
 import { parseLayoutTree, type LayoutNode } from './layout'
 
 const escapeHtml = (s: string) =>
@@ -150,6 +150,15 @@ function createMd(diagrams: DiagramRenderer) {
       const prev = state.tokens[i - 1]?.type
       if (t.type === 'inline' && t.children && (prev === 'td_open' || prev === 'th_open')) tableCells.add(t.children)
     })
+  })
+  // `<br>`（`<br/>`、`<br />`）是換行（見 inline-html.ts）
+  md.inline.ruler.before('autolink', 'sd_break', (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x3c /* < */) return false
+    const end = matchBreakTag(state.src, state.pos)
+    if (end < 0) return false
+    if (!silent) state.push('hardbreak', 'br', 0)
+    state.pos = end
+    return true
   })
   md.inline.ruler.before('emphasis', 'sd_card', (state, silent) => {
     const ch = state.src.charCodeAt(state.pos)
