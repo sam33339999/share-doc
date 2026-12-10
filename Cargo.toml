@@ -5,7 +5,7 @@ members = ["crates/core", "crates/storage", "crates/relay", "crates/bindings-nap
 [workspace.package]
 edition = "2024"
 license = "AGPL-3.0-only"
-version = "0.68.0"
+version = "0.69.0"
 
 [workspace.dependencies]
 yrs = "0.28"
