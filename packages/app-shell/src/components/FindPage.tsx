@@ -130,7 +130,7 @@ export function FindPage() {
 
   return (
     <div className="h-full overflow-auto" data-region="find" data-testid="find-page">
-      <div className="mx-auto flex max-w-[820px] flex-col gap-5 px-8 py-8">
+      <div className="mx-auto flex max-w-[820px] flex-col gap-5 px-8 py-8 max-md:px-4 max-md:py-5">
         <div className="flex items-center gap-3">
           <MessageCircleQuestionMark className="size-6 text-muted-foreground" />
           <h1 className="flex-1 text-2xl font-semibold">{t('find.title')}</h1>

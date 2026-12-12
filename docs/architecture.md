@@ -803,6 +803,21 @@ assets/<blob-id>.timeline.json  GIF 時間軸等衍生資料
 
 選型理由：桌面版固定用 Chromium，避開 WebKit 碎片化（參考 OpenCode、Conductor 從 Tauri 換回 Electron 的案例）。iOS 一定是 WebKit，所以手機版 UI 做得精簡一點，CI 也要加 WebKit 的端對端測試。
 
+### 10.1 手機：分三步
+
+1. **手機版面 + PWA（已完成）**。版面只看視窗寬度（767px 以下），不看平台：`packages/app-shell/src/mobile.ts` 的 `useIsMobile()`，
+   CSS 用 Tailwind 的 `max-md:`，觸控相關的用 `@media (hover: none)`／`(pointer: coarse)`（`packages/ui-kit/src/styles/mobile.css`）。
+   所以手機瀏覽器、之後的 App、拉窄的桌面視窗是同一套，不會多出一份「手機版元件」要維護。
+   - 側欄：同一個 `Sidebar`，手機版面時是抽屜（`useMobileNav`）；頁面頂端的 `MobileBar` 放最常用的幾個動作。
+   - 螢幕鍵盤：`useVisualViewport` 把可視高度寫進 `--sd-vh`，整個 App 只佔鍵盤上方（iOS 鍵盤打開時版面不會自己縮）。
+     `MobileEditBar` 在版面的最下面，所以剛好貼在鍵盤上方；它的動作在 `packages/editor/src/touch-actions.ts`，
+     對「現在有焦點的編輯器」做，跟顯示方式無關（原始碼、混合、資料列正文都一樣）。
+   - 右邊的面板（AI、留言）手機版面時加 `sd-mobile-sheet` 蓋滿畫面；沒有分割模式。
+   - PWA：`apps/web/public/manifest.webmanifest`；`apps/web/sw.template.js` 在建置時由 `vite.config.ts` 的 `sd-pwa` plugin
+     填入預先快取的清單輸出成 `/sw.js`。換頁先問網路、`/assets/` 先看快取；新版裝好後等分頁都關掉才接手。
+2. **Capacitor 外殼**：先包現有的 Web 版（`host-wasm`、IndexedDB），目的是在實機上驗證編輯器。
+3. **`host-capacitor`**：uniffi 接 Rust core，儲存用原生 SQLite。Capacitor 的橋接只傳 JSON，Yjs 更新和圖片要量過再決定怎麼傳（base64 或檔案路徑）。
+
 ### Electron 要求
 - 安全：`nodeIntegration: false`、`contextIsolation: true`、`sandbox: true`；renderer 只能透過 preload 暴露的 Host API 做事。
 - 啟動速度：`ready-to-show` 或骨架畫面、需要時才載入頁面、V8 code cache、main process 保持精簡。

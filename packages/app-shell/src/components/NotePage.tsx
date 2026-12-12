@@ -11,6 +11,7 @@ import { CommentsButton, CommentsPanel } from './CommentsPanel'
 import { useCommentsUi } from '../comments'
 import { ModalEditor, ModeSwitch, SplitEditor, useEditorMode } from './EditorModes'
 import { useYDoc } from '../host-context'
+import { useIsMobile } from '../mobile'
 import { PresenceAvatars, useAwareness } from '../presence'
 import { useWorkspace } from '../workspace-context'
 import { ShareButton } from './ShareDialog'
@@ -39,7 +40,7 @@ export function Breadcrumbs({ node }: { node: TreeNode }) {
   const path = ancestors(tree, node.id)
   if (!path.length) return null
   return (
-    <div className="mx-auto max-w-[820px] px-8 pt-6 text-xs text-muted-foreground" data-region="breadcrumbs">
+    <div className="mx-auto max-w-[820px] px-8 pt-6 text-xs text-muted-foreground max-md:px-4 max-md:pt-3" data-region="breadcrumbs">
       {path.map((p) => p.title).join(' / ')}
     </div>
   )
@@ -66,7 +67,7 @@ export function TitleInput({ node, onEnter }: { node: TreeNode; onEnter?: () => 
       data-testid="note-title"
       readOnly={readOnly}
       autoFocus={!node.title}
-      className="sd-note-title w-full bg-transparent text-3xl font-bold outline-none placeholder:text-muted-foreground/60"
+      className="sd-note-title w-full bg-transparent text-3xl font-bold outline-none placeholder:text-muted-foreground/60 max-md:text-2xl"
       placeholder={t('note.titlePlaceholder')}
       value={node.title}
       onChange={(e) => renameNode(doc, node.id, e.target.value)}
@@ -85,6 +86,7 @@ function SideComments({ node, doc }: { node: TreeNode; doc: import('yjs').Doc | 
   const open = useCommentsUi((s) => !!s.open[node.id])
   const setOpen = useCommentsUi((s) => s.setOpen)
   const readOnly = useReadOnly(node.id)
+  const mobile = useIsMobile()
   if (!open || !doc) return null
   return (
     <CommentsPanel
@@ -93,7 +95,8 @@ function SideComments({ node, doc }: { node: TreeNode; doc: import('yjs').Doc | 
       readOnly={readOnly}
       title={node.title.trim()}
       onClose={() => setOpen(node.id, false)}
-      className="w-80 shrink-0 overflow-auto border-l px-4 py-3"
+      // 手機版面：蓋滿畫面（關掉回到正文）
+      className={mobile ? 'sd-mobile-sheet overflow-auto px-4 py-3' : 'w-80 shrink-0 overflow-auto border-l px-4 py-3'}
     />
   )
 }
@@ -105,7 +108,10 @@ export function NotePage({ node }: { node: TreeNode }) {
   useAutoClassify(wsDoc, node.id, doc, useReadOnly())
   const awareness = useAwareness(node.id, doc)
   const editorRef = useRef<HTMLDivElement>(null)
-  const [mode, setMode] = useEditorMode(node.id)
+  const [saved, setMode] = useEditorMode(node.id)
+  // 手機版面沒有分割模式（放不下左右兩欄）：之前在別的裝置選了分割的筆記用混合模式開，記住的選擇不動
+  const mobile = useIsMobile()
+  const mode = mobile && saved === 'split' ? 'hybrid' : saved
   if (mode === 'split') {
     // 分割模式：標題列固定，下面左右兩欄各自捲動
     return (
@@ -139,7 +145,7 @@ export function NotePage({ node }: { node: TreeNode }) {
       <TrashBanner node={node} />
       <div className="flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-auto">
-          <div className="sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur">
+          <div className="sd-page-tools sticky top-0 z-10 flex items-center justify-end gap-3 bg-background/80 px-4 pt-2 backdrop-blur max-md:flex-wrap max-md:gap-1 max-md:px-2 max-md:pb-1" data-region="page-tools">
             <CommentsButton docId={node.id} doc={doc} />
             <HistoryButton docId={node.id} text={doc?.getText('body') ?? null} />
             <AiButton />
@@ -148,7 +154,7 @@ export function NotePage({ node }: { node: TreeNode }) {
             <ModeSwitch mode={mode} onChange={setMode} />
           </div>
           <Breadcrumbs node={node} />
-          <div className="mx-auto max-w-[820px] px-8 pt-4">
+          <div className="mx-auto max-w-[820px] px-8 pt-4 max-md:px-4 max-md:pt-2">
             <TitleInput node={node} onEnter={() => focusEditorIn(editorRef.current)} />
             <NoteLabels nodeId={node.id} />
           </div>

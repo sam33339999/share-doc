@@ -50,6 +50,21 @@
     "forward": "下一頁",
     "resize": "拖曳調整側欄寬度，按兩下恢復預設"
   },
+  "mobile": {
+    "menu": "頁面清單",
+    "editBar": "編輯工具",
+    "hideKeyboard": "收起鍵盤",
+    "actions": {
+      "slash": "插入（/ 選單）",
+      "link": "連結到頁面（[[）",
+      "task": "待辦事項",
+      "outdent": "減少縮排",
+      "indent": "增加縮排",
+      "undo": "復原",
+      "redo": "重做"
+    },
+    "bold": "粗體"
+  },
   "trash": {
     "title": "垃圾桶",
     "empty": "垃圾桶是空的",

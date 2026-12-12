@@ -38,8 +38,11 @@ const ICON = { mention: AtSign, reply: MessageSquare, assign: UserPlus, due: Cal
 
 const time = (at: number) => new Date(at).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-/** 側欄底部（設定旁邊）的通知按鈕。沒有帳號（沒同步到 Relay）時不顯示。`compact`：收起來的側欄。 */
-export function NotificationsButton({ compact = false }: { compact?: boolean }) {
+/**
+ * 側欄底部（設定旁邊）的通知按鈕。沒有帳號（沒同步到 Relay）時不顯示。`compact`：收起來的側欄。
+ * 手機版面放在頁面頂端那一列：`side="bottom"`（清單往下打開）、`large`（按鈕大一點，手指好按）。
+ */
+export function NotificationsButton({ compact = false, side, large = false }: { compact?: boolean; side?: 'bottom'; large?: boolean }) {
   const t = useT()
   const me = useMe()
   const today = useToday()
@@ -90,13 +93,13 @@ export function NotificationsButton({ compact = false }: { compact?: boolean }) 
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size={large ? 'icon-lg' : 'icon-sm'}
           className="relative"
           aria-label={unread ? t('notifications.titleUnread', { count: unread }) : t('notifications.title')}
           title={t('notifications.title')}
           data-testid="notifications-button"
         >
-          <Bell className="size-4" />
+          <Bell className={large ? 'size-5' : 'size-4'} />
           {unread > 0 && (
             <span
               className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
@@ -107,7 +110,7 @@ export function NotificationsButton({ compact = false }: { compact?: boolean }) 
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent side={compact ? 'right' : 'top'} align="start" className="w-80 p-0" data-testid="notifications-panel">
+      <PopoverContent side={side ?? (compact ? 'right' : 'top')} align={side ? 'end' : 'start'} className="w-80 max-w-[calc(100vw-1rem)] p-0" data-testid="notifications-panel">
         <div className="flex items-center gap-2 border-b px-3 py-2">
           <span className="flex-1 text-sm font-medium">{t('notifications.title')}</span>
           {unread > 0 && (

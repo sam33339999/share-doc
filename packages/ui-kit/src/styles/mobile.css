@@ -1,0 +1,51 @@
+/*
+ * 手機版面（窄螢幕、觸控）。判斷方式跟 app-shell 的 mobile.ts 一樣只看寬度（767px 以下），
+ * 觸控相關的（沒有滑鼠移上去、手指比較粗）看 hover / pointer，平板和觸控筆電也適用。
+ */
+
+/* 整個 App：只佔螢幕鍵盤上方看得到的高度（--sd-vh 由 useVisualViewport 寫入；沒有時用 100dvh，不被網址列擋住） */
+.sd-mobile { position: fixed; top: 0; left: 0; right: 0; height: var(--sd-vh, 100dvh); }
+/* 頁面頂端那一列、側欄抽屜：避開瀏海和底部的橫條 */
+.sd-mobile-bar { height: calc(44px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+.sd-drawer { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); padding-left: env(safe-area-inset-left); }
+/* 鍵盤上方的編輯按鈕列 */
+.sd-edit-bar { padding-bottom: env(safe-area-inset-bottom); }
+.sd-edit-bar-scroll { scrollbar-width: none; }
+.sd-edit-bar-scroll::-webkit-scrollbar { display: none; }
+html[data-keyboard] .sd-edit-bar { padding-bottom: 0; }
+/* 蓋滿畫面的面板（AI、留言、版本歷史…） */
+.sd-mobile-sheet { position: fixed; top: 0; left: 0; right: 0; z-index: 40; height: var(--sd-vh, 100dvh); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); background: var(--background); }
+html[data-keyboard] .sd-mobile-sheet { padding-bottom: 0; }
+
+@media (max-width: 767px) {
+  /* 正文左右的留白（編輯器、預覽共用） */
+  :root { --sd-gutter: 16px; }
+  /* 整頁不能捲、不能被拉動（捲動的是裡面的頁面） */
+  html, body { overflow: hidden; overscroll-behavior: none; }
+  /* 對話框：放在鍵盤上方看得到的範圍中間，最高到看得到的高度（內容太長就自己捲） */
+  [data-slot='dialog-content'], [data-slot='alert-dialog-content'] {
+    top: calc(var(--sd-vh, 100dvh) / 2);
+    max-height: calc(var(--sd-vh, 100dvh) - 1.5rem - env(safe-area-inset-top));
+    max-width: calc(100% - 1.5rem);
+    overflow-y: auto;
+  }
+  /* 表格比螢幕寬：自己左右捲，不要把整頁撐寬 */
+  .sd-preview table { display: block; max-width: 100%; overflow-x: auto; }
+}
+
+/* 觸控：沒有「滑鼠移上去」，原本移上去才出現的按鈕一直顯示 */
+@media (hover: none) {
+  .sd-touch-show { opacity: 1 !important; }
+  .sd-touch-flex { display: flex !important; }
+  .sd-touch-block { display: block !important; }
+}
+
+/* 手指：輸入框的字至少 16px（比這個小 iOS 會在點進去時自動放大整頁），清單的每一項高一點 */
+@media (pointer: coarse) {
+  :is(input, textarea, select):is([class*='text-sm'], [class*='text-xs'], [class*='text-[0'], [class*='text-[1'], :not([class*='text-'])),
+  .cm-editor .cm-content { font-size: 16px; }
+  /* 長按是打開選單（重新命名、移到垃圾桶…），不要變成選字或 iOS 的預覽 */
+  .sd-tree-item { height: 36px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  /* 點一下不要有延遲、不要閃一下灰色 */
+  button, a, [role='button'], [role='menuitem'], [role='option'], [role='radio'] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+}

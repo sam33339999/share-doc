@@ -18,6 +18,9 @@
 - **指令面板**（Ctrl+K）：所有動作都搜得到（切換模式、新增頁面、插入語法、留言、設定…）；不在打字時按 `?` 看所有快捷鍵；新的工作區有一篇「開始使用」
 - 介面：繁體中文（i18n 架構已就緒）、深色與淺色主題
 - **反向連結**：筆記底部列出連到這篇的筆記和資料列
+- **手機**：Web 版在窄螢幕自動換成手機版面（側欄抽屜、鍵盤上方的編輯按鈕），可以安裝到主畫面（PWA），沒有網路也打得開。
+  要在手機上用：把 `apps/web/dist`（`pnpm --filter @share-doc/web build`）放到任何 HTTPS 的靜態網站空間，用手機瀏覽器打開後選「安裝／加入主畫面」
+  （安裝和離線需要 HTTPS；只想在區網試版面可以 `pnpm --filter @share-doc/web dev --host`）
 - **同步（最小版本）**：透過自己架的 Relay 即時同步多台裝置（桌面版、Web 版都可以）；離線時照常編輯，重新連線後自動合併
 
 - 機制設計：[docs/architecture.md](docs/architecture.md)
@@ -138,7 +141,7 @@ docs/        設計文件
 | Host API 契約測試（同一套測試跑在每個 Host 上） | Vitest | `packages/host-api/src/contract.ts` |
 | UI 元件 | Vitest | `packages/*/test` |
 | Electron E2E | Playwright `_electron` | `apps/desktop/e2e` |
-| Web E2E（Chromium、Firefox、WebKit） | Playwright | `apps/web/e2e` |
+| Web E2E（Chromium、Firefox、WebKit；手機版面：Pixel 7、iPhone 14） | Playwright | `apps/web/e2e` |
 | 打包後冒煙測試（Fuses、原生模組、存檔） | Playwright（CDP） | `apps/desktop/e2e-packaged` |
 | 輸入法等無法自動化的項目 | 手動 | `docs/manual-test-checklist.md` |
 

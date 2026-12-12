@@ -115,7 +115,7 @@ export function MyTasksPage() {
   const open = rows.filter((r) => !r.done).length
   return (
     <div className="h-full overflow-auto" data-region="my-tasks" data-testid="my-tasks-page">
-      <div className="mx-auto flex max-w-[820px] flex-col gap-6 px-8 py-8">
+      <div className="mx-auto flex max-w-[820px] flex-col gap-6 px-8 py-8 max-md:px-4 max-md:py-5">
         <div className="flex flex-wrap items-center gap-3">
           <ListTodo className="size-6 text-muted-foreground" />
           <h1 className="flex-1 text-2xl font-semibold">{t('tasks.title')}</h1>

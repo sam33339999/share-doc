@@ -95,7 +95,7 @@ export function RowPage({ rowId, onClose, renderBody, onExpand }: {
             <RowTitle
               rowId={rowId}
               onClose={onClose}
-              className="px-6 pt-6 pr-12"
+              className="px-6 pt-6 pr-12 max-md:pl-4"
               actions={
                 onExpand && (
                   <Button variant="ghost" size="icon-sm" aria-label={t('database.expandRow')} title={t('database.expandRow')} onClick={() => onExpand(rowId)} data-testid="row-expand">
@@ -104,7 +104,7 @@ export function RowPage({ rowId, onClose, renderBody, onExpand }: {
                 )
               }
             />
-            <RowProperties rowId={rowId} className="px-6 py-3" />
+            <RowProperties rowId={rowId} className="px-6 py-3 max-md:px-4" />
             <div className="min-h-48 flex-1 overflow-auto border-t">{renderBody(rowId)}</div>
           </>
         )}

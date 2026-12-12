@@ -17,6 +17,7 @@ import { useYDoc } from '../host-context'
 import { PresenceAvatars, useAwareness } from '../presence'
 import { useSite, useSiteBundle } from '../site'
 import { useText } from './EditorModes'
+import { useIsMobile } from '../mobile'
 import { AiButton } from './AiChat'
 import { Breadcrumbs, TitleInput, TrashBanner } from './NotePage'
 import { ShareButton } from './ShareDialog'
@@ -143,21 +144,24 @@ export function HtmlSandbox({ html, assets, network = 'offline', className, onCo
 function HtmlModeSwitch({ mode, onChange }: { mode: HtmlMode; onChange: (m: HtmlMode) => void }) {
   const t = useT()
   const icons: Record<HtmlMode, typeof Code> = { source: Code, split: PanelsLeftRight, preview: Eye }
+  // 手機版面放不下左右兩欄：沒有分割模式；按鈕只留圖示
+  const mobile = useIsMobile()
   return (
-    <div className="flex items-center rounded-md border p-0.5" role="radiogroup" aria-label={t('html.modeLabel')} data-region="html-mode-switch">
-      {HTML_MODES.map((m) => {
+    <div className="flex shrink-0 items-center rounded-md border p-0.5" role="radiogroup" aria-label={t('html.modeLabel')} data-region="html-mode-switch">
+      {HTML_MODES.filter((m) => !mobile || m !== 'split').map((m) => {
         const Icon = icons[m]
         return (
           <button
             key={m}
             role="radio"
             aria-checked={mode === m}
-            className={cn('flex items-center gap-1 rounded px-2 py-0.5 text-xs', mode === m ? 'bg-muted font-medium' : 'text-muted-foreground hover:text-foreground')}
+            className={cn('flex items-center gap-1 rounded px-2 py-0.5 text-xs max-md:px-2.5 max-md:py-1.5', mode === m ? 'bg-muted font-medium' : 'text-muted-foreground hover:text-foreground')}
             onClick={() => onChange(m)}
+            aria-label={t(`html.${m}`)}
             data-testid={`html-mode-${m}`}
           >
-            <Icon className="size-3.5" />
-            {t(`html.${m}`)}
+            <Icon className="size-3.5 max-md:size-4" />
+            <span className="max-md:hidden">{t(`html.${m}`)}</span>
           </button>
         )
       })}
@@ -268,7 +272,10 @@ export function HtmlPage({ node }: { node: TreeNode }) {
   const t = useT()
   const awareness = useAwareness(node.id, doc)
   const text = doc?.getText('body') ?? null
-  const [mode, setMode] = useHtmlMode(node.id, text)
+  const [saved, setMode] = useHtmlMode(node.id, text)
+  // 手機版面沒有分割模式：有內容就看預覽，空的就寫原始碼（記住的選擇不動）
+  const mobile = useIsMobile()
+  const mode: HtmlMode = mobile && saved === 'split' ? (text && text.length > 0 ? 'preview' : 'source') : saved
   const [network, setNetwork] = useNetwork(node.id)
   const editorBox = useRef<HTMLDivElement>(null)
   const focusEditor = () => {
@@ -280,8 +287,9 @@ export function HtmlPage({ node }: { node: TreeNode }) {
     <div className="flex h-full flex-col" data-region="html-page" data-testid="html-page" data-doc-id={node.id} data-link-path={node.title.trim()}>
       <TrashBanner node={node} />
       <Breadcrumbs node={node} />
-      <div className="flex items-center gap-3 px-6 pt-3 pb-2">
-        <div className="min-w-0 flex-1">
+      {/* 手機版面：標題一列，按鈕另一列（放不下就左右捲） */}
+      <div className="flex items-center gap-3 px-6 pt-3 pb-2 max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-1 max-md:overflow-x-auto max-md:px-3 max-md:[&>*]:shrink-0 max-md:[&>*]:whitespace-nowrap">
+        <div className="min-w-0 flex-1 max-md:basis-full">
           <TitleInput node={node} onEnter={mode === 'preview' ? undefined : focusEditor} />
         </div>
         {mode !== 'source' && <NetworkToggle on={network} onChange={setNetwork} />}

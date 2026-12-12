@@ -354,7 +354,7 @@ function Session({ items, states, onGrade, onExit }: { items: Item[]; states: Ma
   }, [item, revealed, answer, onExit])
 
   return (
-    <div className="mx-auto flex h-full max-w-[720px] flex-col gap-4 px-8 py-8" data-testid="review-session">
+    <div className="mx-auto flex h-full max-w-[720px] flex-col gap-4 px-8 py-8 max-md:px-4 max-md:py-5" data-testid="review-session">
       <div className="flex items-center gap-3">
         <Button variant="ghost" size="sm" onClick={onExit} data-testid="review-exit">
           <ArrowLeft />
@@ -448,7 +448,7 @@ export function ReviewPage() {
   const start = (items: ReviewCard[]) => setSession({ items: items.map((card) => ({ card, retry: false })), states: progress.states })
   return (
     <div className="sd-review h-full overflow-auto" data-region="review" data-testid="review-page">
-      <div className="mx-auto flex max-w-[920px] flex-col gap-5 px-8 py-8">
+      <div className="mx-auto flex max-w-[920px] flex-col gap-5 px-8 py-8 max-md:px-4 max-md:py-5">
         <div className="flex flex-wrap items-center gap-3">
           <GraduationCap className="size-6 text-muted-foreground" />
           <div className="flex-1">

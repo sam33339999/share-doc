@@ -8,6 +8,8 @@ import { toast } from 'sonner'
 import { deleteWorkspaceChats } from './ai/chat'
 import { AiCommands, AiPanel, AiQuick } from './components/AiChat'
 import { CommandPalette } from './components/CommandPalette'
+import { MobileBar } from './components/MobileBar'
+import { MobileEditBar } from './components/MobileEditBar'
 import { NotePage } from './components/NotePage'
 import { FindPage } from './components/FindPage'
 import { MyTasksPage } from './components/MyTasksPage'
@@ -20,6 +22,7 @@ import { ReadOnlyBanner, useReadOnly } from './components/SyncPanel'
 import { useCommand } from './commands'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { HostProvider, useHost } from './host-context'
+import { useIsMobile, useVisualViewport } from './mobile'
 import { pushRecent } from './recent'
 import { initNavHistory, syncNavHistory, writeHistory, type HistoryEntry } from './nav-history'
 import { useNav } from './stores'
@@ -180,6 +183,9 @@ function Shell({ ext }: { ext: AppExtensions }) {
   const [list, setList] = useState<WorkspaceInfo[]>([])
   const [ws, setWs] = useState<WorkspaceInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // 手機版面（窄螢幕）：側欄是抽屜、頁面頂端多一列按鈕，版面只佔螢幕鍵盤上方看得到的高度
+  const mobile = useIsMobile()
+  useVisualViewport(mobile)
 
   /** 網址記的是哪個工作區；換工作區的途中是 null（這段時間不寫網址）。 */
   const routeWs = useRef<string | null>(null)
@@ -393,13 +399,15 @@ function Shell({ ext }: { ext: AppExtensions }) {
   return (
     <WorkspaceProvider key={ws.id} info={ws} fallback={<Loading />}>
       <LinkMaintenance>
-        <div className="flex h-screen overflow-hidden" data-region="app">
+        <div className={mobile ? 'sd-mobile flex overflow-hidden' : 'flex h-screen overflow-hidden'} data-region="app" data-layout={mobile ? 'mobile' : 'desktop'}>
           <Sidebar header={header} footer={ext.sidebarFooter} />
           <main className="flex min-w-0 flex-1 flex-col" data-region="main">
+            {mobile && <MobileBar />}
             <ReadOnlyBanner />
             <div className="min-h-0 flex-1">
               <MainPane ext={ext} />
             </div>
+            {mobile && <MobileEditBar />}
           </main>
           <AiPanel />
         </div>

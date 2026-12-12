@@ -27,3 +27,4 @@ export {
 } from './embed'
 export { SANDBOX_FILES, SANDBOX_FLAGS, SANDBOX_HEIGHT, SANDBOX_NAVIGATE, SANDBOX_READY, SANDBOX_RENDER, sandboxCsp, sandboxShell, sandboxUrl, type SandboxNetwork } from './html-sandbox'
 export { isBundlePage, prepareBundle, renderBundlePage, type BundleAsset, type BundleFile, type BundleRender, type PreparedBundle } from './html-bundle'
+export { runTouchAction, toggleTaskLine, TOUCH_ACTIONS, type TouchAction } from './touch-actions'

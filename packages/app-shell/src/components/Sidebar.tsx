@@ -3,10 +3,12 @@ import { Button } from '@share-doc/ui-kit/components/button'
 import { ScrollArea } from '@share-doc/ui-kit/components/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@share-doc/ui-kit/components/tooltip'
 import { ArrowLeft, ArrowRight, Command, Database, FileCode, FilePlus, FolderPlus, GraduationCap, Keyboard, LibraryBig, ListTodo, MessageCircleQuestionMark, PanelLeftClose, PanelLeftOpen, Search, TextSearch } from 'lucide-react'
+import { cn } from '@share-doc/ui-kit/lib/utils'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { useCommand } from '../commands'
+import { useCommand, useCommands } from '../commands'
 import { canGoBack, canGoForward, goBack, goForward, useNavHistory } from '../nav-history'
 import { inEditor, isMac, isTyping, shortcutText, matchShortcut } from '../shortcuts'
+import { isCloseSwipe, useIsMobile, useMobileNav } from '../mobile'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebar } from '../sidebar'
 import { useNav } from '../stores'
 import { openFind } from '../find'
@@ -38,19 +40,44 @@ function IconButton({ label, onClick, children, testId, side, disabled }: { labe
 }
 
 /** Ctrl+\ (macOS 是 ⌘+\)：收起／展開側欄。不在編輯器裡時 Ctrl+B 也可以（編輯器裡是粗體）。 */
-function useToggleShortcut() {
-  const toggle = useSidebar((s) => s.toggle)
+function useToggleShortcut(toggle: () => void) {
+  const latest = useRef(toggle)
+  latest.current = toggle
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return
       if (matchShortcut(e, 'toggleSidebar') || (matchShortcut(e, 'toggleSidebarOutside') && !e.defaultPrevented && !inEditor(e.target))) {
         e.preventDefault()
-        toggle()
+        latest.current()
       }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [toggle])
+  }, [])
+}
+
+/**
+ * 手機版面的抽屜什麼時候自己關：換了頁面（點了檔案樹、新增、我的任務…）、打開了搜尋／快速切換／指令面板。
+ * 沒有開任何頁面時（剛刪掉目前這頁、全新的工作區）自己打開，不然畫面上什麼都沒有。
+ */
+function useDrawerAutoClose(mobile: boolean) {
+  useEffect(() => {
+    if (!mobile) return
+    const { setDrawerOpen } = useMobileNav.getState()
+    if (useNav.getState().current === null) setDrawerOpen(true)
+    const offNav = useNav.subscribe((s, p) => {
+      if (s.current !== p.current || s.row !== p.row) setDrawerOpen(s.current === null)
+      else if ((s.searchOpen && !p.searchOpen) || (s.switcherOpen && !p.switcherOpen)) setDrawerOpen(false)
+    })
+    const offCommands = useCommands.subscribe((s, p) => {
+      if (s.paletteOpen && !p.paletteOpen) setDrawerOpen(false)
+    })
+    return () => {
+      offNav()
+      offCommands()
+      setDrawerOpen(false)
+    }
+  }, [mobile])
 }
 
 /** Alt+←／→：上一頁、下一頁。先攔下來，不然瀏覽器、編輯器各自也會處理。 */
@@ -138,9 +165,18 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
   const openPage = useNav((s) => s.open)
   const { info } = useWorkspace()
   const readOnly = useReadOnly()
-  const { collapsed, width, toggle } = useSidebar()
+  const desktop = useSidebar()
+  // 手機版面：側欄是蓋在頁面上的抽屜，不分收合 / 展開，也不能拖寬度；「收起側欄」變成關掉抽屜
+  const mobile = useIsMobile()
+  const drawerOpen = useMobileNav((s) => s.drawerOpen)
+  const setDrawerOpen = useMobileNav((s) => s.setDrawerOpen)
+  const collapsed = !mobile && desktop.collapsed
+  const width = desktop.width
+  const toggle = mobile ? () => setDrawerOpen(!useMobileNav.getState().drawerOpen) : desktop.toggle
+  const swipe = useRef<{ x: number; y: number } | null>(null)
   const activeLabel = useActiveLabel()
-  useToggleShortcut()
+  useToggleShortcut(toggle)
+  useDrawerAutoClose(mobile)
   useHistoryShortcuts()
   const hist = useNavHistory()
   useCommand('switcher', () => setSwitcherOpen(true))
@@ -212,8 +248,8 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
     )
   }
 
-  return (
-    <aside className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" style={{ width }} data-region="sidebar" data-collapsed="false">
+  const body = (
+    <>
       <div className="flex items-center gap-1 p-2">
         <div className="min-w-0 flex-1">{header}</div>
         <HistoryButtons />
@@ -260,7 +296,8 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
       <TrashSection />
       <div className="flex flex-wrap items-center gap-1 border-t p-2">
         <SettingsButton />
-        <NotificationsButton />
+        {/* 手機版面：通知在頁面頂端那一列（MobileBar），抽屜不用打開就看得到未讀 */}
+        {!mobile && <NotificationsButton />}
         {/* 複習、書架放在底部：頂端那排在預設寬度已經排滿了 */}
         <IconButton label={t('review.title')} onClick={() => openPage(REVIEW_PAGE)} testId="open-review">
           <GraduationCap />
@@ -280,6 +317,52 @@ export function Sidebar({ header, footer }: { header: ReactNode; footer?: ReactN
         <div className="flex-1" />
         <SyncIndicator workspaceId={info.id} workspaceName={info.name} />
       </div>
+    </>
+  )
+
+  if (mobile) {
+    return (
+      <>
+        <div
+          className={cn('fixed inset-0 z-40 bg-black/30 transition-opacity duration-200', drawerOpen ? 'opacity-100' : 'pointer-events-none opacity-0')}
+          onClick={() => setDrawerOpen(false)}
+          aria-hidden="true"
+          data-testid="drawer-backdrop"
+        />
+        <aside
+          className={cn(
+            'sd-drawer fixed inset-y-0 left-0 z-40 flex w-[min(86vw,340px)] flex-col border-r bg-sidebar text-sidebar-foreground shadow-xl transition-[translate,visibility] duration-200',
+            drawerOpen ? 'visible translate-x-0' : 'invisible -translate-x-full',
+          )}
+          // 點了目前已經開著的那一頁（頁面沒有變，不會觸發自動關閉）也要關掉抽屜
+          onClick={(e) => {
+            const item = (e.target as HTMLElement).closest<HTMLElement>('[data-testid="tree-item"], [data-testid="label-note"]')
+            if (item && item.dataset.kind !== 'folder' && !(e.target as HTMLElement).closest('input')) setDrawerOpen(false)
+          }}
+          // 往左滑：關掉抽屜
+          onTouchStart={(e) => {
+            const p = e.touches[0]
+            swipe.current = p ? { x: p.clientX, y: p.clientY } : null
+          }}
+          onTouchEnd={(e) => {
+            const from = swipe.current
+            const p = e.changedTouches[0]
+            swipe.current = null
+            if (from && p && isCloseSwipe(p.clientX - from.x, p.clientY - from.y)) setDrawerOpen(false)
+          }}
+          data-region="sidebar"
+          data-collapsed="false"
+          data-drawer={drawerOpen ? 'open' : 'closed'}
+        >
+          {body}
+        </aside>
+      </>
+    )
+  }
+
+  return (
+    <aside className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" style={{ width }} data-region="sidebar" data-collapsed="false">
+      {body}
       <ResizeHandle />
     </aside>
   )

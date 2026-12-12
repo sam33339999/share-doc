@@ -270,7 +270,7 @@ export function Cell({ prop, rowId, values, compact }: { prop: PropDef; rowId: s
           <CommitInput value={String(value ?? '')} onCommit={set} placeholder={t('database.untitled')} className="font-medium" testId="title-input" />
           {!compact && (
             <button
-              className="mr-1 hidden shrink-0 items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-xs text-muted-foreground group-hover/title:flex"
+              className="mr-1 hidden shrink-0 items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-xs text-muted-foreground group-hover/title:flex sd-touch-flex"
               onClick={() => openRow(rowId)}
               data-testid="open-row"
             >
@@ -287,7 +287,7 @@ export function Cell({ prop, rowId, values, compact }: { prop: PropDef; rowId: s
         <div className="group/url flex items-center">
           <CommitInput value={String(value ?? '')} onCommit={set} inputMode="url" className="text-primary underline-offset-2" testId={`cell-${prop.id}`} />
           {typeof value === 'string' && /^https?:\/\//.test(value) && (
-            <a href={value} target="_blank" rel="noopener noreferrer" className="mr-1 hidden text-muted-foreground group-hover/url:block" aria-label="open link">
+            <a href={value} target="_blank" rel="noopener noreferrer" className="mr-1 hidden text-muted-foreground group-hover/url:block sd-touch-block" aria-label="open link">
               <ExternalLink className="size-3.5" />
             </a>
           )}

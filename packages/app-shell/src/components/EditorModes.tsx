@@ -19,6 +19,7 @@ import type * as Y from 'yjs'
 import { useEditorSetup, type EditorDisplay } from '../editor-setup'
 import { useReadOnly } from './SyncPanel'
 import { useCommand } from '../commands'
+import { useIsMobile } from '../mobile'
 import { matchShortcut } from '../shortcuts'
 
 export const EDITOR_MODES = ['source', 'hybrid', 'split', 'preview'] as const
@@ -55,7 +56,8 @@ export function useEditorMode(docId: string) {
   // 指令面板：切換成其他模式（目前的模式不列）
   useCommand('modeSource', mode !== 'source' && (() => setMode('source')))
   useCommand('modeHybrid', mode !== 'hybrid' && (() => setMode('hybrid')))
-  useCommand('modeSplit', mode !== 'split' && (() => setMode('split')))
+  const mobile = useIsMobile()
+  useCommand('modeSplit', mode !== 'split' && !mobile && (() => setMode('split')))
   useCommand('modePreview', mode !== 'preview' && (() => setMode('preview')))
   useCommand('togglePreview', toggle)
   return [mode, setMode] as const
@@ -64,20 +66,23 @@ export function useEditorMode(docId: string) {
 export function ModeSwitch({ mode, onChange }: { mode: EditorMode; onChange: (m: EditorMode) => void }) {
   const t = useT()
   const icons: Record<EditorMode, typeof Code> = { source: Code, hybrid: PenLine, split: PanelsLeftRight, preview: Eye }
-  const items = EDITOR_MODES.map((m) => ({ m, icon: icons[m] }))
+  // 手機版面放不下左右兩欄：沒有分割模式；按鈕只留圖示
+  const mobile = useIsMobile()
+  const items = EDITOR_MODES.filter((m) => !mobile || m !== 'split').map((m) => ({ m, icon: icons[m] }))
   return (
-    <div className="flex items-center rounded-md border p-0.5" role="radiogroup" aria-label={t('mode.label')} title={t('mode.toggleHint')} data-region="mode-switch">
+    <div className="flex shrink-0 items-center rounded-md border p-0.5" role="radiogroup" aria-label={t('mode.label')} title={t('mode.toggleHint')} data-region="mode-switch">
       {items.map(({ m, icon: Icon }) => (
         <button
           key={m}
           role="radio"
           aria-checked={mode === m}
-          className={cn('flex items-center gap-1 rounded px-2 py-0.5 text-xs', mode === m ? 'bg-muted font-medium' : 'text-muted-foreground hover:text-foreground')}
+          className={cn('flex items-center gap-1 rounded px-2 py-0.5 text-xs max-md:px-2.5 max-md:py-1.5', mode === m ? 'bg-muted font-medium' : 'text-muted-foreground hover:text-foreground')}
           onClick={() => onChange(m)}
+          aria-label={t(`mode.${m}`)}
           data-testid={`mode-${m}`}
         >
-          <Icon className="size-3.5" />
-          {t(`mode.${m}`)}
+          <Icon className="size-3.5 max-md:size-4" />
+          <span className="max-md:hidden">{t(`mode.${m}`)}</span>
         </button>
       ))}
     </div>

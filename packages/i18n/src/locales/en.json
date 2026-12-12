@@ -50,6 +50,21 @@
     "forward": "Forward",
     "resize": "Drag to resize the sidebar, double-click to reset"
   },
+  "mobile": {
+    "menu": "Pages",
+    "editBar": "Editing tools",
+    "hideKeyboard": "Hide keyboard",
+    "actions": {
+      "slash": "Insert (/ menu)",
+      "link": "Link to a page ([[)",
+      "task": "To-do item",
+      "outdent": "Outdent",
+      "indent": "Indent",
+      "undo": "Undo",
+      "redo": "Redo"
+    },
+    "bold": "Bold"
+  },
   "trash": {
     "title": "Trash",
     "empty": "Trash is empty",

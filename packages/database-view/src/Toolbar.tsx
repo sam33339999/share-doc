@@ -188,7 +188,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
   if (readOnly) {
     return (
       <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1" data-region="db-toolbar">
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto max-md:basis-full [&>*]:shrink-0" role="tablist">
           {views.map((v) => {
             const Icon = VIEW_ICONS[v.type] ?? Table2
             return (
@@ -196,7 +196,7 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
                 key={v.id}
                 role="tab"
                 aria-selected={v.id === view.id}
-                className={cn('flex items-center gap-1 rounded-md px-2 py-1 text-sm', v.id === view.id && 'bg-muted')}
+                className={cn('flex items-center gap-1 rounded-md px-2 py-1 text-sm whitespace-nowrap', v.id === view.id && 'bg-muted')}
                 onClick={() => onSelectView(v.id)}
                 data-testid="view-tab"
               >
@@ -214,14 +214,14 @@ export function Toolbar({ views, view, onSelectView, onNewRow, shown, total }: {
   }
   return (
     <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1" data-region="db-toolbar">
-      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto max-md:basis-full [&>*]:shrink-0" role="tablist">
         {views.map((v) => (
           <DropdownMenu key={v.id}>
             <div className={cn('flex items-center rounded-md', v.id === view.id && 'bg-muted')}>
               <button
                 role="tab"
                 aria-selected={v.id === view.id}
-                className="flex items-center gap-1 px-2 py-1 text-sm"
+                className="flex items-center gap-1 px-2 py-1 text-sm whitespace-nowrap"
                 onClick={() => onSelectView(v.id)}
                 onDoubleClick={() => setRenaming(v.id)}
                 data-testid="view-tab"

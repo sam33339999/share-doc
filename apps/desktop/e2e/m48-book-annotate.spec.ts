@@ -199,7 +199,8 @@ test('EPUB：Esc 取消標示，什麼都不留；標示時書不會跟著捲', 
 test('PDF：只擷取框起來的範圍，拿去問 AI（圖片附在問題裡）；存進筆記時附上框裡的字和頁碼', async () => {
   const { page } = s
   // 小視窗（macOS、Windows 的 CI 就是）：AI 面板打開時閱讀區會被擠到沒有寬度
-  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(760, 640))
+  // 800：再窄（768 以下）就是手機版面，AI 面板蓋滿畫面、側欄變抽屜，不是這裡要測的情況
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(800, 640))
   await setUpAi(page)
   await addAndOpen(page, { name: 'book.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfBytes({ pages: 12 })) })
   await expect(page.getByTestId('pdf-scroller')).toHaveAttribute('data-ready', 'true')

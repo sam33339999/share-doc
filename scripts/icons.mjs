@@ -9,6 +9,8 @@
 //   apps/desktop/build/icon-mac.png   1024，四周留白（macOS 的圖示格線：824 的圓角方塊）；electron-builder 用它做 .icns
 //   apps/web/public/favicon-32.png    不支援 SVG favicon 的瀏覽器
 //   apps/web/public/apple-touch-icon.png  180，iOS 加到主畫面（不透明，圓角由系統裁）
+//   apps/web/public/icon-192.png、icon-512.png   安裝成 App（PWA）時的圖示，見 manifest.webmanifest
+//   apps/web/public/icon-maskable-512.png        Android 會自己裁形狀的版本：鋪滿底色，圖示本體縮在中間的安全範圍
 //
 // 用 Playwright 的 Chromium 算圖（桌面版 E2E 本來就裝了），不多加相依套件。
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -29,6 +31,9 @@ const outputs = [
   ['apps/web/public/favicon-32.png', small, 32, 1, 'transparent'],
   // iOS 會自己裁圓角，透明的角會變黑；鋪滿底色，圖示本體放大到圓角剛好出界
   ['apps/web/public/apple-touch-icon.png', small, 180, 1, '#1c1c20'],
+  ['apps/web/public/icon-192.png', full, 192, 1, 'transparent'],
+  ['apps/web/public/icon-512.png', full, 512, 1, 'transparent'],
+  ['apps/web/public/icon-maskable-512.png', small, 512, 0.72, '#1c1c20'],
 ]
 
 const browser = await chromium.launch()

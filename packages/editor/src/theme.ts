@@ -6,7 +6,8 @@ export const editorTheme = EditorView.theme({
   '&': { color: 'var(--foreground)', backgroundColor: 'transparent', fontSize: '15px', height: '100%' },
   '.cm-scroller': { fontFamily: 'var(--font-sans)', lineHeight: '1.75' },
   '.cm-content': { caretColor: 'var(--foreground)', padding: '24px 0 40vh', maxWidth: '820px', margin: '0 auto' },
-  '.cm-line': { padding: '0 32px' },
+  // 左右留白：--sd-gutter（手機版面比較窄，見 ui-kit 的 mobile.css）
+  '.cm-line': { padding: '0 var(--sd-gutter, 32px)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--foreground)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
@@ -56,13 +57,13 @@ export const editorTheme = EditorView.theme({
   '.cm-sd-wikilink': { textDecorationStyle: 'dotted' },
 
   // 區塊
-  '.cm-sd-quote': { borderLeft: '3px solid var(--border)', paddingLeft: '29px !important', color: 'var(--muted-foreground)' },
+  '.cm-sd-quote': { borderLeft: '3px solid var(--border)', paddingLeft: 'calc(var(--sd-gutter, 32px) - 3px) !important', color: 'var(--muted-foreground)' },
   '.cm-sd-hr': { position: 'relative' },
   '.cm-sd-hr::after': {
     content: '""',
     position: 'absolute',
-    left: '32px',
-    right: '32px',
+    left: 'var(--sd-gutter, 32px)',
+    right: 'var(--sd-gutter, 32px)',
     top: '50%',
     borderTop: '1px solid var(--border)',
   },
@@ -76,7 +77,7 @@ export const editorTheme = EditorView.theme({
   '.cm-sd-image.sd-image-resizable img': { margin: 0 },
   '.cm-sd-image-missing': { color: 'var(--muted-foreground)', fontSize: '0.9em' },
   '.cm-sd-mermaid': {
-    padding: '12px 32px',
+    padding: '12px var(--sd-gutter, 32px)',
     cursor: 'text',
     overflowX: 'auto',
     '--pele-bg': 'transparent',

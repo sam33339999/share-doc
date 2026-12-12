@@ -225,7 +225,8 @@ test('EPUB：選取文字用 AI 出卡片，確定後加到讀書筆記，複習
 test('PDF：選取文字問 AI（附這一頁和前後幾頁）、摘錄附頁碼，連結回到那一頁', async () => {
   const { page } = s
   // 視窗小到 AI 面板打開時閱讀區被擠到沒有寬度：位置不能因此跑掉（macOS、Windows 的 CI 螢幕小，曾經回到第 1 頁）
-  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(760, 640))
+  // 800：再窄（768 以下）就是手機版面，AI 面板蓋滿畫面、側欄變抽屜，不是這裡要測的情況
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(800, 640))
   await setUpAi(page)
   await addAndOpen(page, { name: 'book.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfBytes({ pages: 12 })) })
   await expect(page.getByTestId('pdf-scroller')).toHaveAttribute('data-ready', 'true')

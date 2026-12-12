@@ -187,8 +187,9 @@ export function VersionHistoryDialog({ open, onClose, docId, text, renderContent
           <DialogTitle>{t('history.title')}</DialogTitle>
           <DialogDescription className="text-xs">{t('history.description')}</DialogDescription>
         </DialogHeader>
-        <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr]">
-          <div className="flex min-h-0 flex-col border-r">
+        {/* 手機版面：版本清單在上、內容在下 */}
+        <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr] max-md:grid-cols-1 max-md:grid-rows-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="flex min-h-0 flex-col border-r max-md:border-r-0 max-md:border-b">
             <div className="border-b p-2">
               <Button size="sm" variant="outline" className="w-full gap-1" disabled={busy} onClick={saveNow} data-testid="history-save">
                 <Save className="size-3.5" />

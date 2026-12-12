@@ -27,6 +27,20 @@
 - E2E `apps/desktop/e2e/m19-mode-parity.spec.ts` 從畫面上的模式切換讀出所有模式，每個編輯器、每個預覽跑同一組操作；
   新的編輯功能也加一步到它的 `checkEditing`。
 
+## 手機版面（窄螢幕、觸控）
+
+視窗比 768px 窄就是手機版面（`packages/app-shell/src/mobile.ts` 的 `useIsMobile()`；CSS 用 Tailwind 的 `max-md:`）。
+只看寬度、不看平台，所以沒有另一份「手機版元件」：同一個元件在窄螢幕換排法。
+
+- 新的頁面、面板、對話框要在窄螢幕排得下：左右留白用 `max-md:px-4`，一排按鈕放不下就換行（`max-md:flex-wrap`），
+  右邊的面板加 `sd-mobile-sheet` 蓋滿畫面。整頁不能左右捲（`mobile.spec.ts` 的 `noOverflow`）。
+- 不要有「滑鼠移上去才出現」的唯一入口：觸控螢幕沒有 hover。用 `group-hover` 藏起來的按鈕加 `sd-touch-show`／`sd-touch-flex`／`sd-touch-block`
+  （`packages/ui-kit/src/styles/mobile.css`）。
+- 螢幕鍵盤上打不到的編輯動作（Tab、Ctrl+Z…）加到 `packages/editor/src/touch-actions.ts` 的 `TOUCH_ACTIONS`、
+  `MobileEditBar` 的圖示和語系檔的 `mobile.actions`（`packages/app-shell/test/mobile.test.ts` 檢查每種語言都有名稱）。
+- E2E `apps/web/e2e/mobile.spec.ts` 在手機尺寸的 Chromium（`mobile-chrome`）和 WebKit（`mobile-safari`）跑；
+  它的 `checkEditing` 跟 m19 一樣每個編輯模式都跑一次，新的觸控編輯動作加一步進去。
+
 ## 版本號和更新紀錄（SemVer）
 
 整個 repo 共用一個版本號（以根目錄 `package.json` 為準），規則寫在 `CHANGELOG.md` 開頭。

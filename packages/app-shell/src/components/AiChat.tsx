@@ -22,6 +22,7 @@ import {
 import { gatherPageContext, MAX_CONTEXT_CHARS, type EmbedMode } from '../ai/context'
 import { CHAT_IMAGE_MAX_COUNT, filesFromPaste, prepareImage, type DraftImage } from '../ai/images'
 import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_RATIO, AI_PANEL_MIN_WIDTH, useAiPanelWidth } from '../ai/panel-width'
+import { useIsMobile } from '../mobile'
 import { AI_QUICK_DEFAULT_SIZE, AI_QUICK_MAX_RATIO, useAiQuickSize } from '../ai/quick-size'
 import { useGenerativeReady, useInstalledSkills, useSharedSkillsSync, useWebSearch } from '../ai/hooks'
 import { setSkillEnabled, useSkillPrefs } from '../ai/skills'
@@ -224,7 +225,7 @@ function Turn({ turn, showAttached }: { turn: ChatTurn; showAttached?: boolean }
         </div>
       )}
       {!streaming && turn.content && (
-        <div className="mt-1 flex gap-1 opacity-0 transition-opacity group-hover/turn:opacity-100 focus-within:opacity-100">
+        <div className="sd-touch-show mt-1 flex gap-1 opacity-0 transition-opacity group-hover/turn:opacity-100 focus-within:opacity-100">
           <Button
             variant="ghost"
             size="sm"
@@ -826,7 +827,7 @@ function ListItem({ conv, current, onPick, onDelete }: { conv: Conversation; cur
         </span>
         <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(conv.updated)}</span>
       </button>
-      <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100">
+      <div className="sd-touch-show flex shrink-0 gap-0.5 opacity-0 transition-opacity group-hover/item:opacity-100 focus-within:opacity-100">
         <Button variant="ghost" size="icon-xs" title={t('ai.chat.rename')} aria-label={t('ai.chat.rename')} onClick={() => (setName(conv.title), setEditing(true))} data-testid="ai-list-rename">
           <Pencil className="size-3" />
         </Button>
@@ -1005,6 +1006,7 @@ export function AiPanel() {
   const setTab = useAiChat((s) => s.setTab)
   const setOpen = useAiChat((s) => s.setPanelOpen)
   const width = useAiPanelWidth((s) => s.width)
+  const mobile = useIsMobile()
   const { page, row, workspace, getPage } = useCurrentPage()
   const pageId = page?.id ?? null
   const slot = useMemo(() => (tab === 'page' && pageId ? pageSlot(workspace, pageId) : globalSlot(workspace)), [tab, pageId, workspace])
@@ -1024,14 +1026,15 @@ export function AiPanel() {
   }
   return (
     <aside
-      className="relative flex shrink-0 flex-col border-l bg-background"
-      style={{ width, minWidth: `min(${AI_PANEL_MIN_WIDTH}px, 80vw)`, maxWidth: `${AI_PANEL_MAX_RATIO * 100}vw` }}
+      // 手機版面：蓋滿畫面（關掉回到頁面），不能拖寬度
+      className={mobile ? 'sd-mobile-sheet flex flex-col' : 'relative flex shrink-0 flex-col border-l bg-background'}
+      style={mobile ? undefined : { width, minWidth: `min(${AI_PANEL_MIN_WIDTH}px, 80vw)`, maxWidth: `${AI_PANEL_MAX_RATIO * 100}vw` }}
       data-region="ai"
       data-testid="ai-panel"
       data-page={pageId ?? ''}
       data-tab={tab}
     >
-      <PanelResizeHandle />
+      {!mobile && <PanelResizeHandle />}
       <div className="flex flex-col gap-1.5 border-b px-4 pt-2 pb-1.5">
         <div className="flex items-center gap-2">
           <Sparkles className="size-4 shrink-0 text-muted-foreground" />

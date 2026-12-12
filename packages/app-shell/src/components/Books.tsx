@@ -154,7 +154,7 @@ export function BooksPage() {
         void add(Array.from(e.dataTransfer.files))
       }}
     >
-      <div className="mx-auto flex max-w-[980px] flex-col gap-6 px-8 py-8">
+      <div className="mx-auto flex max-w-[980px] flex-col gap-6 px-8 py-8 max-md:px-4 max-md:py-5">
         <div className="flex flex-wrap items-center gap-3">
           <LibraryBig className="size-6 text-muted-foreground" />
           <h1 className="flex-1 text-2xl font-semibold">{t('books.title')}</h1>

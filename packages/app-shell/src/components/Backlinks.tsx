@@ -105,7 +105,7 @@ function BacklinksSection({ linkPath, selfId, isTarget, shadowed, className }: {
   const Chevron = collapsed ? ChevronRight : ChevronDown
 
   return (
-    <section className={cn('mx-auto mt-10 mb-16 max-w-[820px] px-8', className)} data-region="backlinks" data-testid="backlinks">
+    <section className={cn('mx-auto mt-10 mb-16 max-w-[820px] px-8 max-md:px-4', className)} data-region="backlinks" data-testid="backlinks">
       <div className="border-t pt-4">
         <button
           type="button"
