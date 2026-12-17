@@ -24,8 +24,9 @@ const BASE = {
   switcher: { group: 'general', keys: ['Mod-p', 'Mod-o'] },
   // 快速切換開著時再按一次同一組鍵（處理在 QuickSwitcher）
   aiQuick: { group: 'general', keys: ['Mod-p'], repeat: 2 },
-  aiPanel: { group: 'general', keys: ['Mod-j'] },
+  aiPanel: { group: 'general', keys: ['Mod-j', 'Mod-Shift-b'] },
   settings: { group: 'general', keys: ['Mod-,'] },
+  findInPage: { group: 'general', keys: ['Mod-f'] },
   search: { group: 'general', keys: ['Mod-Shift-f'] },
   // 尋找視窗開著時再按一次同一組鍵（處理在 SearchDialog）
   findPage: { group: 'general', keys: ['Mod-Shift-f'], repeat: 2 },

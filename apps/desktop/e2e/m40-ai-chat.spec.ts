@@ -225,6 +225,15 @@ test('側邊 AI 面板：還沒設定時帶去設定；回答串流出現；附�
   await page.keyboard.press('ControlOrMeta+j')
   await expect(panel).toBeVisible()
   expect(Math.abs((await boxWidth()) - wide)).toBeLessThanOrEqual(2)
+  // 另一組按鍵（Ctrl+Shift+B）也一樣；焦點在編輯器裡也有效。要寫大寫的 B：真的鍵盤按著 Shift 送出的是「B」，
+  // 寫小寫 Playwright 會送出「b」，CodeMirror 會當成 Ctrl+B（粗體）
+  await page.keyboard.press('ControlOrMeta+Shift+B')
+  await expect(panel).toBeHidden()
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+Shift+B')
+  await expect(panel).toBeVisible()
+  // 編輯器裡不會被當成 Ctrl+B（粗體）
+  await expect(editor(page)).not.toContainText('**')
 
   // 按兩下把手恢復預設寬度
   await page.getByTestId('ai-panel-resize').dblclick()

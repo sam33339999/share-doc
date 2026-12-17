@@ -131,3 +131,6 @@
     @apply bg-background text-foreground;
     }
 }
+/* 在這一頁裡尋找（Ctrl+F）：符合的字、目前這一筆。範圍由 app-shell 的 page-find.ts 用 CSS Custom Highlight 設定，不改 DOM */
+::highlight(sd-find) { background-color: rgb(250 204 21 / 0.45); }
+::highlight(sd-find-current) { background-color: rgb(249 115 22 / 0.85); color: #000; }

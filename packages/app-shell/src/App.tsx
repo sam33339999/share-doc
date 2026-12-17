@@ -11,6 +11,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { MobileBar } from './components/MobileBar'
 import { MobileEditBar } from './components/MobileEditBar'
 import { NotePage } from './components/NotePage'
+import { FIND_SCOPE, PageFindBar } from './components/PageFindBar'
 import { FindPage } from './components/FindPage'
 import { MyTasksPage } from './components/MyTasksPage'
 import { HtmlPage } from './components/HtmlPage'
@@ -404,7 +405,8 @@ function Shell({ ext }: { ext: AppExtensions }) {
           <main className="flex min-w-0 flex-1 flex-col" data-region="main">
             {mobile && <MobileBar />}
             <ReadOnlyBanner />
-            <div className="min-h-0 flex-1">
+            <PageFindBar />
+            <div className="min-h-0 flex-1" {...{ [FIND_SCOPE]: '' }}>
               <MainPane ext={ext} />
             </div>
             {mobile && <MobileEditBar />}

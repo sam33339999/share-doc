@@ -13,7 +13,7 @@ import {
   Keyboard, ListTodo, LogIn, MessageCircleQuestionMark, MessageSquare, MessageSquarePlus, Monitor, Moon, PanelLeft, PanelsLeftRight, PenLine, Pencil, Plus, RefreshCw, Search, Settings, Share2, SquarePlus,
   Sun, TextSearch, Trash2, Type, Upload, type LucideIcon,
   PanelRight, Sparkles, SquarePen, Tags,
-  LibraryBig, GraduationCap,
+  LibraryBig, GraduationCap, FileSearch,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { startCommentFromView } from '../comments'
@@ -27,6 +27,7 @@ const ICONS: Record<CommandId, LucideIcon> = {
   switcher: Search,
   search: TextSearch,
   findPage: MessageCircleQuestionMark,
+  findInPage: FileSearch,
   toggleSidebar: PanelLeft,
   notifications: Bell,
   myTasks: ListTodo,

@@ -47,6 +47,7 @@ export const COMMANDS = [
   { id: 'newDatabase', group: 'create', keywords: 'new database table create add' },
   { id: 'newHtml', group: 'create', keywords: 'new html page sandbox create add' },
   { id: 'newFolder', group: 'create', keywords: 'new folder directory create add' },
+  { id: 'findInPage', group: 'page', keywords: 'find in page search text word match next previous highlight', shortcut: 'findInPage' },
   { id: 'modeSource', group: 'page', keywords: 'source mode markdown raw view' },
   { id: 'modeHybrid', group: 'page', keywords: 'hybrid live preview mode view' },
   { id: 'modeSplit', group: 'page', keywords: 'split side by side mode view' },

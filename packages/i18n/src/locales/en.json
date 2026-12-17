@@ -1046,6 +1046,7 @@
       "newDatabase": "New database",
       "newHtml": "New HTML page",
       "newFolder": "New folder",
+      "findInPage": "Find in this page",
       "modeSource": "Switch to source mode",
       "modeHybrid": "Switch to live preview",
       "modeSplit": "Switch to split mode",
@@ -1081,6 +1082,13 @@
       "review": "Open review"
     }
   },
+  "pageFind": {
+    "placeholder": "Find in this page",
+    "none": "No results",
+    "prev": "Previous",
+    "next": "Next",
+    "close": "Close"
+  },
   "shortcuts": {
     "title": "Keyboard shortcuts",
     "description": "Can’t find a feature?",
@@ -1107,6 +1115,7 @@
       "findPage": "Find & ask (press twice)",
       "aiPanel": "Toggle AI panel",
       "settings": "Open / close settings",
+      "findInPage": "Find in this page",
       "search": "Find in all content",
       "toggleSidebar": "Collapse / expand sidebar",
       "back": "Go back",
